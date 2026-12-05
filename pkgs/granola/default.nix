@@ -30,27 +30,29 @@ let
   # Granola bundles a *patched fork* of better-sqlite3-multiple-ciphers (it adds
   # the `updateHook()` the renderer calls on startup), but since 7.749 only its
   # JS and a macOS binary, no C++ sources. The Linux module is built from the
-  # matching npm release plus ./better-sqlite3-multiple-ciphers-fork.patch, the
-  # fork's changes as diffed from the sources Granola 7.722.1 still bundled.
-  # The build checks the bundled version against this pin.
+  # matching npm release plus ./better-sqlite3-multiple-ciphers-fork.patch: the
+  # fork's native changes (updateHook, SQLITE_ENABLE_BYTECODE_VTAB), ported to
+  # 13.x's N-API code from the 12.x sources Granola 7.722.1 still bundled. The
+  # fork's JS half comes from the bundle itself. The build checks the bundled
+  # version against this pin.
   sqliteCipher = rec {
-    version = "12.9.0";
+    version = "13.2.0";
     src = fetchurl {
       url = "https://registry.npmjs.org/better-sqlite3-multiple-ciphers/-/better-sqlite3-multiple-ciphers-${version}.tgz";
-      hash = "sha512-471izuwJKCgvCGJ0VP10Z0IN7NWFW+pk/A8KXItZXVJ0V2AEAB5HZfmc9U3VLMmJ46bRaPbdgaBbgWpBJ/biUg==";
+      hash = "sha512-e85mBgBIA79uJqct6E/QwqPEVVLihiEpV2dEH5J9b1L1hyZQOegR1XBfa68l0fbvqk2oCpmPQOz6R44x+BOOLg==";
     };
   };
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "granola";
-  version = "7.853.5";
+  version = "7.907.0";
 
   # The macOS auto-update payload, which is what the in-app updater installs: a
   # versioned universal .zip (the .dmg on the website is LZFSE-compressed APFS,
   # which needs a recent 7zz). The hash is the feed's own sha512.
   src = fetchurl {
     url = "https://dr2v7l5emb758.cloudfront.net/${finalAttrs.version}/Granola-${finalAttrs.version}-mac-universal.zip";
-    hash = "sha512-fFsfj9gkMXRa9OTIN/X8tRWplXASnfHqgSuVcYKUL5qNu8AgopLG/tTlzsLdn8gIEA3cZhWAkW3m0wLzZ5z7Cg==";
+    hash = "sha512-p7OVyFLtmiqFGBae+QnbQY6MTPVx2pXQwz98UlGltoCVnEbTqnNb7QB35lGDNR3VOxXL4AL1Bskln//8UxI5ow==";
   };
 
   nativeBuildInputs = [
@@ -89,8 +91,9 @@ stdenv.mkDerivation (finalAttrs: {
   buildPhase = ''
     runHook preBuild
 
-    # The native module is built against Electron's ABI, which only holds
-    # within a major version.
+    # Run Granola on the Electron major it ships. Its SQLite module is N-API
+    # since 13.x and no longer pins this by ABI, but the app itself is only
+    # tested by Granola against its own Electron.
     bundledElectron=$(grep -A1 CFBundleVersion \
       'Frameworks/Electron Framework.framework/Versions/A/Resources/Info.plist' \
       | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
@@ -147,12 +150,11 @@ stdenv.mkDerivation (finalAttrs: {
     # nixpkgs' node-gyp wrapper force-sets npm_config_nodedir to its own
     # nodejs, overriding the usual `npm_config_nodedir=''${electron.headers}`
     # (and --nodedir). Node's headers ship a stock sqlite3.h that shadows the
-    # cipher-enabled one, and the ABI would be Node's rather than Electron's,
-    # so call node-gyp's entry point directly.
+    # cipher-enabled one, so call node-gyp's entry point directly.
     (
       cd $bs3
       export HOME=$TMPDIR npm_config_nodedir=${electron.headers}
-      node ${node-gyp}/lib/node_modules/node-gyp/bin/node-gyp.js rebuild --release --jobs $NIX_BUILD_CORES
+      node ${node-gyp}/lib/node_modules/node-gyp/bin/node-gyp.js rebuild --release --force_build=1 --jobs $NIX_BUILD_CORES
     )
     # Keep only the built modules; the sources and objects are dead weight.
     find $bs3/build -mindepth 1 -maxdepth 1 ! -name Release -exec rm -rf {} +

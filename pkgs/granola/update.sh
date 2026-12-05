@@ -8,12 +8,17 @@ bundle=Granola.app/Contents
 
 feed="$(curl -fsSL https://api.granola.ai/v1/check-for-update/latest-mac.yml)"
 version="$(yq -r .version <<<"$feed")"
-hash="sha512-$(yq -r .sha512 <<<"$feed")"
 
-if [[ "$(yq -r .path <<<"$feed")" != "Granola-$version-mac-universal.zip" ]]; then
-  echo "granola: the feed's payload is now $(yq -r .path <<<"$feed"); update src.url in $file" >&2
+# The feed lists one zip per architecture (x64, arm64, universal); its top-level
+# path/sha512 is just the first of them (x64 since 7.907.0), so pick the
+# universal one src.url names out of files[].
+zipName="Granola-$version-mac-universal.zip"
+sha512="$(zipName="$zipName" yq -r '.files[] | select(.url == strenv(zipName)) | .sha512' <<<"$feed")"
+if [[ -z "$sha512" || "$sha512" == "null" ]]; then
+  echo "granola: the feed no longer lists $zipName (it has: $(yq -r '[.files[].url] | join(", ")' <<<"$feed")); update src.url in $file" >&2
   exit 1
 fi
+hash="sha512-$sha512"
 
 oldVersion="$(nix eval --raw .#granola.version)"
 if [[ "$version" == "$oldVersion" ]]; then
