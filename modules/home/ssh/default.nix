@@ -160,7 +160,7 @@ with lib;
           '';
         };
       in
-      if pkgs.stdenv.isDarwin then
+      if pkgs.stdenv.hostPlatform.isDarwin then
         ''
           gpgAgentPid=$(${gpgConnectAgent} --no-autostart 'getinfo pid' /bye 2>/dev/null \
             | ${pkgs.gnused}/bin/sed -n 's/^D //p' || true)

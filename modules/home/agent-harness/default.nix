@@ -12,7 +12,8 @@ let
   inherit (harness) active rtk;
 
   claudeEnable = config.dedsm.claude-code.enable;
-  rtkConfigDir = if pkgs.stdenv.isDarwin then "Library/Application Support/rtk" else ".config/rtk";
+  rtkConfigDir =
+    if pkgs.stdenv.hostPlatform.isDarwin then "Library/Application Support/rtk" else ".config/rtk";
   antigravityRtk = active.rtk.antigravity;
   antigravityDirenv = active.direnv.antigravity;
 
@@ -179,7 +180,7 @@ in
     # comes from config, so attribute names must not depend on it. Home Manager
     # declares both systemd.user and launchd.agents on every platform.
     (lib.mkIf brainAnywhere {
-      systemd.user = lib.mkIf (!pkgs.stdenv.isDarwin) {
+      systemd.user = lib.mkIf (!pkgs.stdenv.hostPlatform.isDarwin) {
         services.brain-health = {
           Unit.Description = "brain store health check";
           Service = {
@@ -196,7 +197,7 @@ in
           Install.WantedBy = [ "timers.target" ];
         };
       };
-      launchd.agents.brain-health = lib.mkIf pkgs.stdenv.isDarwin {
+      launchd.agents.brain-health = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         enable = true;
         config = {
           ProgramArguments = [ "${brain.healthNotify}" ];

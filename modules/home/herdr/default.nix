@@ -205,7 +205,7 @@ let
   # macOS builds ship a different set, keys.macos.json (cmd rather than
   # ctrl-shift, plus Mac terminal editing keys; `DEFAULTS` in src/keys.rs).
   # Copied out so the closure holds this one file, not the whole source tree.
-  shippedKeysName = if pkgs.stdenv.isDarwin then "keys.macos.json" else "keys.json";
+  shippedKeysName = if pkgs.stdenv.hostPlatform.isDarwin then "keys.macos.json" else "keys.json";
   shippedKeys = pkgs.runCommand "herdr-app-shipped-keys.json" { } ''
     cp ${pkgs.unstable.herdr-desktop.src}/defaults/${shippedKeysName} $out
   '';
@@ -333,7 +333,7 @@ in
     # session's launchd domain, so the app and every core it starts see it.
     # Run at login and on every activation that changes the agent.
     launchd.agents.herdr-env = {
-      enable = pkgs.stdenv.isDarwin;
+      enable = pkgs.stdenv.hostPlatform.isDarwin;
       config = {
         ProgramArguments = [
           "/bin/launchctl"

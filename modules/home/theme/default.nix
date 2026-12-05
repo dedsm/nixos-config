@@ -10,7 +10,7 @@
 with lib;
 let
   cfg = config.dedsm.theme;
-  isLinux = pkgs.stdenv.isLinux;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
   homeDir = config.home.homeDirectory;
 
   # Solarized, from ./solarized.nix, with the `#` tmux wants.

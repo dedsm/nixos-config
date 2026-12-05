@@ -71,7 +71,7 @@ with lib;
           disabled = false;
           # Notifications cause shell to hang on macOS after long-running commands
           # https://github.com/starship/starship/issues/7128
-          show_notifications = !pkgs.stdenv.isDarwin;
+          show_notifications = !pkgs.stdenv.hostPlatform.isDarwin;
           min_time_to_notify = 45000;
         };
 

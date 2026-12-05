@@ -63,11 +63,9 @@ with lib;
         systemd.enable = false;
         # Hyprland 0.55 deprecated hyprlang in favor of lua; generate hyprland.lua.
         configType = "lua";
-        # Both from unstable until 26.11; the assertion in modules/nixos/hyprland
-        # lists these lines. Left at its default, package would add 26.05's
-        # Hyprland to the profile too. portalPackage is null because the system
-        # module already provides the portal, and this module would override it
-        # with a `hyprland` argument that xdph 1.5.0 no longer accepts.
+        # The system's Hyprland, so the session and this config can never
+        # diverge. portalPackage is null because the system module
+        # (programs.hyprland) already installs the portal.
         package = osConfig.programs.hyprland.package;
         portalPackage = null;
 

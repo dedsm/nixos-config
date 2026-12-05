@@ -13,7 +13,10 @@ multimodal projector).
 - **The service** is nixpkgs' `services.llama-cpp`: `llama-server` from llama.cpp in its router mode,
   at `http://127.0.0.1:8012`, as a sandboxed system service with a dynamic user.
 - **The models** are listed in `modules/nixos/local-llm/models.json`. Nix downloads each one into the
-  store and the module generates the server's preset file from the list.
+  store and the module generates the server's preset file (INI, via `lib.generators.toINI`) from the
+  list. Since 26.11 the nixpkgs module takes every `llama-server` flag as an attribute of
+  `services.llama-cpp.settings` and the preset only as a file (`settings.models-preset`); its own
+  attrset `modelsPreset` and `extraFlags` are gone.
 - **The build** is `pkgs.unstable.llama-cpp-vulkan`, so models run on the iGPU.
 
 The server listens on loopback only, and that matters: `modules/nixos/core` turns the firewall off.

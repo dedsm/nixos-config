@@ -232,13 +232,15 @@ The input is pinned to a release tag (`github:anomalyco/hex/v3.4.0`) because the
 `dev`, Hex's newest development builds. `nix flake update` therefore won't move it: change the tag in
 `flake.nix`, then run `nix flake update hex`. Hex's in-app updater doesn't touch a Nix install.
 
-The input follows this repo's `unstable`, not `nixpkgs`, because Hex needs a newer Rust than 26.05's
-1.95 (v3.1.2 needed 1.97). Don't leave it on Hex's own pinned nixpkgs: Hex's docs warn that it can then end up on an older
-glibc than the system's graphics drivers need, find no Vulkan adapter, and not open its window. `unstable`
-avoids that because its glibc is at least as new as the one the drivers are built against.
+The input follows this repo's `nixpkgs`. Don't leave it on Hex's own pinned nixpkgs: Hex's docs warn
+that it can then end up on an older glibc than the system's graphics drivers need, find no Vulkan
+adapter, and not open its window. Following the system's own nixpkgs rules that out. Until 26.11 it
+followed `unstable` instead, because Hex needed a newer Rust than 26.05's 1.95 (v3.1.2 needed 1.97);
+26.11 ships 1.99. If a future Hex needs a newer Rust than the release has, point it back at
+`unstable`, whose glibc is at least as new as the system's.
 
 **Building takes a while.** Hex has no binary cache, so it compiles from source, its tests included:
-expect well over 10 minutes on manwe. Updating `unstable` usually changes the derivation, so it
+expect well over 10 minutes on manwe. Updating `nixpkgs` usually changes the derivation, so it
 usually means another rebuild, not only bumping Hex's tag.
 
 ## Privacy

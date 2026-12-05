@@ -40,21 +40,27 @@ in
       # The Vulkan build, for the iGPU. From unstable because that's the version
       # the router mode was tested on here.
       package = pkgs.unstable.llama-cpp-vulkan;
-      # Loopback only: modules/nixos/core turns the firewall off.
-      host = "127.0.0.1";
-      # Not the module's 8080, which development servers tend to want.
-      port = 8012;
-      modelsPreset = lib.mapAttrs (
-        _: model: model.preset // { model = "${modelFile model}"; } // mmprojPreset model
-      ) models;
-      extraFlags = [
-        "--models-max"
-        "2"
+      # llama-server's command-line flags, one attribute each.
+      settings = {
+        # Loopback only: modules/nixos/core turns the firewall off.
+        host = "127.0.0.1";
+        # Not the module's 8080, which development servers tend to want.
+        port = 8012;
+        # The router's model list. Since 26.11 the module takes the INI file
+        # itself rather than an attrset; this is the same toINI the 26.05 module
+        # ran on it.
+        models-preset = pkgs.writeText "llama-models.ini" (
+          lib.generators.toINI { } (
+            lib.mapAttrs (
+              _: model: model.preset // { model = "${modelFile model}"; } // mmprojPreset model
+            ) models
+          )
+        );
+        models-max = 2;
         # Frees a model after 4 hours unused. Long, because the first request
         # after that waits for the load, which is 4 s for a 5 GB model.
-        "--sleep-idle-seconds"
-        "14400"
-      ];
+        sleep-idle-seconds = 14400;
+      };
     };
 
     systemd.services.llama-cpp.environment = {

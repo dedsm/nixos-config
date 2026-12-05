@@ -58,7 +58,6 @@ in
       "quiet"
       "systemd.show_status=false"
     ];
-    boot.initrd.verbose = false;
     boot.consoleLogLevel = 0;
     i18n = {
       defaultLocale = cfg.defaultLocale;

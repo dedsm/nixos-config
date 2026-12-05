@@ -266,17 +266,30 @@ let
       };
   };
 
-  clearOnLogout = service: {
-    ${service}.rules.session.fingerprint-policy-clear = {
-      order = config.security.pam.services.${service}.rules.session.unix.order + 10;
-      control = "optional";
-      modulePath = "${pkgs.pam}/lib/security/pam_exec.so";
-      args = [
-        "quiet"
-        "${clearScript}"
-      ];
+  # After pam_unix on a service with NixOS' default stack. A service that
+  # defines its whole stack itself (`useDefaultRules = false` — greetd since
+  # 26.11, whose session is `include login`) has no pam_unix of its own, so the
+  # hook goes after its last rule instead: after the included stack has run.
+  clearOnLogout =
+    service:
+    let
+      svc = config.security.pam.services.${service};
+      others = filterAttrs (name: _: name != "fingerprint-policy-clear") svc.rules.session;
+      lastOrder = foldl' max 0 (
+        mapAttrsToList (_: rule: rule.order) (filterAttrs (_: r: r.enable) others)
+      );
+    in
+    {
+      ${service}.rules.session.fingerprint-policy-clear = {
+        order = (if svc.useDefaultRules then svc.rules.session.unix.order else lastOrder) + 10;
+        control = "optional";
+        modulePath = "${pkgs.pam}/lib/security/pam_exec.so";
+        args = [
+          "quiet"
+          "${clearScript}"
+        ];
+      };
     };
-  };
 in
 {
   options.dedsm.fingerprintPolicy = {
@@ -333,14 +346,16 @@ in
     passwordServices = mkOption {
       description = ''
         PAM services whose successful password authentication refreshes the
-        password clock. Each needs a `unix` rule in its auth stack.
+        password clock. Each needs a `unix` rule in its auth stack, so NixOS'
+        default rule stack. greetd is not listed because it has no stack of its
+        own since 26.11: its auth is `substack login`, so a greeter login is
+        stamped by `login`'s rules.
       '';
       type = with types; listOf str;
       default = [
         "dankshell"
         "sudo"
         "login"
-        "greetd"
       ];
     };
 
@@ -378,6 +393,18 @@ in
         assertion = config.security.polkit.enable;
         message = "dedsm.fingerprintPolicy is enforced by a polkit rule, and polkit is disabled.";
       }
+    ]
+    ++ map (service: {
+      # Checked before the stack is rendered, which would otherwise fail on the
+      # missing rule with "rules.auth.unix.order … has no value defined".
+      assertion = config.security.pam.services.${service}.useDefaultRules;
+      message = ''
+        dedsm.fingerprintPolicy.passwordServices: `${service}` defines its own PAM
+        rule stack (useDefaultRules = false), so it has no pam_unix rule to stamp
+        after. List the service its auth stack includes or substacks instead.
+      '';
+    }) cfg.passwordServices
+    ++ [
       {
         assertion = cfg.fingerprintGrace < cfg.maxTimeSinceUnlock;
         message = "dedsm.fingerprintPolicy.fingerprintGrace is longer than maxTimeSinceUnlock, which can never be reached.";

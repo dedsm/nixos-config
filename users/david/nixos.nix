@@ -20,7 +20,6 @@
   home.packages = with pkgs; [
     gnome-themes-extra
     adwaita-icon-theme
-    gnome-icon-theme
     gnome-calculator
     nautilus
     eog
@@ -42,7 +41,7 @@
     wireshark
     pavucontrol
     pamixer
-    xsane
+    simple-scan # xsane went with GTK 2 in 26.11
     imagemagick
     slurp
     grim

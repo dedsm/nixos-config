@@ -8,8 +8,8 @@ swaync, hyprlock, hypridle, darkman — plus the two tray applets, avizo and cli
 With 2.0 the project moved from AvengeMedia to Dux Labs and is now "Dux Shell": nixpkgs renamed the
 package `dux-shell` (and the greeter `dux-greeter`), and the shell moved its config, state and cache
 from `DankMaterialShell` to `dms` (`~/.config/dms`, `~/.local/state/dms`, `~/.cache/dms`), leaving
-the old names behind as symlinks. The binary is still `dms`, the unit still `dms.service`, and
-26.05's NixOS module is still `programs.dms-shell` — it becomes `programs.dux-shell` with 26.11.
+the old names behind as symlinks. The binary is still `dms` and the unit still `dms.service`; the
+NixOS module is `programs.dux-shell` since 26.11 (`programs.dms-shell` before).
 
 Two modules configure it:
 
@@ -20,25 +20,27 @@ Two modules configure it:
 
 ## Packaging
 
-`programs.dms-shell` is a **nixpkgs** module; there is no home-manager module in nixpkgs, which is
+`programs.dux-shell` is a **nixpkgs** module; there is no home-manager module in nixpkgs, which is
 why the settings file is written with plain `xdg.configFile`. Upstream also ships its own flake
 with both, but mixing its package with the nixpkgs module drops some dependency wiring, so both
-come from nixpkgs here. The package is taken from `unstable` (`dux-shell` 2.0.0) because 26.05 is
-a major release behind (1.4.6).
+come from nixpkgs here — since 26.11 from the release itself, with the module's default package
+and Quickshell. Under 26.05 (whose package was a major release behind, 1.4.6) the package,
+Quickshell and `qtengine` were all taken from `unstable`.
 
-**Quickshell has to come from `unstable` too** (`programs.dms-shell.quickshell.package`). The
-package wraps QML modules into the shell's environment — kirigami, sonnet, qtmultimedia,
-kimageformats — and those are unstable's, built on Qt 6.12. Stable's Quickshell 0.3.0 is built on
-Qt 6.11, and Qt refuses to load a plugin from a different build: the journal said
+**Quickshell has to come from the same package set as the shell.** The package wraps QML modules
+into the shell's environment — kirigami, sonnet, qtmultimedia, kimageformats — built on that set's
+Qt, and Qt refuses to load a plugin from a different build. When the shell came from unstable (Qt
+6.12) and Quickshell from 26.05 (Qt 6.11) the journal said
 `libquickmultimediaplugin.so uses incompatible Qt library. (6.12.0)` followed by
 `QtMultimedia not available`, and the shell ran without it. Nothing else complained, which is the
-trap — a Qt split shows up only as features that quietly are not there. With both on unstable the
-journal instead says `Using Qt multimedia with FFmpeg`, and `dms doctor` reports the Quickshell
-version. The greeter's Quickshell follows this option by default, so it is covered too; so is the
-`qtengine` platform theme the unit loads (see [`theme.md`](./theme.md)), which comes from unstable
-as well. If the two inputs are ever bumped separately, check the Qt versions match:
+trap — a Qt split shows up only as features that quietly are not there. Matched, the journal
+instead says `Using Qt multimedia with FFmpeg`, and `dms doctor` reports the Quickshell version.
+The greeter's Quickshell follows `programs.dux-shell.quickshell.package` by default, so it is
+covered too; so is the `qtengine` platform theme the unit loads (see [`theme.md`](./theme.md)).
+If any of them is ever moved to `unstable` again, move all of them, and check the Qt versions:
 
 ```bash
+nix eval --raw .#nixosConfigurations.manwe.pkgs.qt6.qtbase.version
 nix eval --raw .#nixosConfigurations.manwe.pkgs.unstable.qt6.qtbase.version
 ```
 
@@ -63,11 +65,11 @@ sync-shell`. The re-run recomputes the `.dankrev` content hash that names the di
 extracts itself into at runtime (`$XDG_RUNTIME_DIR/dms-shell/<dankrev>/`); editing the embed dir in
 place would leave that hash stale and let a previously-extracted copy win.
 
-26.05's module still has v1's feature toggles, each pulling in a helper. Two are built into the 2.0
-binary — unstable's module removed them for that reason — so `enableSystemMonitoring` (a stale
-`dgop` 0.2.2) and `enableClipboardPaste` (`wtype`) are off. `matugen` (theming) and `cava` stay;
-unstable's module installs both by default. `enableCalendarEvents` is off — no khal here. All of
-this goes away with the 26.11 module.
+26.11's module has none of v1's feature toggles (`enableSystemMonitoring`, `enableClipboardPaste`,
+`enableCalendarEvents`, …): what they installed is either built into the 2.0 binary or, for
+`matugen` (theming) and `cava`, installed by default and dropped through `excludePackages`. Setting
+one is an evaluation error. A calendar backend (no khal here) would be installed separately and
+picked in DMS's settings.
 
 ## Settings: a declared `config.d/` drop-in over a writable `settings.json`
 
@@ -405,8 +407,8 @@ with HEVC/AV1 on AMD. It was chosen over wl-screenrec for the window entry alone
   in the rectangle the window occupied when picked. Expect a hidden window to freeze on its last
   frame: many apps stop redrawing when they think nobody can see them.
 
-  This needs xdph 1.5.0 or newer, which is why `modules/nixos/hyprland` takes Hyprland and xdph from
-  unstable until 26.11. Earlier releases, without upstream
+  This needs xdph 1.5.0 or newer, which 26.11 ships (under 26.05 `modules/nixos/hyprland` took
+  Hyprland and xdph from unstable for it). Earlier releases, without upstream
   [`ba31964`](https://github.com/hyprwm/xdg-desktop-portal-hyprland/commit/ba31964ee42b56bcb0d3b78a64ead5d8a1c3c6f6),
   hand PipeWire consumers only the first plane of each dma-buf. This iGPU's compositor buffers use DCC
   modifiers, which carry extra metadata planes, so gsr could not import a single frame: "failed to

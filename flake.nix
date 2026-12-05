@@ -2,10 +2,10 @@
   description = "David's NixOS configuration";
 
   inputs = {
-    nixpkgs.url = "nixpkgs/nixos-26.05";
+    nixpkgs.url = "nixpkgs/nixos-26.11";
     unstable.url = "nixpkgs/nixos-unstable";
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixos-hardware = {
@@ -18,25 +18,18 @@
     };
 
     # Pinned to a release tag because the default branch is `dev`, its newest
-    # development builds. Follows unstable because 26.05's Rust is too old for
-    # it. See docs/hex.md.
+    # development builds. Follows nixpkgs so it links the system's glibc and
+    # Vulkan stack. See docs/hex.md.
     hex = {
       url = "github:anomalyco/hex/v3.4.0";
-      inputs.nixpkgs.follows = "unstable";
+      inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
 
     darwin = {
-      url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
+      url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-
-    # TEMPORARY: the nixos-26.05 revision whose linuxPackages_latest is 7.3.4,
-    # the last kernel on which manwe's AX210 survived every resume (7.3.5 lost
-    # it twice in four). Used only for boot.kernelPackages in
-    # hosts/manwe/hardware-configuration.nix, which also fails the build once
-    # the pin is past its expiry date. Remove both together.
-    nixpkgs-kernel-pin.url = "https://releases.nixos.org/nixos/26.05/nixos-26.05.14234.f1e5c356f35d/nixexprs.tar.zst";
   };
 
   outputs =
@@ -48,7 +41,6 @@
       hyprdynamicmonitors,
       hex,
       darwin,
-      nixpkgs-kernel-pin,
       self,
       ...
     }:
@@ -68,7 +60,6 @@
           hyprdynamicmonitors
           hex
           darwin
-          nixpkgs-kernel-pin
           self
           ;
       };

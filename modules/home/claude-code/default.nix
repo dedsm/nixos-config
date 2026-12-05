@@ -6,7 +6,7 @@
 }:
 let
   cfg = config.dedsm.claude-code;
-  isDarwin = pkgs.stdenv.isDarwin;
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
 
   # Claude Code package, pinned to an exact release.
   #

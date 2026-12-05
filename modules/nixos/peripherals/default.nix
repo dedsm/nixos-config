@@ -30,8 +30,9 @@ in
     # Logitech control
     hardware.logitech.wireless = {
       enable = true;
-      enableGraphical = true;
     };
+    # The solaar GUI (hardware.logitech.wireless.enableGraphical before 26.11).
+    programs.solaar.enable = true;
     # solaar needs users to be able to write to uinput
     hardware.uinput.enable = true;
 

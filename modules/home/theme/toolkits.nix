@@ -7,7 +7,7 @@
   pkgs,
   ...
 }:
-lib.mkIf (config.dedsm.theme.enable && pkgs.stdenv.isLinux) {
+lib.mkIf (config.dedsm.theme.enable && pkgs.stdenv.hostPlatform.isLinux) {
 
   qt = {
     enable = true;
@@ -87,6 +87,7 @@ lib.mkIf (config.dedsm.theme.enable && pkgs.stdenv.isLinux) {
     ];
 
     pointerCursor = {
+      enable = true;
       package = pkgs.vanilla-dmz;
       gtk = {
         enable = true;

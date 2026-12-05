@@ -22,34 +22,19 @@ in
   };
 
   config = mkIf cfg.enable {
-    # TODO(26.11): the option is `programs.dux-shell` from 26.11 on — upstream
-    # moved to Dux Labs with 2.0 and nixpkgs renamed the module and package.
-    # 26.05's module still carries the v1 name and v1 feature toggles.
-    programs.dms-shell = {
+    # Package, Quickshell and module all from nixpkgs. Upstream's own flake
+    # runs ahead, but mixing its package with this module drops some
+    # dependency wiring. Quickshell must be built against the same Qt as the
+    # QML modules the package wraps in — Qt refuses to load a plugin from a
+    # different build — which holds as long as both come from one package set.
+    # The greeter (modules/nixos/greetd) follows quickshell.package.
+    #
+    # Used unpatched. Up to 2.1.0 this overrode it to drop a
+    # `pkill -HUP -f 'gtk'` that killed the settings portal on every
+    # light/dark transition; 2.1.1 no longer has it. See docs/dms.md.
+    programs.dux-shell = {
       enable = true;
-      # 26.05 ships 1.4.6; unstable is 2.x, renamed `dux-shell`. Upstream's
-      # own flake runs ahead, but mixing its package with this module drops
-      # some dependency wiring, so track nixpkgs on both.
-      #
-      # Used unpatched. Up to 2.1.0 this overrode it to drop a
-      # `pkill -HUP -f 'gtk'` that killed the settings portal on every
-      # light/dark transition; 2.1.1 no longer has it. See docs/dms.md.
-      package = pkgs.unstable.dux-shell;
-      # Quickshell has to be built against the same Qt as the QML modules the
-      # package wraps in (kirigami, qtmultimedia, kimageformats — all from
-      # unstable). Stable's 0.3.0 is on Qt 6.11 against unstable's 6.12, and Qt
-      # refuses to load a plugin from a different build: QtMultimedia failed
-      # with "uses incompatible Qt library" and the shell ran without it. The
-      # greeter (modules/nixos/greetd) follows this option.
-      quickshell.package = pkgs.unstable.quickshell;
       systemd.enable = true;
-      # khal isn't part of this setup; the widget stays empty without it.
-      enableCalendarEvents = false;
-      # Both are built into the 2.0 binary — unstable's module removed the
-      # toggles for that reason — so 26.05's defaults only put a stale dgop
-      # (0.2.2) and an unused wtype on PATH.
-      enableSystemMonitoring = false;
-      enableClipboardPaste = false;
     };
 
     # Start the shell in parallel with the compositor rather than after it.
@@ -105,7 +90,7 @@ in
         QT_QPA_PLATFORMTHEME_QT6 = "qtengine";
         # Replaces the inherited value, so the user profile is spelled out
         # again (%u expands to the user name in a user unit).
-        QT_PLUGIN_PATH = "${pkgs.unstable.qtengine}/lib/qt-6/plugins:/etc/profiles/per-user/%u/lib/qt-6/plugins";
+        QT_PLUGIN_PATH = "${pkgs.qtengine}/lib/qt-6/plugins:/etc/profiles/per-user/%u/lib/qt-6/plugins";
       };
 
       serviceConfig.ExecStartPre = pkgs.writeShellScript "dms-wait-for-wayland" ''

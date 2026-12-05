@@ -205,7 +205,7 @@ walk and the zsh `precmd`, which must go in the same change: herdr-core's `exec 
 would otherwise run the `precmd` resume too. Two things to test first: that a hook can
 open `/dev/tty`, and that a Claude started from Claude's Bash tool (which inherits the
 token) doesn't report over its parent. An assertion in the module fails the build after
-2026-12-11 so this is checked; it reads the date the way the manwe kernel pin does
+2026-12-11 so this is checked; it reads the date the way the manwe kernel pin did
 (`self.lastModified`/`nixpkgs.lastModified`, passed to Home Manager in
 `modules/common/default.nix`).
 

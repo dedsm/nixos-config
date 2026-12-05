@@ -90,7 +90,7 @@ sudo nixos-rebuild switch --flake .#manwe
 # and hyperkey (https://hyperkey.app/) first.
 
 sudo nix --extra-experimental-features "nix-command flakes" \
-  run nix-darwin/nix-darwin-26.05#darwin-rebuild -- switch --flake .#morgoth
+  run nix-darwin/nix-darwin-26.11#darwin-rebuild -- switch --flake .#morgoth
 ```
 
 ### Everyday use

@@ -8,19 +8,18 @@ Everything here is revertible without a reboot.
 
 ## What it enables
 
-### 1. sched_ext via `services.scx` (`scx_lavd`)
+### 1. sched_ext via `services.scx-loader` (`scx_lavd`)
 
-sched_ext (mainline since kernel 6.12) lets the CPU scheduler be loaded as a BPF program instead of using the kernel's built-in EEVDF. `scx` is the upstream project shipping the schedulers and the loader daemon.
+sched_ext (mainline since kernel 6.12) lets the CPU scheduler be loaded as a BPF program instead of using the kernel's built-in EEVDF. `scx` is the upstream project shipping the schedulers; `scx_loader` is its D-Bus daemon that starts one at boot and swaps them at runtime. Since 26.11 nixpkgs runs schedulers only through it — `services.scx`, which ran one scheduler binary as a plain unit, is gone. Check or switch with `scxctl get` / `scxctl switch -s scx_bpfland`.
 
 `scx_lavd` is latency- and power-aware. The gain is behaviour under load: when something saturates the cores — a `nixos-rebuild`, a large build, a browser with many tabs — the compositor, input handling and audio keep their timing instead of being fair-shared into stutter. It trades a little throughput for that.
 
 Safety properties worth knowing:
 
 - The kernel watchdogs the BPF scheduler. If it stalls a runnable task past a timeout, the kernel evicts it and EEVDF resumes automatically.
-- The unit is gated on `ConditionPathIsDirectory=/sys/kernel/sched_ext`, so on a kernel without sched_ext it simply doesn't start — it can't fail the boot.
 - It only governs `SCHED_NORMAL`/`BATCH`/`IDLE`. Real-time threads (pipewire) stay with the kernel's RT class.
 
-Change scheduler per host with `dedsm.performance.scheduler`. `scx_bpfland` is the main alternative (interactive-focused, less power-aware). Note nixpkgs defaults `services.scx.scheduler` to `scx_rustland`, which runs its policy in userspace — an experimentation vehicle, not a fast default. The module overrides it.
+Change scheduler per host with `dedsm.performance.scheduler`, which becomes scx_loader's `default_sched`; the module asserts the name is one `scx.rustscheds` provides. `scx_bpfland` is the main alternative (interactive-focused, less power-aware). nixpkgs sets no `default_sched`, so without the option scx_loader would start nothing.
 
 ### 2. `ananicy-cpp` with the CachyOS rule set
 

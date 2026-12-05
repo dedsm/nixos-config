@@ -16,33 +16,19 @@ security boundary; the greeter authenticates before a session exists.
    dank-greeter has no plymouth support.
 2. **The DMS greeter**: greetd's `default_session` is `dms-greeter`, running as
    its own system user in a short-lived Hyprland instance
-   (`services.displayManager.dms-greeter`). It reads david's DMS config, so the
+   (`services.displayManager.dux-greeter`). It reads david's DMS config, so the
    login screen carries the same theme and wallpaper as the desktop behind it.
 
    The greeter is its own package. Upstream split it out of the shell into
    [dux-greeter](https://github.com/duxlabs-dev/dux-greeter) (dank-greeter before
    2.0), and nixpkgs follows with a separate `dux-greeter` derivation (`dms-greeter`
    before 2.0) whose UI is baked into the binary the same way the shell's is (see
-   [`dms.md`](./dms.md#packaging)). 26.05's module has not caught up: it still
-   builds its greetd command as
-   `sh ${package}/share/quickshell/dms/Modules/Greetd/assets/dms-greeter -p …`,
-   against a tree 1.6.x no longer ships, and its `package` option defaults to
-   `programs.dms-shell.package` — so the unstable shell flows straight into a path
-   that is gone and greetd is left with a command it cannot exec. Nothing warns:
-   the path is inside a generated script, so evaluation and the full
-   `system.build.toplevel` both succeed and the failure only shows at boot, with
-   no `initial_session` to fall back to.
-
-   `dedsm.greetd` therefore `mkForce`s `default_session.command` to a script
-   modelled on unstable's, execing `${pkgs.unstable.dux-greeter}/bin/dms-greeter`
-   with no `-p` and with `pkgs.glib` added to PATH for the gdbus its fprintd
-   probe and portal reads need. Only that one command is overridden — the two
-   modules' `config` blocks are otherwise identical bar miracle-wm attribute
-   pathing and an autologin detail, neither of which applies here — so the
-   `dms-greeter` user, the cache dir, greetd's settings and the PAM stack all
-   still come from the module. **Delete the override on the move to 26.11**, whose
-   `services.displayManager.dux-greeter` module is unstable's rewrite. The
-   greeter's Quickshell follows `programs.dms-shell.quickshell.package`, so it
+   [`dms.md`](./dms.md#packaging)). The module and its greetd command are stock
+   nixpkgs since 26.11. (26.05's `dms-greeter` module still built the command
+   against the pre-1.6 tree — a path that no longer existed, which only failed at
+   boot — so until 26.11 `dedsm.greetd` `mkForce`d `default_session.command` to a
+   copy of unstable's script.) The
+   greeter's Quickshell follows `programs.dux-shell.quickshell.package`, so it
    gets the same Qt-matched build as the shell (see [`dms.md`](./dms.md#packaging)),
    which is why `dedsm.greetd` asserts that `dedsm.dms` is enabled too.
 3. **The session**: on a successful password the greeter hands over to
@@ -106,7 +92,7 @@ State lives in `/run/fingerprint-policy/`:
 
 - `password-auth` — mtime of the last password authentication, written by
   `pam_exec` from the auth stacks named in `passwordServices` (dankshell, sudo,
-  login, greetd). `/run` is a tmpfs, so "no file" and "nothing since boot" are
+  login — which also covers the greeter, see below). `/run` is a tmpfs, so "no file" and "nothing since boot" are
   the same thing: the restart condition needs no code and cannot be forgotten.
 - `fingerprint-unlock` — mtime of the last successful match, written by the
   monitor below. Any match counts, including a `sudo` one; that is the
@@ -130,11 +116,23 @@ equivalent for (see below).
 ### Logout, and greetd's two sessions
 
 The logout condition is `pam_exec` on the session stack of whatever opens the
-desktop — `sessionServices`, which is just `greetd`. Two details make that
+desktop — `sessionServices`, which is just `greetd`. Three details make that
 less obvious than it sounds:
 
-- **The login password now refreshes the clock.** greetd is in
-  `passwordServices`, and the greeter authenticates through it, so the stamp is
+- **greetd has no PAM stack of its own since 26.11.** Its module sets
+  `useDefaultRules = false` and delegates: auth and password are
+  `substack login`, account and session `include login`. Options set on the
+  `greetd` service itself (`enableGnomeKeyring`, `fprintAuth`, a `unix` rule to
+  anchor on) therefore do nothing — what the login screen does is `login`'s
+  configuration, and `dedsm.greetd` asserts the two settings it relies on
+  (keyring unlock on, fingerprint off; see "Keyring unlock" below). The policy
+  module asserts that every `passwordServices` entry has the default stack, so a
+  service like this can't be listed by mistake, and puts the logout hook after
+  the *last* rule of a self-defined session stack — after `include login` here —
+  where it would otherwise anchor on `pam_unix`. Before 26.11 greetd had the
+  default stack and was itself in `passwordServices`.
+- **The login password now refreshes the clock.** The greeter authenticates
+  through `login`'s stack, which is in `passwordServices`, so the stamp is
   written at login. The policy's "password after a restart" condition is
   therefore satisfied by the login itself, and fingerprint is available for the
   first lock of the session — which is exactly Apple's behaviour, and one thing
@@ -445,11 +443,13 @@ reset, not just `DMUB HPD IRQ` dock events).
 
 ## Keyring unlock (gnome-keyring)
 
-The greeter authenticates with a password on greetd's own PAM stack, which is
-the ordinary place to unlock the login keyring:
-`security.pam.services.greetd.enableGnomeKeyring = true` in
-`modules/nixos/greetd` runs both the auth handler (which forwards the typed
-password) and the session handler (`auto_start`).
+The greeter authenticates with a password through PAM, which is the ordinary
+place to unlock the login keyring. Since 26.11 greetd's service delegates its
+whole stack to `login` (see "Logout, and greetd's two sessions" above), so it
+is `login`'s `enableGnomeKeyring` — turned on by
+`services.gnome.gnome-keyring` — that runs both the auth handler (which forwards
+the typed password) and the session handler (`auto_start`). `dedsm.greetd`
+asserts it stays on; under 26.05 the same option was set on `greetd` itself.
 
 `modules/nixos/dms` sets the same option on the `dankshell` service, so the
 lock screen can also unlock the keyring — relevant after a session where the
@@ -466,7 +466,7 @@ cannot be unlocked from a screen locker (auth phase only stashes; the unlock
 lives in the session phase, which lockers never run), and everything in the
 old wallet file had already been re-created in gnome-keyring.
 
-## Rebuilds and the uwsm session units — carried patch
+## Rebuilds and the uwsm session units
 
 `nixos-rebuild switch` restarts *user* units whose definition changed, and
 uwsm's session units are booby-trapped for that. `wayland-session-bindpid@.service`
@@ -491,20 +491,14 @@ systemd[USER]: app-Hyprland-foot-….scope: Killing process … (.nixos-rebuild-
 Upstream fixed this in [nixpkgs#532275](https://github.com/NixOS/nixpkgs/pull/532275)
 (merged to master 2026-06-16, merge commit `a75cd823`) by setting
 `restartIfChanged = false` on `wayland-wm@` and `wayland-session-bindpid@` — the
-same treatment `niri.nix` and the display-manager modules already had. It was
-**not** backported to release-26.05, so `modules/nixos/hyprland/` carries it
-locally. `enableDefaultPath = false` goes with it: without it the generated
-drop-in would carry NixOS' default `PATH=`, clobbering the PATH uwsm imported
-into the user manager and breaking `uwsm app` spawns.
+same treatment `niri.nix` and the display-manager modules already had, plus
+`enableDefaultPath = false`: without it the generated drop-in would carry NixOS'
+default `PATH=`, clobbering the PATH uwsm imported into the user manager and
+breaking `uwsm app` spawns. 26.11 ships it; it was never backported to
+release-26.05, so until 26.11 `modules/nixos/hyprland/` carried the same two
+settings locally, with assertions that expired the copy.
 
-The patch expires by itself. Three assertions in that module fail the build when
-the pinned nixpkgs starts setting `restartIfChanged` on those units (delete the
-local block and this section), when uwsm's module moves upstream, or when the
-pin advances past the recheck date. The clock is `nixpkgs.lastModified`, not
-wall time — deliberately, since the bug can only bite on a rebuild that advances
-the pin, and pure eval has no wall clock anyway.
-
-Verify the drop-in survives any refactor here — `X-RestartIfChanged` is read
+Verify the drop-in is there after a nixpkgs bump — `X-RestartIfChanged` is read
 from the `[Service]` section, not `[Unit]`:
 
 ```bash

@@ -11,7 +11,7 @@ let
   cfg = config.dedsm.hex;
 
   transforms = pkgs.replaceVars ./hex.config.ts {
-    port = toString osConfig.services.llama-cpp.port;
+    port = toString osConfig.services.llama-cpp.settings.port;
   };
 
   # A PipeWire source carrying whatever the default output plays. Passive, so

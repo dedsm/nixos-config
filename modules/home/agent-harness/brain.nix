@@ -3,7 +3,7 @@
 # ./default.nix, which installs them. See docs/brain-skill.md.
 { pkgs }:
 let
-  isDarwin = pkgs.stdenv.isDarwin;
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   jq = "${pkgs.jq}/bin/jq";
   git = "${pkgs.git}/bin/git";
 

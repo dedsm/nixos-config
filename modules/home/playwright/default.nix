@@ -6,7 +6,7 @@
 }:
 let
   cfg = config.dedsm.playwright;
-  isLinux = pkgs.stdenv.isLinux;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
 
   # Playwright MCP support - dynamically resolve chromium path (Linux only, works natively on Darwin)
   pw = pkgs.playwright-driver;
