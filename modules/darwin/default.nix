@@ -3,6 +3,14 @@
   user,
   ...
 }:
+let
+  # US International with AltGr dead keys. One file, so fetched here instead of
+  # packaged; listed as manual-only in scripts/update-packages.sh.
+  usAltgrIntl = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/carjorvaz/macos-us-altgr-intl/0f9badc52f97a93ddc5c1f5b33222c69a9a8da9d/us-altgr-intl.keylayout";
+    hash = "sha256-fqi1l92dAod5RmQeaDJQ/fnp6umePL/zApPzyKGrUSM=";
+  };
+in
 {
   imports = [
     # Add darwin specific modules here
@@ -63,9 +71,14 @@
       upgrade = false;
     };
     brews = [
-      "cormacrelf/tap/dark-notify"
+      # Homebrew 6 refuses formulae from third-party taps unless trusted.
+      {
+        name = "cormacrelf/tap/dark-notify";
+        trusted = true;
+      }
     ];
     casks = [
+      "hyperkey"
       "keepingyouawake"
       "logi-options+"
       "middleclick"
@@ -111,12 +124,27 @@
       TrackpadThreeFingerTapGesture = 2;
     };
 
+    # Caps Lock is the hyper key, sending Control+Option+Command. No Shift:
+    # AeroSpace binds the Shift combinations separately.
+    CustomUserPreferences."com.knollsoft.Hyperkey" = {
+      capsLockRemapped = 2;
+      keyRemap = 1;
+      hyperFlags = 1835008;
+      launchOnLogin = true;
+    };
+
     controlcenter = {
       BatteryShowPercentage = true;
       Bluetooth = true;
       Sound = true;
     };
   };
+
+  # A copy, not a symlink into the store. Selecting it under Input Sources is
+  # still done by hand.
+  system.activationScripts.postActivation.text = ''
+    install -m 0644 ${usAltgrIntl} "/Library/Keyboard Layouts/us-altgr-intl.keylayout"
+  '';
 
   system.startup.chime = false;
 

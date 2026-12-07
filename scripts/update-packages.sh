@@ -37,7 +37,9 @@ done
 
 # Anything that deliberately has no updater, with the reason. Empty is fine —
 # this exists so an un-automatable pin is recorded rather than silently missing.
-declare -A MANUAL_ONLY=()
+declare -A MANUAL_ONLY=(
+  [us-altgr-intl]="single keylayout file pinned in modules/darwin/default.nix; rarely changes"
+)
 
 system="$(nix eval --raw --impure --expr builtins.currentSystem)"
 

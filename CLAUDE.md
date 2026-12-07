@@ -99,14 +99,18 @@ flake.nix                # Inputs, each host's system config and Home Manager us
 ```bash
 # Prerequisites:
 # 1. Install upstream nix: https://nix.dev/install-nix.html
-# 2. Install intl-altgr layout: https://github.com/carjorvaz/macos-us-altgr-intl
-# 3. Install hyperkey: https://hyperkey.app/
+# 2. Install Homebrew: https://brew.sh (nix-darwin manages its packages, not brew itself)
+#
+# After the first switch, by hand: select the US AltGr International layout under
+# System Settings > Keyboard > Input Sources (log out first if it isn't listed),
+# and give Hyperkey Accessibility permission. The layout file, the Hyperkey cask
+# and its Caps Lock setting come from modules/darwin/default.nix.
 
 # Initial nix-darwin install
 sudo nix --extra-experimental-features "nix-command flakes" run nix-darwin/nix-darwin-26.11#darwin-rebuild -- switch --flake .#morgoth
 
 # Subsequent rebuilds
-darwin-rebuild switch --flake .#morgoth
+sudo darwin-rebuild switch --flake .#morgoth
 ```
 
 ### NixOS Setup (manwe)
@@ -129,7 +133,7 @@ sudo nixos-rebuild switch --flake .#manwe
 sudo nixos-rebuild switch --flake .#manwe
 
 # Darwin rebuild
-darwin-rebuild switch --flake .#morgoth
+sudo darwin-rebuild switch --flake .#morgoth
 
 # Update flake inputs
 nix flake update
@@ -274,7 +278,7 @@ journalctl -b | grep -i error
 1. Write `hosts/<hostname>/default.nix` (start from `hosts/morgoth/`)
 2. Set the system options (`dedsm.aerospace.enable`, etc.) and `home-manager.users`
 3. Add to `darwinConfigurations` using `darwinHost.mkDarwinHost { name; system; user; modules = [ ./hosts/<hostname> ]; }`
-4. Deploy: `darwin-rebuild switch --flake .#<hostname>`
+4. Deploy: `sudo darwin-rebuild switch --flake .#<hostname>`
 
 ### Adding a New User
 1. Add the user to `users.users` in the host's module (`hosts/<hostname>/default.nix`)
@@ -330,9 +334,9 @@ The runner collects two kinds of updater and needs no list of its own for the fi
   `nix-update` can't touch it; nixpkgs' own `claude-code` uses a bespoke `update.sh` for the
   same reason.
 
-`MANUAL_ONLY` records anything that deliberately has no updater, with the reason. It is
-currently empty — it exists so a package that can't be automated is documented rather than
-silently missing.
+`MANUAL_ONLY` records anything that deliberately has no updater, with the reason, so a pin
+that isn't automated is documented rather than silently missing. It currently holds
+`us-altgr-intl`, the keyboard layout fetched in `modules/darwin/default.nix`.
 
 Two traps worth knowing: a package that *wraps* a nixpkgs package inherits **nixpkgs'**
 `updateScript`, which would try to update a nixpkgs checkout — strip it with
@@ -421,7 +425,7 @@ sudo nixos-rebuild switch --switch-generation <generation-number>
 ### System Recovery (Darwin)
 ```bash
 # Rollback to previous generation
-darwin-rebuild switch --rollback
+sudo darwin-rebuild switch --rollback
 
 # List available generations
 ls -la /nix/var/nix/profiles/system-*-link

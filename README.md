@@ -86,18 +86,19 @@ sudo nixos-rebuild switch --flake .#manwe
 ### macOS (nix-darwin)
 
 ```bash
-# Also install the intl-altgr layout (https://github.com/carjorvaz/macos-us-altgr-intl)
-# and hyperkey (https://hyperkey.app/) first.
+# Install Homebrew (https://brew.sh) first.
 
 sudo nix --extra-experimental-features "nix-command flakes" \
   run nix-darwin/nix-darwin-26.11#darwin-rebuild -- switch --flake .#morgoth
 ```
 
+After the first switch, select the US AltGr International layout under System Settings → Keyboard → Input Sources and give Hyperkey Accessibility permission.
+
 ### Everyday use
 
 ```bash
 sudo nixos-rebuild switch --flake .#manwe     # NixOS
-darwin-rebuild switch --flake .#morgoth       # Darwin
+sudo darwin-rebuild switch --flake .#morgoth  # Darwin
 
 nix flake check --no-build                    # Validate without building
 nix flake update                              # Bump input pins
