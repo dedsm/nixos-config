@@ -12,6 +12,32 @@
         condition = "gitdir:~/Develop/Carv/";
       }
     ];
+    # Control and Fn (Globe) swapped on the built-in keyboard, as System
+    # Settings > Keyboard > Modifier Keys stores it (`0-0-0` is the built-in
+    # keyboard's vendor-product; copied from `defaults -currentHost read -g`).
+    # Not nix-darwin's system.keyboard: that writes the hidutil table, which
+    # Hyperkey replaces with its own Caps Lock entry whenever it starts, and
+    # which also reached the MX Keys, whose Fn never leaves the keyboard, so
+    # its Control key went dead. Fn arrives as 0xFF0100000003 here, not the
+    # 0xFF00000003 nix-darwin remaps. macOS applies this when the keyboard
+    # attaches, so a change takes a logout to show.
+    targets.darwin.currentHostDefaults.NSGlobalDomain."com.apple.keyboard.modifiermapping.0-0-0" =
+      let
+        map = src: dst: {
+          HIDKeyboardModifierMappingSrc = src;
+          HIDKeyboardModifierMappingDst = dst;
+        };
+        fnTopCase = 1095216660483; # 0xFF00000003
+        fnVendor = 280379760050179; # 0xFF0100000003
+        leftControl = 30064771296; # 0x7000000E0
+        rightControl = 30064771300; # 0x7000000E4
+      in
+      [
+        (map fnTopCase rightControl)
+        (map fnVendor leftControl)
+        (map leftControl fnTopCase)
+        (map rightControl fnTopCase)
+      ];
     dedsm.zsh.extraInit = ''
       eval "$(/opt/homebrew/bin/brew shellenv)"
       eval "$(docker completion zsh)"

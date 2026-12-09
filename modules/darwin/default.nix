@@ -164,14 +164,6 @@ in
 
   system.primaryUser = user;
 
-  # Left Control and Fn (Globe) swapped, on every keyboard. Applied with
-  # hidutil, which replaces the whole mapping: if the Hyperkey Caps Lock
-  # remap stops working, look here first.
-  system.keyboard = {
-    enableKeyMapping = true;
-    swapLeftCtrlAndFn = true;
-  };
-
   programs.zsh.enable = true;
 
   programs.gnupg.agent = {
