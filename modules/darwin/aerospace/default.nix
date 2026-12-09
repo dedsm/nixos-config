@@ -61,17 +61,23 @@ in
           "cmd-alt-ctrl-shift-k" = "move up";
           "cmd-alt-ctrl-shift-l" = "move right";
 
+          # Join and resize stay on the hyper chord, with arrows, so plain
+          # alt is left to apps: herdr's Linux keys (alt-h/j/k/l moves between
+          # panes, alt-shift-h/j/k/l swaps them; modules/home/herdr) and AltGr,
+          # which is Option on us-altgr-intl (right Command too, hosts/morgoth).
+          # The alt-shift app launchers below take letters neither uses.
+
           # --- The "Join" Workflow (Replacing Split) ---
-          "alt-shift-h" = "join-with left";
-          "alt-shift-j" = "join-with down";
-          "alt-shift-k" = "join-with up";
-          "alt-shift-l" = "join-with right";
+          "cmd-alt-ctrl-shift-left" = "join-with left";
+          "cmd-alt-ctrl-shift-down" = "join-with down";
+          "cmd-alt-ctrl-shift-up" = "join-with up";
+          "cmd-alt-ctrl-shift-right" = "join-with right";
 
           # --- Resizing ---
-          "alt-h" = "resize width -1";
-          "alt-l" = "resize width +1";
-          "alt-j" = "resize height -1";
-          "alt-k" = "resize height -1";
+          "cmd-alt-ctrl-left" = "resize width -50";
+          "cmd-alt-ctrl-right" = "resize width +50";
+          "cmd-alt-ctrl-down" = "resize height -50";
+          "cmd-alt-ctrl-up" = "resize height +50";
 
           # --- Layouts ---
           "cmd-alt-ctrl-shift-space" = "layout floating tiling";

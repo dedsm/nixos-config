@@ -198,17 +198,39 @@ let
     };
   };
 
-  # The app's shipped keys.json, from the source of the exact version
-  # installed. The app compiles it in and writes it out only when keys.json is
+  # The base keys.json, from the source of the exact version installed. The
+  # app compiles its defaults in and writes them out only when keys.json is
   # missing, and keys.json holds every binding (not overrides on top of the
   # defaults), so a file with only managedKeys in it would drop all the rest.
-  # macOS builds ship a different set, keys.macos.json (cmd rather than
-  # ctrl-shift, plus Mac terminal editing keys; `DEFAULTS` in src/keys.rs).
-  # Copied out so the closure holds this one file, not the whole source tree.
-  shippedKeysName = if pkgs.stdenv.hostPlatform.isDarwin then "keys.macos.json" else "keys.json";
-  shippedKeys = pkgs.runCommand "herdr-app-shipped-keys.json" { } ''
-    cp ${pkgs.unstable.herdr-desktop.src}/defaults/${shippedKeysName} $out
-  '';
+  #
+  # Both platforms get the Linux set, so a chord does the same on either.
+  # macOS builds ship their own set instead, keys.macos.json (`DEFAULTS` in
+  # src/keys.rs), on Mac-app conventions rather than a translation of the
+  # Linux keys: cmd-d splits, ctrl-N picks a space rather than a tab, and
+  # nearly every action moves. On Darwin only its Mac standards are kept on
+  # top: quit, hide, settings, and in a terminal every cmd-/alt- key (copy,
+  # paste, search, cmd-arrow and alt-arrow line editing). The Linux set's
+  # alt keys are free on the Mac because Aerospace keeps to the hyper chord.
+  # Built here so the closure holds this one file, not the whole source tree.
+  appDefaults = "${pkgs.unstable.herdr-desktop.src}/defaults";
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+  keysBase = pkgs.runCommand "herdr-app-keys-base.json" { } (
+    if isDarwin then
+      ''
+        ${jq} -s '
+          .[1] as $mac
+          | .[0] * {
+              global: ($mac.global | with_entries(select(.key | IN("cmd-q", "cmd-h", "cmd-alt-h", "cmd-,")))),
+              terminal: ($mac.terminal | with_entries(select(.key | startswith("cmd-") or startswith("alt-"))))
+            }
+        ' ${appDefaults}/keys.json ${appDefaults}/keys.macos.json > $out
+      ''
+    else
+      "cp ${appDefaults}/keys.json $out"
+  );
+  # What the app itself writes on this platform when keys.json is missing:
+  # the previous base for a file made before the module recorded one.
+  appOwnKeys = "${appDefaults}/${if isDarwin then "keys.macos.json" else "keys.json"}";
 
   # ---- Settings and look --------------------------------------------------
   #
@@ -277,9 +299,39 @@ let
 
   emptyJson = pkgs.writeText "empty.json" "{}";
 
+  # The merge keeps whatever the existing keys.json holds, so when the base
+  # changes (an upgrade, or the switch away from keys.macos.json) a default
+  # the new base dropped or moved would linger, and win: macOS's ctrl-1 =
+  # space.select:1 would beat the Linux ctrl-1 = tab.select:1. So first drop
+  # every entry still equal to the previous base, i.e. a default nobody
+  # changed. The base is recorded after each merge; with no record, the file
+  # came from the app's own defaults. An entry you set to exactly the old
+  # default goes too.
+  pruneKeys = ''
+    file=${lib.escapeShellArg appDir}/keys.json
+    record=${lib.escapeShellArg stateDir}/keys.base.json
+    old="$record"
+    [ -e "$old" ] || old=${appOwnKeys}
+    if [ -e "$file" ] && ${jq} empty "$file" 2>/dev/null && ! cmp -s "$old" ${keysBase}; then
+      ${jq} -s '
+        .[0] as $old
+        | .[1]
+        | with_entries(.key as $ctx | .value |= with_entries(select(($old[$ctx] // {})[.key] != .value)))
+      ' "$old" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+    fi
+  '';
+  recordKeysBase = ''
+    if ${jq} empty ${lib.escapeShellArg appDir}/keys.json 2>/dev/null; then
+      mkdir -p ${lib.escapeShellArg stateDir}
+      cat ${keysBase} > ${lib.escapeShellArg stateDir}/keys.base.json
+    fi
+  '';
+
   mergeFiles = pkgs.writeShellScript "merge-herdr-app-files" ''
     mkdir -p ${lib.escapeShellArg appDir}
-    ${mergeJson "keys.json" shippedKeys managedKeys}
+    ${pruneKeys}
+    ${mergeJson "keys.json" keysBase managedKeys}
+    ${recordKeysBase}
     ${mergeJson "settings.json" emptyJson managedSettings}
   '';
 

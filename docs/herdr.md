@@ -87,12 +87,17 @@ watches these files and rewrites some of them.
   file, then the managed entries, so whatever the app or you change survives and the
   managed entries are reasserted on every switch. `keys.json` holds every binding, not
   overrides, and the app only writes its defaults when the file is missing, so the base for
-  it is the app's shipped `keys.json` (`keys.macos.json` on Darwin, see "macOS"), taken from
-  the installed version's source. Putting
+  it is the app's shipped Linux `keys.json` on both platforms (plus a few Mac standards on
+  Darwin, see "macOS"), taken from the installed version's source. Putting
   the defaults first also brings new default shortcuts in on an upgrade, which the app
   itself stops doing once the file has been edited; the cost is that a default you delete
   comes back on the next switch, so bind it to `"terminal"` instead to hand the key to the
-  program. `settings.json` holds overrides only, so its base is empty. Invalid JSON (a file
+  program. When the base itself changes (an upgrade, or the move off `keys.macos.json`),
+  entries still equal to the previous base are dropped from `keys.json` before the merge, so
+  a default the new base moved or removed doesn't linger and win; the base used is recorded
+  in `~/.local/state/herdr-desktop/keys.base.json`, and a file with no record is taken to
+  hold the app's own platform defaults. A binding you set to exactly an old default is
+  dropped too. `settings.json` holds overrides only, so its base is empty. Invalid JSON (a file
   mid-edit) is left alone with a warning.
 - **Theme files, the `herdr-nav` layout and the edge-nav mod are copied** into `themes/`,
   `layouts/` and `mods/edge-nav/`, and rewritten only when they change (an identical
@@ -113,7 +118,7 @@ herdr-app's own shortcuts are prefix-free chords. The module adds only what they
   as pending input for up to a second (`PENDING_INPUT_TIMEOUT` in the vendored GPUI), so
   the second key must follow within that second.
 
-The defaults worth knowing (Linux; macOS ships cmd-based ones instead):
+The defaults worth knowing, the same on both hosts (see "macOS" for why):
 
 | Action | herdr-app |
 |---|---|
@@ -265,11 +270,20 @@ and rewrites `keys.json` on its own.
 The module is the same on morgoth, with two differences, both because macOS builds of the
 app behave differently:
 
-- **The keys base is `keys.macos.json`.** A macOS build compiles in different defaults
-  (`DEFAULTS` in `src/keys.rs`): cmd rather than ctrl-shift shortcuts, plus Mac terminal
-  editing keys. The managed `ctrl+h/j/k/l` and `ctrl+f ctrl+l` go on top as on Linux; ctrl
-  is free there (Aerospace uses alt and the cmd-alt-ctrl hyper chord), and the defaults
-  claim neither.
+- **The keys are the Linux ones, not `keys.macos.json`.** A macOS build compiles in its own
+  defaults (`DEFAULTS` in `src/keys.rs`), on Mac-app conventions rather than a translation
+  of the Linux set: `cmd-d` splits, `ctrl-N` picks a space where Linux's picks a tab, and
+  nearly every action is on a different chord. The module gives morgoth the Linux
+  `keys.json` instead, so a chord does the same on both hosts, and keeps only the Mac
+  standards from `keys.macos.json` on top: `cmd-q`, `cmd-h`, `cmd-alt-h`, `cmd-,`, and in a
+  terminal every `cmd-`/`alt-` key (copy, paste, search, `cmd`/`alt`-arrow and -backspace
+  line editing, which beat the global `alt-left`/`alt-right` pane moves there; `alt-h/l`
+  still move). The Linux set's `alt` keys are free because Aerospace keeps to the
+  cmd-alt-ctrl hyper chord (its join and resize keys moved there for this) apart from
+  `alt-shift` app launchers on letters herdr doesn't use. The catch: Option is AltGr on
+  us-altgr-intl, so AltGr with a key herdr binds (`1`–`9`, `[`, `]`, `h/j/k/l`, arrows)
+  reaches herdr, not the terminal: no `¡` or `«` inside herdr. The managed `ctrl+h/j/k/l`
+  and `ctrl+f ctrl+l` go on top as on Linux.
 - **`HC_QUIET_MS` reaches the app through launchd.** Herdr.app (copied into
   `~/Applications/Home Manager Apps` with the other home packages, `targets.darwin.copyApps`) runs the bundle's own
   executable when opened from the Dock or Spotlight, not the `bin/herdr-app` wrapper, and
