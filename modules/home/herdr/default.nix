@@ -349,6 +349,8 @@ let
   '';
 in
 {
+  imports = [ ./claude-md.nix ];
+
   options.dedsm.herdr.enable = lib.mkEnableOption "Herdr (the herdr-desktop app and herdr-core)";
 
   config = lib.mkIf cfg.enable {

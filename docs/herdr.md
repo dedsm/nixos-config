@@ -214,6 +214,10 @@ The same switch installs herdr-core's own Claude skill (`share/skills/herdr-core
 from the package) at `~/.claude/skills/herdr-core/SKILL.md` on both hosts, so a session knows
 how to drive `hc`. It follows the package, so a bump updates it.
 
+The skill's listing alone doesn't get a blank session to load it, so `claude-md.nix` also keeps
+one line in `~/.claude/CLAUDE.md`: when `HC_TERMINAL_ID` is set, load the `herdr-core` skill at
+the start of the session. Only that line is added, and it is removed when `dedsm.herdr` is off.
+
 Not done, deliberately: Rex keeps the flags that shape a session (`--model`,
 `--permission-mode`, `--dangerously-skip-permissions`) in the resumed command, and the hook
 doesn't; a resumed session takes the settings' defaults. Adding them means reading
