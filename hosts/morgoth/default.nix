@@ -21,6 +21,10 @@
     # its Control key went dead. Fn arrives as 0xFF0100000003 here, not the
     # 0xFF00000003 nix-darwin remaps. macOS applies this when the keyboard
     # attaches, so a change takes a logout to show.
+    #
+    # Also right Command as right Option, i.e. AltGr for us-altgr-intl's
+    # accents and dead keys. System Settings can't set that (its Command
+    # entry covers both keys), but the entry is a plain list of pairs.
     targets.darwin.currentHostDefaults.NSGlobalDomain."com.apple.keyboard.modifiermapping.0-0-0" =
       let
         map = src: dst: {
@@ -31,12 +35,15 @@
         fnVendor = 280379760050179; # 0xFF0100000003
         leftControl = 30064771296; # 0x7000000E0
         rightControl = 30064771300; # 0x7000000E4
+        rightOption = 30064771302; # 0x7000000E6
+        rightCommand = 30064771303; # 0x7000000E7
       in
       [
         (map fnTopCase rightControl)
         (map fnVendor leftControl)
         (map leftControl fnTopCase)
         (map rightControl fnTopCase)
+        (map rightCommand rightOption)
       ];
     dedsm.zsh.extraInit = ''
       eval "$(/opt/homebrew/bin/brew shellenv)"
