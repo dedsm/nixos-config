@@ -349,8 +349,6 @@ let
   '';
 in
 {
-  imports = [ ./claude-md.nix ];
-
   options.dedsm.herdr.enable = lib.mkEnableOption "Herdr (the herdr-desktop app and herdr-core)";
 
   config = lib.mkIf cfg.enable {
@@ -411,11 +409,6 @@ in
     home.file.".local/bin/claude-herdr-session.sh" = lib.mkIf config.dedsm.claude-code.enable {
       executable = true;
       text = claudeHook;
-    };
-    # herdr-core ships a Claude skill for driving `hc`; link it where Claude
-    # Code looks, so every session knows the CLI.
-    home.file.".claude/skills/herdr-core/SKILL.md" = lib.mkIf config.dedsm.claude-code.enable {
-      source = "${pkgs.unstable.herdr-core}/share/skills/herdr-core/herdr-core/SKILL.md";
     };
     dedsm.claude-code.extraHooks = lib.mkIf config.dedsm.claude-code.enable {
       SessionStart = [
