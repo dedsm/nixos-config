@@ -78,11 +78,20 @@ in
       }
     ];
     casks = [
+      # Everyday apps, from casks rather than nixpkgs: they keep their own
+      # auto-update, and 1Password's browser integration and biometric unlock
+      # want a real /Applications install. Aerospace's app keys open
+      # Firefox, Google Chrome and Slack by name.
+      "1password"
+      "docker-desktop"
+      "firefox"
+      "google-chrome"
+      "slack"
+      "spotify"
       "hyperkey"
       "keepingyouawake"
       "logi-options+"
       "middleclick"
-      "orbstack"
     ];
   };
 
