@@ -210,6 +210,10 @@ The hook is not herdr-specific: any terminal that supports the protocol (Rex, wh
 a hook of its own through `rex skill setup`, writing to `~/.claude/settings.json`) would
 resume from the same report.
 
+The same switch installs herdr-core's own Claude skill (`share/skills/herdr-core/herdr-core/SKILL.md`
+from the package) at `~/.claude/skills/herdr-core/SKILL.md` on both hosts, so a session knows
+how to drive `hc`. It follows the package, so a bump updates it.
+
 Not done, deliberately: Rex keeps the flags that shape a session (`--model`,
 `--permission-mode`, `--dangerously-skip-permissions`) in the resumed command, and the hook
 doesn't; a resumed session takes the settings' defaults. Adding them means reading
