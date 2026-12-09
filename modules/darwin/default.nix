@@ -92,11 +92,16 @@ in
       "keepingyouawake"
       "logi-options+"
       "middleclick"
+      # Not in nixpkgs (proprietary, installs a privileged helper)
+      "openvpn-connect"
     ];
   };
 
   # Basic Darwin defaults
   system.defaults = {
+    # Left Control sends Globe after the Control/Fn swap (hosts/morgoth);
+    # this stops a bare press from opening the emoji picker or dictation.
+    hitoolbox.AppleFnUsageType = "Do Nothing";
     dock = {
       autohide = true;
       expose-group-apps = true;
