@@ -86,7 +86,7 @@
         morgoth = darwinHost.mkDarwinHost {
           name = "morgoth";
           system = "aarch64-darwin";
-          user = "david.de.sousa";
+          user = "david";
           modules = [ ./hosts/morgoth ];
         };
       };

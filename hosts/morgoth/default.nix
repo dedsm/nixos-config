@@ -4,7 +4,7 @@
 {
   dedsm.aerospace.enable = true;
 
-  home-manager.users."david.de.sousa" = {
+  home-manager.users.david = {
     imports = [ ../../users/david/darwin.nix ];
     programs.git.includes = [
       {
