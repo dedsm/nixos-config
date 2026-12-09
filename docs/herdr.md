@@ -232,8 +232,8 @@ and rewrites `keys.json` on its own.
   version's shipped `main.json`, generated on every switch (so it follows upstream changes
   to `main`, unlike a frozen `layout.clone`), with an edge-nav block at 0px at the bottom
   of the `work` column, which has no divider or gap to give it away. Select it once with
-  `herdr-app do layout.switch --name herdr-nav` (or `ctrl-shift-l`); the app remembers the
-  shown layout in `shared.json`. Another layout of your own needs
+  `herdr-app do layout.switch --name herdr-nav` (or `ctrl-shift-l`, `cmd-shift-l` on macOS)
+  on each new host; the app remembers the shown layout in `shared.json`. Another layout of your own needs
   `{ "id": "edge-nav", "type": "block", "size": { "px": 0 }, "content": { "mod": "edge-nav" } }`
   somewhere in its tree.
 - **Neovim:** the plugin is added to `programs.neovim.plugins` and maps whatever chords
