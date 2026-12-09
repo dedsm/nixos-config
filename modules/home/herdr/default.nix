@@ -6,8 +6,6 @@
   config,
   lib,
   pkgs,
-  self,
-  nixpkgs,
   ...
 }:
 let
@@ -42,92 +40,77 @@ let
   # ---- Resuming Claude Code after a lost terminal -------------------------
   #
   # When herdr-core loses a terminal (logout, reboot, `hc server stop`), it
-  # restarts it as a fresh shell under the same address ($HC_TERMINAL_ID) and
-  # in its last folder, but never reruns its program, and it records no agent
-  # session. So Claude Code's own hooks record one: which session runs in
-  # which terminal, kept when Claude is killed and dropped when it is quit.
-  # The restarted shell resumes it. See docs/herdr.md.
-  claudeRecords = "\${XDG_STATE_HOME:-$HOME/.local/state}/herdr-claude";
+  # restarts it as a fresh shell in its last folder, and, since 0.1.23, runs
+  # the command a program under it last reported through OSC 7577, the
+  # Program Resume Protocol. Claude Code (2.1.340) doesn't send one, so its
+  # own hooks do: SessionStart reports `claude --resume <id>` for Claude's pid
+  # (every start, /clear, /resume and fork reports again, replacing the last),
+  # and SessionEnd withdraws it. The same hook would work in Rex and any other
+  # terminal that speaks the protocol. See docs/herdr.md.
   claudeHookCommand = "~/.local/bin/claude-herdr-session.sh";
 
   # Claude Code hook: `start` (SessionStart) or `end` (SessionEnd), with the
   # hook's JSON on stdin. Fail-open and silent: it never blocks a session.
+  # `core` is coreutils, for base64 and sha256sum on both platforms.
   claudeHook = ''
     #!/bin/sh
-    [ -n "''${HC_TERMINAL_ID:-}" ] || exit 0
-    dir="${claudeRecords}"
-    record="$dir/$HC_TERMINAL_ID.json"
+    # No token, no resume support in this terminal: nothing to report to.
+    [ -n "''${OSC7577_TOKEN:-}" ] || exit 0
     input=$(cat) || exit 0
     session=$(printf '%s' "$input" | ${jq} -r '.session_id // empty' 2>/dev/null)
     [ -n "$session" ] || exit 0
+    # Interactive sessions only (`claude -p` and the SDK set another).
+    [ "''${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] || exit 0
 
+    # The owner of the report is Claude itself. A Claude that another one
+    # started from its Bash tool reports too: herdr-core prefers the ancestor.
+    claude=''${CLAUDE_PID:-}
+    if [ -z "$claude" ]; then
+      pid=$PPID
+      for _ in 1 2 3 4; do
+        case "$(ps -o comm= -p "$pid" 2>/dev/null)" in *claude*) claude=$pid; break ;; esac
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+        [ -n "$pid" ] || break
+      done
+    fi
+    [ -n "$claude" ] || exit 0
+
+    # A hook has no controlling terminal, so write to Claude's own: what goes
+    # there reaches herdr-core's pty as output of the program.
+    tty=$(ps -o tty= -p "$claude" 2>/dev/null | tr -d ' ')
+    case "$tty" in pts/* | tty*) tty=/dev/$tty ;; *) exit 0 ;; esac
+    [ -w "$tty" ] || exit 0
+
+    b64() { printf '%s' "$1" | ${core}/bin/base64 -w0; }
+
+    body="pid=$claude:time=$(${core}/bin/date +%s)"
     case "''${1:-}" in
       start)
-        # Interactive sessions only (`claude -p` and the SDK set another).
-        [ "''${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] || exit 0
-        # Only a Claude started at the terminal's own shell, the program
-        # herdr-core restarts: that shell's parent is herdr-core's holder. A
-        # Claude a script or another Claude starts is left alone.
-        claude=''${CLAUDE_PID:-}
-        if [ -z "$claude" ]; then
-          pid=$PPID
-          for _ in 1 2 3 4; do
-            case "$(ps -o comm= -p "$pid" 2>/dev/null)" in *claude*) claude=$pid; break ;; esac
-            pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-            [ -n "$pid" ] || break
-          done
-        fi
-        [ -n "$claude" ] || exit 0
-        shell=$(ps -o ppid= -p "$claude" 2>/dev/null | tr -d ' ')
-        holder=$(ps -o ppid= -p "''${shell:-0}" 2>/dev/null | tr -d ' ')
-        case "$(ps -o comm= -p "''${holder:-0}" 2>/dev/null)" in *herdr-core) ;; *) exit 0 ;; esac
-        mkdir -p "$dir" || exit 0
-        printf '%s' "$input" | ${jq} '{session_id, cwd, transcript_path}' > "$record.tmp" \
-          && mv "$record.tmp" "$record"
-        # Terminals closed with Claude still running leave a record behind.
-        find "$dir" -name '*.json' -mtime +30 -delete 2>/dev/null
+        body="$body:argv=$(b64 claude),$(b64 --resume),$(b64 "$session")"
+        cwd=$(printf '%s' "$input" | ${jq} -r '.cwd // empty' 2>/dev/null)
+        [ -z "$cwd" ] || body="$body:cwd=$(b64 "$cwd")"
         ;;
       end)
         # A kill (SIGHUP or SIGTERM as the session or the holder ends) ends a
-        # session with reason "other": keep the record. Any other reason is a
-        # quit (/exit, ctrl-d, logout) or a switch (/clear, /resume, which
-        # record the next session themselves): drop it, if it is still ours.
+        # session with reason "other": keep the report, it is what brings the
+        # session back. Any other reason is a quit (/exit, ctrl-d, logout) or a
+        # switch (/clear, /resume, which report the next session themselves).
         [ "$(printf '%s' "$input" | ${jq} -r '.reason // empty')" = other ] && exit 0
-        [ "$(${jq} -r '.session_id // empty' "$record" 2>/dev/null)" = "$session" ] && rm -f "$record"
+        body="$body:clear=1"
         ;;
+      *) exit 0 ;;
     esac
+
+    # SHA-256 of the body, ":" and the token, token on stdin of a builtin
+    # printf so it never shows in a process list.
+    mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | ${core}/bin/sha256sum | cut -c1-64)
+    printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac" > "$tty" 2>/dev/null
     exit 0
   '';
 
-  # Runs before the first prompt of a terminal's own shell: once, and only
-  # where a record says a Claude session was running when the terminal was
-  # lost. The record is consumed first, so a resume that fails is not retried
-  # by every later shell; the resumed session records itself again.
-  claudeResume = ''
-    if [[ -n $HC_TERMINAL_ID && -o interactive ]]; then
-      _herdr_claude_resume() {
-        add-zsh-hook -d precmd _herdr_claude_resume
-        unfunction _herdr_claude_resume
-        local rec="${claudeRecords}/$HC_TERMINAL_ID.json"
-        [[ -f $rec ]] || return 0
-        # The terminal's own shell, which herdr-core's holder starts; a zsh
-        # run inside it leaves the record for that one.
-        [[ $(ps -o comm= -p $PPID 2>/dev/null) == *herdr-core ]] || return 0
-        local id cwd transcript
-        id=$(${jq} -r '.session_id // empty' $rec 2>/dev/null)
-        cwd=$(${jq} -r '.cwd // empty' $rec 2>/dev/null)
-        transcript=$(${jq} -r '.transcript_path // empty' $rec 2>/dev/null)
-        rm -f $rec
-        # A session from another folder can't be resumed here (and the record
-        # can't be ours if herdr-core's state was wiped and addresses reused).
-        [[ -n $id && -n $cwd && ''${cwd:A} == ''${PWD:A} && -f $transcript ]] || return 0
-        print -P "%F{yellow}herdr: resuming the Claude session this terminal had ($id)%f"
-        claude --resume $id
-      }
-      autoload -Uz add-zsh-hook
-      add-zsh-hook precmd _herdr_claude_resume
-    fi
-  '';
+  # The records and the zsh `precmd` that the hook used to feed before herdr-core
+  # could resume a program itself.
+  oldClaudeRecords = "${config.xdg.stateHome}/herdr-claude";
 
   appDir = "${config.xdg.configHome}/herdr-app";
   stateDir = "${config.xdg.stateHome}/herdr-desktop";
@@ -271,6 +254,7 @@ let
   };
 
   jq = lib.getExe pkgs.jq;
+  core = pkgs.coreutils;
 
   # Same approach as the Claude Code settings (docs/claude-code.md): a jq deep
   # merge into the file the app owns, rather than a store symlink. For
@@ -448,39 +432,14 @@ in
         }
       ];
     };
-    programs.zsh.initContent = lib.mkIf config.dedsm.claude-code.enable (lib.mkOrder 1500 claudeResume);
-
-    # The hook and zsh resume above are meant to go: herdr-core resumes kept
-    # programs through OSC 7577 (herdrdev/herdr-core#429 and #433, on master
-    # 2026-11-26, in no release yet), so a SessionStart hook that sends one
-    # can replace all of it. This makes sure the switch is looked at.
-    assertions =
-      let
-        # 2026-12-11T00:00:00Z. Pure evaluation has no clock, so "now" is the
-        # newer of this repo's last commit and the locked nixpkgs: the build
-        # fails on the first commit or `nix flake update` after that date.
-        expires = 1796947200;
-        now = lib.max self.lastModified nixpkgs.lastModified;
-      in
-      [
-        {
-          assertion = !config.dedsm.claude-code.enable || now < expires;
-          message = ''
-            herdr's Claude Code resume (claude-herdr-session.sh and the zsh
-            precmd resume in modules/home/herdr) expired on 2026-12-11. Check
-            whether a herdr-core release with OSC 7577 resume (#429/#433) is out
-            and in use here; if so, replace both with a hook that sends OSC 7577
-            (see docs/herdr.md, "Resuming Claude Code"), or move `expires` on
-            deliberately.
-          '';
-        }
-      ];
-
     # The mod and themes first: keys.json binds edge-nav, and settings.json
     # names the themes, so both should exist when the app reloads those.
     home.activation.herdrDesktop = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       $DRY_RUN_CMD ${installFiles}
       $DRY_RUN_CMD ${mergeFiles}
+      # Session records the hook kept before herdr-core could resume a program
+      # itself; nothing reads them now.
+      $DRY_RUN_CMD rm -rf ${lib.escapeShellArg oldClaudeRecords}
     '';
   };
 }

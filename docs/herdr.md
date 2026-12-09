@@ -161,58 +161,64 @@ Quitting the app loses nothing, and neither does `hc server restart`: herdr-core
 every program running (see "Restarting after an update"). Logout, a reboot and
 `hc server stop` do lose them. herdr-core then restarts each kept terminal (the app's
 terminals are all kept, `"keep": true` in `hc get`) as a fresh shell in its last folder,
-under the **same address**, so `$HC_TERMINAL_ID` is unchanged: the terminal's record
-survives and only its program is replaced (`recover_kept` in herdr-core's `src/kept.rs`;
-addresses are never reused, since `next_id` only grows). Its agent status carries no
-session id (OSC 7501 reports state, app, title and message only), so herdr-core cannot
-resume an agent itself; the terminal herdr could, through `resume_agents_on_restore` and
-its own Claude hook.
+under the **same address** (`recover_kept` in herdr-core's `src/kept.rs`), and since
+0.1.23 it also runs the command the program under it last reported through **OSC 7577**,
+the Program Resume Protocol (<https://www.superlogical.com/rex/docs/build/program-resume>,
+herdr-core #429 and #433). Its agent status can't do this: OSC 7501 carries state, app,
+title and message, no session id.
 
-The module rebuilds that from Claude Code's side, in two parts:
+How the protocol works in herdr-core:
 
-- **A hook records the session.** `~/.local/bin/claude-herdr-session.sh`, on `SessionStart`
-  and `SessionEnd` (added through the claude-code module's `extraHooks`), keeps one record
-  per terminal in `$XDG_STATE_HOME/herdr-claude/<address>.json`: session id, folder and
-  transcript path. It records only an interactive Claude (`CLAUDE_CODE_ENTRYPOINT=cli`)
-  started at the terminal's own shell, the program herdr-core restarts. It checks this by
-  walking the process tree: Claude (`$CLAUDE_PID`) → shell → herdr-core's holder. A
-  `claude -p` from a script or from another Claude is left out. On `SessionEnd` the reason
-  decides: a kill (SIGHUP or SIGTERM, which is how the session ends when the holder or the
-  login goes) ends with reason `other`, and the record stays. Any other reason is a quit
-  (`/exit`, ctrl-d, logout) or a switch (`/clear`, `/resume`, whose next session records
-  itself), and the record is dropped. Records older than 30 days are pruned; a terminal
-  closed with Claude still running leaves one.
-- **The restarted shell resumes it.** zsh's first `precmd` in a herdr terminal looks for
-  the record, but only in the terminal's own shell (parent `herdr-core`), so a nested zsh
-  doesn't take it. It consumes the record, then runs `claude --resume <id>` if the record's
-  folder is the shell's and the transcript still exists. Leaving Claude afterwards drops
-  you at that shell. Consuming the record first means a resume that fails isn't retried
-  by every later shell; the resumed session records itself again.
+- herdr-core puts a random `OSC7577_TOKEN` in the environment of each terminal's first
+  process. A report is `ESC ] 7577 ; pid=…:time=…:argv=<base64>,…:cwd=<base64>:mac=<hex> ESC \`,
+  where `mac` is `sha256(body + ":" + token)`; one with `clear=1` instead of `argv`
+  withdraws it. Plain output (a `cat`, an ssh session) can't forge one: it lacks the token.
+- The report is only a hint, not a launch. It is accepted if `pid` is alive, the same
+  user's, and a descendant of the terminal's first process; `time` must be within 60 s of
+  the core's clock and not older than the last accepted report for that pid. A record whose
+  owner exits (grace of 2 s, for an exit just before the terminal ends) is dropped, and
+  among several records an ancestor's wins over a descendant's, so a Claude started from
+  another Claude's Bash tool can't take its parent's place.
+- After a loss the core starts the shell, runs the command from its argument list in the
+  reported folder, and does not retry a failed resume; you are left at a shell either way.
+  herdr-core has no trust rules (Rex has: `resume.trust.*`), so what a program reports is
+  what runs. That is the reason the hook below only ever reports `claude --resume <id>`.
 
-So a Claude Code session killed with its terminal comes back as the same conversation,
-in every pane at once after a reboot, without anyone at the keyboard. One that was quit
-doesn't come back. A Claude that crashed while its shell lived on is resumed at the next
-loss of that terminal unless a new session replaced the record first. Without the
-claude-code module (`dedsm.claude-code`) none of this is installed. Scrollback is not
-restored either way.
+Claude Code sends no OSC 7577 (checked in 2.1.337 and 2.1.340: no `7577` anywhere in the
+binary; it does know OSC 7501), so the module reports for it, from Claude's own hooks:
 
-**This is due to be replaced.** herdr-core gained OSC 7577, the Program Resume Protocol
-(<https://www.superlogical.com/rex/docs/build/program-resume>), in #429 and #433 on
-2026-11-26, after 0.1.22 and so in no release yet. A program under a kept terminal reports
-the command that resumes it, authenticated with the `OSC7577_TOKEN` herdr-core puts in the
-terminal's environment; after a loss herdr-core runs it through the terminal's shell
-(`zsh -ic '…; exec zsh -i'`, so you're still left at a shell), checks the folder, and
-doesn't retry a failed resume. Claude Code doesn't send it itself (2.1.330 has no trace of
-it), so the replacement is a `SessionStart` hook that writes `claude --resume <id>` and the
-folder to `/dev/tty` as an OSC 7577 report for Claude's pid, and a `SessionEnd` hook that
-sends `clear=1` for any reason but `other`. That removes the records, the process-tree
-walk and the zsh `precmd`, which must go in the same change: herdr-core's `exec zsh -i`
-would otherwise run the `precmd` resume too. Two things to test first: that a hook can
-open `/dev/tty`, and that a Claude started from Claude's Bash tool (which inherits the
-token) doesn't report over its parent. An assertion in the module fails the build after
-2026-12-11 so this is checked; it reads the date the way the manwe kernel pin did
-(`self.lastModified`/`nixpkgs.lastModified`, passed to Home Manager in
-`modules/common/default.nix`).
+- **`SessionStart`** → `~/.local/bin/claude-herdr-session.sh start` reports
+  `claude --resume <session id>` with `cwd` set to the session's folder, for Claude's pid
+  (`$CLAUDE_PID`, else found by walking up from the hook). It runs on every start, `/clear`,
+  `/resume`, fork and compaction, so the report always names the current session. A
+  hook has no controlling terminal (`/dev/tty` fails), so it writes to the terminal
+  of Claude's pid (`ps -o tty=`, `/dev/pts/N`), which reaches herdr-core's pty as output
+  of Claude. It does nothing without `OSC7577_TOKEN` (any other terminal) or outside an
+  interactive session (`CLAUDE_CODE_ENTRYPOINT=cli`; `claude -p` and the SDK are left out).
+- **`SessionEnd`** → `… end` sends `clear=1` for any reason but `other`. A kill (SIGHUP or
+  SIGTERM, which is how the session ends when the holder or the login goes) ends with
+  reason `other`, and the report stays: that is what brings the session back. A quit
+  (`/exit`, ctrl-d, logout) or a switch (`/clear`, `/resume`, whose next session reports
+  itself) withdraws it. The protocol says the same: never clear on SIGHUP or SIGTERM.
+
+A session killed with its terminal comes back as the same conversation, in every pane at
+once after a reboot, without anyone at the keyboard; leaving Claude afterwards drops you at
+the shell. One that was quit doesn't come back. The resumed Claude reports again from its
+own `SessionStart`. The hook is installed through the claude-code module's `extraHooks`,
+so without `dedsm.claude-code` none of this exists. Scrollback is not restored either way.
+The hook is not herdr-specific: any terminal that supports the protocol (Rex, which ships
+a hook of its own through `rex skill setup`, writing to `~/.claude/settings.json`) would
+resume from the same report.
+
+Not done, deliberately: Rex keeps the flags that shape a session (`--model`,
+`--permission-mode`, `--dangerously-skip-permissions`) in the resumed command, and the hook
+doesn't; a resumed session takes the settings' defaults. Adding them means reading
+Claude's command line and a keep/drop list per flag.
+
+Before herdr-core 0.1.23 the module kept a record per terminal in
+`$XDG_STATE_HOME/herdr-claude/` and a zsh `precmd` ran `claude --resume` from it. Both are
+gone (the activation script removes the directory), and the build no longer carries the
+date assertion that forced the switch.
 
 ## Pane navigation: edge-nav
 
