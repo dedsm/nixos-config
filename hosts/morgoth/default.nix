@@ -25,7 +25,7 @@
     # Also right Command as right Option, i.e. AltGr for us-altgr-intl's
     # accents and dead keys. System Settings can't set that (its Command
     # entry covers both keys), but the entry is a plain list of pairs.
-    targets.darwin.currentHostDefaults.NSGlobalDomain."com.apple.keyboard.modifiermapping.0-0-0" =
+    targets.darwin.currentHostDefaults.NSGlobalDomain =
       let
         map = src: dst: {
           HIDKeyboardModifierMappingSrc = src;
@@ -37,14 +37,22 @@
         rightControl = 30064771300; # 0x7000000E4
         rightOption = 30064771302; # 0x7000000E6
         rightCommand = 30064771303; # 0x7000000E7
+        # Right Command as AltGr, the same entry on both keyboards.
+        altGr = map rightCommand rightOption;
       in
-      [
-        (map fnTopCase rightControl)
-        (map fnVendor leftControl)
-        (map leftControl fnTopCase)
-        (map rightControl fnTopCase)
-        (map rightCommand rightOption)
-      ];
+      {
+        "com.apple.keyboard.modifiermapping.0-0-0" = [
+          (map fnTopCase rightControl)
+          (map fnVendor leftControl)
+          (map leftControl fnTopCase)
+          (map rightControl fnTopCase)
+          altGr
+        ];
+        # Logitech MX Keys S over Bluetooth, keyed vendor-product-0
+        # (1133 = 0x046d, 45944 = 0xb378). Only AltGr: its Fn never leaves
+        # the keyboard, so the Control/Fn swap must stay off it.
+        "com.apple.keyboard.modifiermapping.1133-45944-0" = [ altGr ];
+      };
     dedsm.zsh.extraInit = ''
       eval "$(/opt/homebrew/bin/brew shellenv)"
       eval "$(docker completion zsh)"
