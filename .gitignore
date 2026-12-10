@@ -16,3 +16,6 @@ ddclientPassword
 
 # Scratch space for working notes and patches; never committed
 tmp/
+
+# Python bytecode from running the brain CLI tests in place
+__pycache__/

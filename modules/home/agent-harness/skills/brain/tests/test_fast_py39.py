@@ -1,0 +1,38 @@
+"""`brain version` must run on a python without tomllib (3.9/3.10), so an old
+interpreter can still report the version skew instead of crashing."""
+
+from __future__ import annotations
+
+import subprocess
+import unittest
+
+from fixture import BRAIN_PY, PYTHON, SandboxCase
+
+
+class NoTomllib(SandboxCase):
+    def setUp(self):
+        super().setUp()
+        self.stub = self.sb.root / "py39"
+        self.stub.mkdir()
+        (self.stub / "tomllib.py").write_text(
+            'raise ImportError("tomllib is not available (simulated python 3.9)")\n',
+            encoding="utf-8")
+        self.extra = {"PYTHONPATH": str(self.stub)}
+
+    def test_stub_raises(self):
+        r = subprocess.run([PYTHON, "-c", "import tomllib"], capture_output=True, text=True,
+                           env=self.sb.environ(self.extra))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("simulated python 3.9", r.stderr)
+
+    def test_version_runs(self):
+        store = self.sb.root / "s"
+        store.mkdir()
+        r = self.sb.brain("version", extra={**self.extra, "BRAIN_DIR": str(store)})
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertRegex(r.stdout, r"^cli v\d+, store unstamped")
+        self.assertTrue(BRAIN_PY.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

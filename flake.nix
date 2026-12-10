@@ -105,6 +105,13 @@
         lib.filterAttrs (_: p: lib.isDerivation p && evaluates p) pkgs.local
       );
 
+      # The brain CLI's test suite, fast and slow tiers (docs/brain-skill.md):
+      # `nix build .#checks.<system>.brain`. The fast tier also runs inside the
+      # CLI's own build, so a rebuild fails on it too.
+      checks = lib.genAttrs supportedSystems (system: {
+        brain = (import ./modules/home/agent-harness/brain.nix { pkgs = mkPkgs system; }).tests;
+      });
+
       # `nix fmt` formats the repo. nixfmt is the formatter RFC 166 selected as
       # the Nix standard, which is why `pkgs.nixfmt` is now the RFC style and the
       # older one is `nixfmt-classic`. Declaring it here makes the choice

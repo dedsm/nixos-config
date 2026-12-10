@@ -16,7 +16,15 @@ let
   # Python only, so no dependency wiring; patchShebangs points it at the Nix
   # python3. This binary is the single source of truth for the store schema and
   # the pre-commit gate below; it must only ever change via this repo.
+  #
+  # The fast tests (tests/test_fast_*.py: no git, no dstask, no git-crypt, which
+  # the fixture also stubs out on a dev machine) run first, so a red fast test
+  # fails the rebuild. The slow tier is `tests` below.
   cli = pkgs.runCommandLocal "brain-cli" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    cp -R ${skillDir} src
+    chmod -R u+w src
+    (cd src && HOME=$TMPDIR PYTHONDONTWRITEBYTECODE=1 \
+      python3 -m unittest discover -s tests -p 'test_fast_*.py')
     install -Dm755 ${skillDir}/brain.py $out/bin/brain
     # `brain sync` refreshes the store from the canonical template; bake in
     # where this build's template lives (BRAIN_TEMPLATE_DIR still overrides).
@@ -32,9 +40,42 @@ let
   healthContext =
     syncHint:
     ''"~/brain store health (from `brain health`): " + $m + "\nOffer its remedy (e.g. \"run brain sync\" -> offer ${syncHint}; oversized log -> offer brain rotate-log) in your first reply, even if the user asked about something else. If they decline or ignore it, drop it for the rest of the session - never nag twice."'';
+
+  # Every test, fast and slow: `nix build .#checks.<system>.brain` (flake.nix).
+  # The slow tier drives real git history, the real dstask against a temp
+  # DSTASK_GIT_REPO, and (from the encryption work on) git-crypt and gnupg. All
+  # of it runs in the sandbox with HOME=$TMPDIR, no system git config and a git
+  # identity of its own; each test also builds its own isolated environment
+  # (tests/fixture.py). GNUPGHOME stays short because gpg-agent's socket path
+  # must fit sun_path (104 bytes on macOS): the GPG test fails, never skips,
+  # when the agent cannot start.
+  tests =
+    pkgs.runCommandLocal "brain-tests"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.git
+          pkgs.dstask
+          pkgs.git-crypt
+          pkgs.gnupg
+        ];
+      }
+      ''
+        export HOME=$TMPDIR GIT_CONFIG_NOSYSTEM=1 PYTHONDONTWRITEBYTECODE=1
+        export GIT_AUTHOR_NAME=brain-test GIT_AUTHOR_EMAIL=brain-test@example.invalid
+        export GIT_COMMITTER_NAME=brain-test GIT_COMMITTER_EMAIL=brain-test@example.invalid
+        git config --global user.name brain-test
+        git config --global user.email brain-test@example.invalid
+        export GNUPGHOME=$(mktemp -d "$TMPDIR/g.XXXXXX")
+        cp -R ${skillDir} src
+        chmod -R u+w src
+        cd src
+        python3 -m unittest discover -s tests -p 'test_*.py' -v
+        touch $out
+      '';
 in
 {
-  inherit skillDir cli;
+  inherit skillDir cli tests;
 
   # The commit hooks installed into ~/brain/.git/hooks by the activation script.
   # Nix is the single installer (the CLI has no `install-hooks` verb), so there is

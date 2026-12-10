@@ -44,7 +44,9 @@ nixos-config activation installs them into ~/brain/.git/hooks on every rebuild.
 
 All dates come from the system clock, never from page/log content: the writers stamp
 created/updated/started/finished automatically, `log` dates entries, and `today` is the
-authoritative "now" for any date a caller must supply by hand.
+authoritative "now" for any date a caller must supply by hand. Tests move the clock with
+BRAIN_TODAY/BRAIN_NOW, honoured only with BRAIN_TEST=1 (see _clock); the gate and
+`commit` refuse while a test clock is set.
 
 Stdlib only, on purpose: no runtime dependencies to wire through Nix.
 """
@@ -186,8 +188,169 @@ def brain_dir() -> Path:
     return Path(os.environ.get("BRAIN_DIR", str(Path.home() / "brain")))
 
 
+# --------------------------------------------------------------------------
+# The clock, the random source and the subprocess wrapper — one of each.
+#
+# Every date the CLI writes or compares comes from _today()/_now(); nothing
+# else reads the system clock (a test enforces it). Tests pin the clock with
+# BRAIN_TODAY (YYYY-MM-DD) and/or BRAIN_NOW (ISO date-time), and seed the one
+# random source with BRAIN_TEST_SEED — all three honoured ONLY with
+# BRAIN_TEST=1, because a writer would otherwise stamp a fake date into a
+# file committed later. For the same reason every commit the CLI makes
+# refuses while any of them is set (TEST_CLOCK_VARS), unless the fixture also
+# sets BRAIN_TEST_ALLOW_COMMIT=1: the gate (`check --staged`), `brain sync`
+# before it writes anything, and `_run` itself for any git verb that records
+# a commit (GIT_COMMIT_VERBS), so no later verb can slip past.
+# --------------------------------------------------------------------------
+
+TEST_CLOCK_VARS = ("BRAIN_TEST", "BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED")
+# git subcommands that create commits; `_run` refuses them under a test clock.
+GIT_COMMIT_VERBS = frozenset({"commit", "commit-tree", "merge", "cherry-pick", "revert",
+                              "rebase", "pull", "am"})
+# The time of day `_now()` reports when only BRAIN_TODAY is set: fixed, so
+# every time-of-day value under the test clock is deterministic.
+TEST_TIME_OF_DAY = datetime.time(12, 0)
+_CLOCK: dict | None = None
+_RANDOM = None
+
+
+def _clock() -> dict:
+    """The override in force, worked out once per process: {"today": date |
+    None, "now": datetime | None}. Warns about ignored variables, announces an
+    active override on stderr once, and dies on a malformed or inconsistent one."""
+    global _CLOCK
+    if _CLOCK is not None:
+        return _CLOCK
+    clock = {"today": None, "now": None}
+    if os.environ.get("BRAIN_TEST") != "1":
+        for var in ("BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED"):
+            if os.environ.get(var):
+                print(f"brain: {var} ignored (set BRAIN_TEST=1)", file=sys.stderr)
+        _CLOCK = clock
+        return clock
+    raw_today = os.environ.get("BRAIN_TODAY")
+    raw_now = os.environ.get("BRAIN_NOW")
+    if raw_today:
+        if not is_valid_date(raw_today):
+            die(f"BRAIN_TODAY={raw_today!r} is not a YYYY-MM-DD date")
+        clock["today"] = datetime.date.fromisoformat(raw_today)
+    if raw_now:
+        try:
+            now = datetime.datetime.fromisoformat(raw_now)
+        except ValueError:
+            die(f"BRAIN_NOW={raw_now!r} is not an ISO date-time (YYYY-MM-DDTHH:MM)")
+        if now.tzinfo is not None:  # the CLI works in local time
+            now = now.astimezone().replace(tzinfo=None)
+        clock["now"] = now
+    if clock["today"] and clock["now"] and clock["now"].date() != clock["today"]:
+        die(f"BRAIN_TODAY and BRAIN_NOW disagree ({clock['today'].isoformat()} vs "
+            f"{clock['now'].date().isoformat()})")
+    _CLOCK = clock
+    if clock["today"] or clock["now"]:
+        shown = (clock["today"] or clock["now"].date()).isoformat()
+        print(f"brain: clock overridden (BRAIN_TEST=1, today = {shown})", file=sys.stderr)
+    return clock
+
+
+def _now() -> datetime.datetime:
+    """Local date and time. BRAIN_NOW under BRAIN_TEST=1; with only BRAIN_TODAY
+    set, that date at a fixed 12:00 (TEST_TIME_OF_DAY), never the real time."""
+    clock = _clock()
+    if clock["now"] is not None:
+        return clock["now"]
+    if clock["today"] is not None:
+        return datetime.datetime.combine(clock["today"], TEST_TIME_OF_DAY)
+    return datetime.datetime.now()
+
+
+def _today() -> datetime.date:
+    clock = _clock()
+    return clock["today"] if clock["today"] is not None else _now().date()
+
+
 def today() -> str:
-    return datetime.date.today().isoformat()
+    return _today().isoformat()
+
+
+def _random():
+    """The one random source (WP7's neutral IDs draw from it): `secrets`, or a
+    seeded generator under BRAIN_TEST=1 with BRAIN_TEST_SEED."""
+    global _RANDOM
+    if _RANDOM is None:
+        seed = os.environ.get("BRAIN_TEST_SEED") if os.environ.get("BRAIN_TEST") == "1" else None
+        if seed:
+            import random  # noqa: PLC0415
+            _RANDOM = random.Random(seed)
+        else:
+            import secrets  # noqa: PLC0415
+            _RANDOM = secrets.SystemRandom()
+    return _RANDOM
+
+
+def _refuse_test_clock() -> None:
+    """No commit is recorded under a test clock or seed (see the block above)."""
+    found = [v for v in TEST_CLOCK_VARS if os.environ.get(v)]
+    if found and os.environ.get("BRAIN_TEST_ALLOW_COMMIT") != "1":
+        die(f"test clock set: refusing to commit ({', '.join(found)} set; unset "
+            f"{'it' if len(found) == 1 else 'them'} — only test fixtures add "
+            "BRAIN_TEST_ALLOW_COMMIT=1)")
+
+
+class RunResult:
+    """What _run returns: unpacks as (state, stdout, detail) — state `ok`,
+    `unavailable` (missing binary, OS error, non-zero exit) or `timeout` — and
+    also carries `returncode` (None unless the process exited) and `stderr`
+    for the git callers that need them."""
+
+    __slots__ = ("state", "stdout", "detail", "returncode", "stderr")
+
+    def __init__(self, state, stdout, detail, returncode=None, stderr=""):
+        self.state, self.stdout, self.detail = state, stdout, detail
+        self.returncode, self.stderr = returncode, stderr
+
+    def __iter__(self):
+        return iter((self.state, self.stdout, self.detail))
+
+    def __repr__(self):
+        return f"RunResult({self.state!r}, rc={self.returncode!r}, detail={self.detail!r})"
+
+
+def _git_verb(cmd: list) -> str | None:
+    """The subcommand of a git command line (`git -C d -c k=v commit …` →
+    `commit`); None when `cmd` is not git."""
+    if not cmd or Path(str(cmd[0])).name != "git":
+        return None
+    args = iter(cmd[1:])
+    for a in args:
+        a = str(a)
+        if a in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"):
+            next(args, None)
+        elif not a.startswith("-"):
+            return a
+    return None
+
+
+def _run(cmd: list, timeout: float | None = None, *, input_text: str | None = None,
+         env: dict | None = None) -> RunResult:
+    """The one subprocess call in the CLI (a test enforces it). A timeout is
+    reported as `timeout`, never as empty output. Every git verb that records
+    a commit passes here, so this is where the test clock is refused."""
+    if _git_verb(cmd) in GIT_COMMIT_VERBS:
+        _refuse_test_clock()
+    try:
+        p = subprocess.run(cmd, input=input_text, capture_output=True, text=True,
+                           timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        return RunResult("timeout", "", f"{cmd[0]}: timed out after {timeout}s")
+    except (FileNotFoundError, NotADirectoryError):
+        return RunResult("unavailable", "", f"{cmd[0]}: not found")
+    except OSError as e:
+        return RunResult("unavailable", "", f"{cmd[0]}: {e.strerror or e}")
+    if p.returncode == 0:
+        return RunResult("ok", p.stdout, "", 0, p.stderr)
+    first = next((ln.strip() for ln in p.stderr.splitlines() if ln.strip()), "")
+    return RunResult("unavailable", p.stdout, first or f"{cmd[0]}: exit {p.returncode}",
+                     p.returncode, p.stderr)
 
 
 def is_valid_date(value: str) -> bool:
@@ -407,7 +570,7 @@ def sha256_of(path: Path) -> str:
 def days_since(iso: str) -> int | None:
     if not iso or not is_valid_date(str(iso)):
         return None
-    return (datetime.date.today() - datetime.date.fromisoformat(str(iso))).days
+    return (_today() - datetime.date.fromisoformat(str(iso))).days
 
 
 def resolve_page(ref: str) -> Path:
@@ -566,12 +729,10 @@ def _staged_universe() -> list | None:
     satisfied only by an uncommitted file must fail the gate, or the commit
     ships a broken link to every other machine. None on git trouble (caller
     falls back to the on-disk universe)."""
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(brain_dir()), "ls-files", "--cached", "--", "*.md"],
-            capture_output=True, text=True, check=True).stdout
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+    r = _git_store("ls-files", "--cached", "--", "*.md")
+    if r.state != "ok":
         return None
+    out = r.stdout
     # Same universe as _store_md_files: hidden directories (.agents/rules — the
     # manual's topic files, v18 — .obsidian, .trash) are not pages. Without
     # this, .agents/rules/goals.md made every [[goals]] ambiguous at commit
@@ -733,12 +894,10 @@ def _staged_added_lines(relp: str) -> set:
     """New-side line numbers the staged diff ADDS to `relp`. Empty set on git
     trouble — the caller then has nothing to judge, which is the safe way to
     fail for a gate scoped to regressions."""
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(brain_dir()), "diff", "--cached", "-U0", "--", relp],
-            capture_output=True, text=True, check=True).stdout
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+    r = _git_store("diff", "--cached", "-U0", "--", relp)
+    if r.state != "ok":
         return set()
+    out = r.stdout
     added = set()
     for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", out, re.M):
         start = int(m.group(1))
@@ -750,12 +909,8 @@ def _staged_added_lines(relp: str) -> set:
 def _staged_blob(relp: str) -> str | None:
     """The page as the commit will record it. The diff's line numbers refer to
     THIS, not to the worktree, which may have moved on since `git add`."""
-    try:
-        return subprocess.run(
-            ["git", "-C", str(brain_dir()), "show", f":{relp}"],
-            capture_output=True, text=True, check=True).stdout
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-        return None
+    r = _git_store("show", f":{relp}")
+    return r.stdout if r.state == "ok" else None
 
 
 def _state_lint_page(path: Path, staged: bool) -> list:
@@ -961,6 +1116,7 @@ def validate_page(page: Page, required_fm: bool) -> tuple:
 
 def cmd_check(args) -> int:
     if args.staged:
+        _refuse_test_clock()
         paths = _staged_pages()
     elif args.paths:
         paths = [Path(p) for p in args.paths]
@@ -1096,26 +1252,17 @@ def cmd_version(args) -> int:
 
 def _staged_raw_modifications() -> list:
     """Store-relative raw/ paths the staged diff modifies in place."""
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(brain_dir()), "diff", "--cached", "--name-only",
-             "--diff-filter=M", "--", "raw/"],
-            capture_output=True, text=True, check=True).stdout
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+    r = _git_store("diff", "--cached", "--name-only", "--diff-filter=M", "--", "raw/")
+    if r.state != "ok":
         return []
-    return [ln for ln in out.splitlines() if ln and ln != "raw/inbox.md"]
+    return [ln for ln in r.stdout.splitlines() if ln and ln != "raw/inbox.md"]
 
 
 def _staged_pages() -> list:
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(brain_dir()), "diff", "--cached",
-             "--name-only", "--diff-filter=ACM"],
-            capture_output=True, text=True, check=True,
-        ).stdout
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    r = _git_store("diff", "--cached", "--name-only", "--diff-filter=ACM")
+    if r.state != "ok":
         return all_pages()
-    return [brain_dir() / line for line in out.splitlines() if line.endswith(".md")]
+    return [brain_dir() / line for line in r.stdout.splitlines() if line.endswith(".md")]
 
 
 # --------------------------------------------------------------------------
@@ -2134,11 +2281,8 @@ def _log_dates() -> list:
 
 def _dstask_open() -> list:
     """Open dstask tasks. dstask emits JSON when stdout isn't a TTY."""
-    try:
-        out = subprocess.run(["dstask"], capture_output=True, text=True,
-                             timeout=10, check=True).stdout
-    except (subprocess.CalledProcessError, FileNotFoundError,
-            subprocess.TimeoutExpired, OSError):
+    state, out, _ = _run(["dstask"], 10)
+    if state != "ok":
         return []
     try:
         import json
@@ -2564,7 +2708,7 @@ def cmd_review(args) -> int:
 
 def _review_window(args) -> int:
     """The weekly cut: what moved inside a window, and what didn't."""
-    cutoff = (datetime.date.today() - datetime.timedelta(days=args.since)).isoformat()
+    cutoff = (_today() - datetime.timedelta(days=args.since)).isoformat()
     pages = [p for p in (parse_page(x) for x in all_pages()) if p.has_fm]
 
     def within(field):
@@ -2628,7 +2772,7 @@ def cmd_capture(args) -> int:
         return 0
 
     # Time comes from the clock like every other date in this store.
-    stamp = f"{today()} {datetime.datetime.now().strftime('%H:%M')}"
+    stamp = _now().strftime("%Y-%m-%d %H:%M")
     entry = f"- {stamp} — {' '.join(text.split())}"
     inbox = raw / "inbox.md"
     if not inbox.exists():
@@ -2645,6 +2789,7 @@ def cmd_capture(args) -> int:
 def cmd_today(args) -> int:
     # Authoritative "now" from the system clock — so callers never infer the
     # date from corpus content (log.md / page dates are data, not "today").
+    # The test clock (BRAIN_TEST=1 + BRAIN_TODAY/BRAIN_NOW) applies here too.
     print(today())
     return 0
 
@@ -2833,29 +2978,26 @@ def _remote_state(fetch: bool) -> dict | None:
         fetch_timeout = 4
 
     def git(*a, timeout=5):
-        return subprocess.run(["git", "-C", d, *a], capture_output=True,
-                              text=True, timeout=timeout, env=env)
+        return _run(["git", "-C", d, *a], timeout, env=env)
 
+    if git("remote", "get-url", "origin").state != "ok":
+        return None
+    branch_p = git("symbolic-ref", "--short", "HEAD")
+    if branch_p.state != "ok":
+        return None
+    branch = branch_p.stdout.strip()
+    if fetch:
+        # Offline/slow (a timeout or an error): fall back to the last-fetched state.
+        git("fetch", "--quiet", "origin", branch, timeout=fetch_timeout)
+    if git("rev-parse", "--verify", "--quiet", f"origin/{branch}").state != "ok":
+        return None
+    ahead = git("rev-list", "--count", f"origin/{branch}..HEAD")
+    behind = git("rev-list", "--count", f"HEAD..origin/{branch}")
+    if ahead.state != "ok" or behind.state != "ok":
+        return None
     try:
-        if git("remote", "get-url", "origin").returncode != 0:
-            return None
-        branch_p = git("symbolic-ref", "--short", "HEAD")
-        if branch_p.returncode != 0:
-            return None
-        branch = branch_p.stdout.strip()
-        if fetch:
-            try:
-                git("fetch", "--quiet", "origin", branch, timeout=fetch_timeout)
-            except subprocess.TimeoutExpired:
-                pass  # offline/slow: fall back to the last-fetched state
-        if git("rev-parse", "--verify", "--quiet", f"origin/{branch}").returncode != 0:
-            return None
-        ahead = git("rev-list", "--count", f"origin/{branch}..HEAD")
-        behind = git("rev-list", "--count", f"HEAD..origin/{branch}")
-        if ahead.returncode or behind.returncode:
-            return None
         return {"ahead": int(ahead.stdout.strip()), "behind": int(behind.stdout.strip())}
-    except (subprocess.TimeoutExpired, OSError, ValueError):
+    except ValueError:
         return None
 
 
@@ -2983,9 +3125,15 @@ def _generated_files() -> set:
     return {"index.md"} | {m for m, _ in DIRECTORIES}
 
 
-def _git_store(*args, input_text: str | None = None, check: bool = False):
-    return subprocess.run(["git", "-C", str(brain_dir()), *args], input=input_text,
-                          capture_output=True, text=True, check=check)
+def _git_store(*args, input_text: str | None = None, check: bool = False) -> RunResult:
+    """git in the store, through _run (no timeout: local operations, and a
+    commit runs the gate). `check` raises CalledProcessError like subprocess."""
+    cmd = ["git", "-C", str(brain_dir()), *args]
+    r = _run(cmd, input_text=input_text)
+    if check and r.state != "ok":
+        raise subprocess.CalledProcessError(r.returncode if r.returncode is not None else -1,
+                                            cmd, r.stdout, r.stderr or r.detail)
+    return r
 
 
 def _store_relpath(raw: str) -> str:
@@ -3005,6 +3153,7 @@ def _stage_text(relp: str, text: str) -> None:
 
 
 def cmd_commit(args) -> int:
+    _refuse_test_clock()
     store = brain_dir()
     if not (store / ".git").is_dir():
         die(f"{store} is not a git repository")
@@ -3085,7 +3234,7 @@ def _reindex_staged() -> int:
 # about a project the brain doesn't know, and stay silent where told to.
 #
 # Identity is machine-independent on purpose — the store syncs between
-# machines whose home directories differ (/home/david vs /Users/…), and every
+# machines whose home directories differ (/home/<user> vs /Users/…), and every
 # worktree of a repo must resolve to the same project:
 #   git repo with a remote   the normalised remote URL   github.com/owner/repo
 #   git repo, no remote      its root commit's hash      git:3f9c2a1b0c4d
@@ -3116,12 +3265,8 @@ page claims a workspace in its `repos:` frontmatter (`brain track <page>`), and
 
 
 def _git(d, *args) -> str | None:
-    try:
-        r = subprocess.run(["git", "-C", str(d), *args], capture_output=True,
-                           text=True, timeout=5)
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-        return None
-    return r.stdout.strip() if r.returncode == 0 else None
+    state, out, _ = _run(["git", "-C", str(d), *args], 5)
+    return out.strip() if state == "ok" else None
 
 
 def normalize_remote(url: str) -> str | None:
@@ -3465,7 +3610,7 @@ def cmd_snooze(args) -> int:
     key, _ = _ws_key(args)
     if args.days < 1:
         die("--days must be at least 1")
-    until = (datetime.date.today() + datetime.timedelta(days=args.days)).isoformat()
+    until = (_today() + datetime.timedelta(days=args.days)).isoformat()
     text, lists = _ws_read()
     _ws_forget(lists, key)
     lists["Snoozed"][key] = until
@@ -3558,9 +3703,9 @@ JUDGMENT_MIGRATIONS = {
         "area whose work happens in a repo or directory, propose the claim — "
         "`brain track <page> --dir <repo>` (an area when several projects share "
         "one repo, or --subdir for a project that owns a subfolder) — show the "
-        "list, ask, then apply. Repos David says to ignore get `brain ignore "
+        "list, ask, then apply. Repos the user says to ignore get `brain ignore "
         "--dir <repo>`. Nothing has to be claimed for the stamp; the proposal "
-        "and David's answer do",
+        "and the user's answer do",
     16: "the organisation pass (see the skill's v16 notes). Propose, ask, then "
         "apply: (a) areas — create the store's durable areas, set every live "
         "goal's `parent` to its area and every live project's to a goal or, "
@@ -3596,8 +3741,7 @@ def cmd_sync(args) -> int:
         die("canonical template not found — rebuild this machine, or set BRAIN_TEMPLATE_DIR")
 
     def git(*a):
-        return subprocess.run(["git", "-C", str(store), *a],
-                              capture_output=True, text=True)
+        return _git_store(*a)
 
     sv = store_version()
     if sv is not None and sv > TEMPLATE_VERSION:
@@ -3635,6 +3779,8 @@ def cmd_sync(args) -> int:
         print("  then: normalize, reindex, untrack newly-ignored, commit; "
               "stamp unless a judgment migration is pending")
         return 0
+    # Every sync commits: refuse a test clock before anything is written.
+    _refuse_test_clock()
 
     # Tight, revertible commits need a clean start (untracked files are fine —
     # they are never staged here and stay untouched).
@@ -3912,6 +4058,7 @@ def main() -> int:
     sn.set_defaults(func=cmd_snooze)
 
     args = p.parse_args()
+    _clock()  # validate the test clock and announce an override once, up front
     return args.func(args)
 
 
