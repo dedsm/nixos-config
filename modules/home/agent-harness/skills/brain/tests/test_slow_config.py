@@ -95,7 +95,7 @@ class StagedConfig(StoreCase):
     def test_the_hook_refuses_a_commit_of_an_invalid_config(self):
         self.put("brain.toml", "[quiet]\nfocus = true\n")
         n = self.git("rev-list", "--count", "HEAD").stdout
-        r = self.b("commit", "-m", "cfg", "brain.toml")
+        r = self.b("commit", "brain.toml")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("quiet.focus: expected integer", r.stderr)
         self.assertEqual(self.git("rev-list", "--count", "HEAD").stdout, n)
@@ -112,7 +112,7 @@ class StagedConfig(StoreCase):
         (cfg / "local.toml").write_text(
             f'[stores."{self.store}".limits.focus]\nmax = 1\n', encoding="utf-8")
         self.put("projects/p1.md", page())
-        self.ok("commit", "-m", "p1", "projects/p1.md")
+        self.ok("commit", "projects/p1.md")
         r = self.b("check")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("warning: local.toml: limits.focus.max: not a machine key", r.stderr)
@@ -121,7 +121,7 @@ class StagedConfig(StoreCase):
 
     def test_an_untracked_or_ignored_brain_toml_warns(self):
         self.git("rm", "-q", "--cached", "brain.toml")
-        self.git("commit", "-qm", "untrack")
+        self.git("commit", "-qm", "store: 1 file")
         r = self.b("check")
         self.assertEqual(r.returncode, 0)
         self.assertIn("warning: brain.toml: untracked", r.stderr)
@@ -153,7 +153,7 @@ class StagedFields(StoreCase):
     def test_an_unknown_key_already_in_the_store_is_only_a_warning(self):
         self.put("projects/u.md", page(extra="mood: fine\n"))
         self.git("add", "projects/u.md")
-        self.git("commit", "-qm", "old", "--no-verify")
+        self.git("commit", "-qm", "store: 1 file", "--no-verify")
         self.ok("check")
         self.put("projects/u.md", self.store.joinpath("projects/u.md").read_text(
             encoding="utf-8").replace("# T", "# T\n\nmore"))
@@ -165,7 +165,7 @@ class StagedFields(StoreCase):
     def test_a_near_miss_is_an_error_even_when_the_line_is_old(self):
         self.put("projects/u.md", page(extra="quiet-days: 5\n"))
         self.git("add", "projects/u.md")
-        self.git("commit", "-qm", "old", "--no-verify")
+        self.git("commit", "-qm", "store: 1 file", "--no-verify")
         self.put("projects/u.md", self.store.joinpath("projects/u.md").read_text(
             encoding="utf-8") + "\nmore\n")
         self.git("add", "projects/u.md")
@@ -176,7 +176,7 @@ class StagedFields(StoreCase):
     def test_an_added_unreadable_line_is_an_error_an_old_one_a_warning(self):
         self.put("projects/u.md", page(extra="stray line\n"))
         self.git("add", "projects/u.md")
-        self.git("commit", "-qm", "old", "--no-verify")
+        self.git("commit", "-qm", "store: 1 file", "--no-verify")
         text = self.store.joinpath("projects/u.md").read_text(encoding="utf-8")
         self.stage("projects/u.md", text.replace("owner: me\n", "owner: me\nanother stray\n"))
         code, err = self.staged_check()
@@ -226,7 +226,7 @@ class StagedFields(StoreCase):
             ["resources:", "1", "file", "resources/pat-doe.md"],
             ["resources:", "1", "file", "mocs/meetings.md", "resources/n-0000a1.md"]])
         for rel in ("resources/pat-doe.md", "resources/n-0000a1.md"):
-            self.assertEqual(self.git("show", f"HEAD:{rel}").stdout,
+            self.assertEqual(self.git("show", "--textconv", f"HEAD:{rel}").stdout,
                              (self.store / rel).read_text(encoding="utf-8"))
         self.assertEqual(self.git("status", "--porcelain").stdout, "")
 
@@ -260,25 +260,26 @@ class StagedPersonal(StoreCase):
 
 
 class SyncScaffolds(StoreCase):
-    @budget(3, "three real syncs and two commits through the gate and both hooks")
+    @budget(4.5, "three real syncs and two commits through the gate and both hooks, each "
+                 "commit over git-crypt (about 1 s a commit)")
     def test_sync_recreates_missing_scaffold_files_and_never_overwrites(self):
         (self.store / "PERSONAL.md").unlink()
         self.ok("sync")
         self.assertTrue((self.store / "PERSONAL.md").is_file())
         self.assertEqual(self.git("status", "--porcelain").stdout.strip(), "")
         self.put("PERSONAL.md", "hi\n")
-        self.ok("commit", "-m", "mine", "PERSONAL.md")
+        self.ok("commit", "PERSONAL.md")
         self.ok("sync")
         self.assertEqual((self.store / "PERSONAL.md").read_text(encoding="utf-8"), "hi\n")
         self.put("brain.toml", "[quiet]\nordinary = 10\n")
-        self.ok("commit", "-m", "mine", "brain.toml")
+        self.ok("commit", "brain.toml")
         self.ok("sync")
         self.assertEqual((self.store / "brain.toml").read_text(encoding="utf-8"),
                          "[quiet]\nordinary = 10\n")
 
     def test_sync_adds_both_to_a_store_that_lacks_them(self):
         self.git("rm", "-q", "brain.toml", "PERSONAL.md")
-        self.git("commit", "-qm", "older store")
+        self.git("commit", "-qm", "store: 2 files")
         self.assertEqual(self.git("ls-files", "brain.toml", "PERSONAL.md").stdout, "")
         self.ok("sync")
         self.assertEqual(self.git("ls-files", "brain.toml", "PERSONAL.md").stdout.split(),
@@ -296,20 +297,20 @@ class SyncScaffolds(StoreCase):
 
     def assert_sync_refuses_deleted(self, rel):
         head = self.git("rev-parse", "HEAD").stdout.strip()
-        blob = self.git("show", f"HEAD:{rel}").stdout
+        blob = self.git("show", "--textconv", f"HEAD:{rel}").stdout
         (self.store / rel).unlink()
         r = self.b("sync")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("uncommitted changes", r.stderr)
         self.assertIn(f" D {rel}", r.stderr)
         self.assertEqual(self.git("rev-parse", "HEAD").stdout.strip(), head)   # nothing committed
-        self.assertEqual(self.git("show", f"HEAD:{rel}").stdout, blob)
+        self.assertEqual(self.git("show", "--textconv", f"HEAD:{rel}").stdout, blob)
         self.assertFalse((self.store / rel).exists())                         # no stub written
 
     def test_a_deleted_log_is_not_replaced_by_the_stub(self):
         for i in range(3):
             self.ok("log", f"entry {i}")
-        self.ok("commit", "-m", "entries", "log.md")
+        self.ok("commit", "log.md")
         self.assert_sync_refuses_deleted("log.md")
 
     def test_other_deleted_scaffold_files_are_refused_too(self):
@@ -317,12 +318,12 @@ class SyncScaffolds(StoreCase):
 
     def test_a_deleted_customised_personal_md_is_not_replaced_by_the_stub(self):
         self.put("PERSONAL.md", "hi\n")
-        self.ok("commit", "-m", "mine", "PERSONAL.md")
+        self.ok("commit", "PERSONAL.md")
         self.assert_sync_refuses_deleted("PERSONAL.md")
 
     def test_a_deleted_customised_brain_toml_is_not_replaced_by_the_stub(self):
         self.put("brain.toml", "[quiet]\nordinary = 10\n")
-        self.ok("commit", "-m", "mine", "brain.toml")
+        self.ok("commit", "brain.toml")
         self.assert_sync_refuses_deleted("brain.toml")
 
     def test_a_staged_deletion_of_the_stub_is_put_back(self):

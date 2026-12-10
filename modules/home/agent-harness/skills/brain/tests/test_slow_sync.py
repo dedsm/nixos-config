@@ -13,7 +13,7 @@ DRAFT = ("---\ntitle: Draft\nkind: project\nstatus: active\ncreated: 2026-12-09\
          "updated: 2026-12-09\n---\n")
 
 
-@budget(2.5, "a test commits through the real gate and both hooks (about 0.5 s a commit: the CLI, the pre-commit reindex and check, the post-commit shim), or syncs (up to two commits)")
+@budget(4, "a test commits through the real gate and the hooks (about 1 s a commit over git-crypt: the CLI, its clean filter on add, the pre-commit reindex and check with their decrypting reads, the commit-msg and post-commit hooks), or syncs (up to two commits)")
 class StoreCase(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -37,7 +37,7 @@ class StoreCase(SandboxCase):
 
     def old_stamp(self):
         (self.store / ".brain-version").write_text(f"{CLI - 1}\n", encoding="utf-8")
-        self.ok("commit", "-m", "old stamp", ".brain-version")
+        self.ok("commit", ".brain-version")
 
     def status(self) -> str:
         return self.git("status", "--porcelain").stdout
@@ -51,7 +51,7 @@ class StagedLinkLint(StoreCase):
     def test_untracked_pages_linking_each_other_do_not_block_an_unrelated_commit(self):
         self.make_linked_pair()
         self.ok("new", "project", "p4")
-        r = self.b("commit", "-m", "p4", "projects/p4.md")
+        r = self.b("commit", "projects/p4.md")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_working_index_listing_them_does_not_block_either(self):
@@ -59,47 +59,46 @@ class StagedLinkLint(StoreCase):
         self.ok("reindex")                      # the working index.md now lists both
         self.assertIn("ug", (self.store / "index.md").read_text(encoding="utf-8"))
         self.ok("new", "project", "p4")
-        r = self.b("commit", "-m", "p4", "projects/p4.md")
+        r = self.b("commit", "projects/p4.md")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("ug", self.git("show", "HEAD:index.md").stdout)
+        self.assertNotIn("ug", self.git("show", "--textconv", "HEAD:index.md").stdout)
 
     def test_a_staged_page_linking_to_an_unstaged_one_still_fails(self):
         self.make_linked_pair()
         n = self.count()
-        r = self.b("commit", "-m", "ug", "goals/ug.md")
+        r = self.b("commit", "goals/ug.md")
         self.assertEqual(r.returncode, 1)
         self.assertIn("broken link [[ua]]", r.stderr)
         self.assertEqual(self.count(), n)
 
     def test_both_staged_passes(self):
         self.make_linked_pair()
-        r = self.b("commit", "-m", "both", "areas/ua.md", "goals/ug.md")
+        r = self.b("commit", "areas/ua.md", "goals/ug.md")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_staged_deletion_that_breaks_a_committed_link_fails(self):
         self.make_linked_pair()
-        self.ok("commit", "-m", "both", "areas/ua.md", "goals/ug.md")
+        self.ok("commit", "areas/ua.md", "goals/ug.md")
         (self.store / "areas" / "ua.md").unlink()
-        r = self.b("commit", "-m", "drop ua", "areas/ua.md")
+        r = self.b("commit", "areas/ua.md")
         self.assertEqual(r.returncode, 1)
         self.assertIn("broken link [[ua]]", r.stderr)
 
-    def failing_smudge(self):
-        """A required smudge filter that fails, on every goal page: what a
-        locked git-crypt store looks like to a checkout of the index."""
+    def test_a_filter_swapped_in_info_attributes_fails_the_gate(self):
+        """A second filter on the goal pages (v19's way to make the staged tree
+        unreadable): G5 refuses the source, G2 the plaintext it staged. The
+        unreadable staged tree itself is test_slow_encryption.GateFailsClosed."""
+        self.make_linked_pair()
         for k, v in (("smudge", "false"), ("clean", "cat"), ("required", "true")):
             self.git("config", f"filter.bad.{k}", v)
         (self.store / ".git" / "info").mkdir(exist_ok=True)
         (self.store / ".git" / "info" / "attributes").write_text("goals/*.md filter=bad\n",
                                                                 encoding="utf-8")
-
-    def test_an_unreadable_staged_tree_fails_the_gate(self):
-        self.make_linked_pair()
-        self.failing_smudge()
         self.git("add", "goals/ug.md")
         r = self.b("check", "--staged")
         self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("cannot read the staged tree", r.stderr)
+        self.assertIn("goals/ug.md: staged in plaintext", r.stderr)
+        self.assertIn("info/attributes holds an attribute line", r.stderr)
 
     def test_no_plaintext_copy_is_left_in_the_git_dir(self):
         self.make_linked_pair()
@@ -109,24 +108,24 @@ class StagedLinkLint(StoreCase):
 
 
 class StagedClaims(StoreCase):
-    @budget(3.5, "four commits through the real gate and both hooks, the last refused")
+    @budget(5.5, "four commits through the real gate and the hooks (about 1 s each over git-crypt), the last refused")
     def test_claims_check_ignores_an_unstaged_conflicting_edit(self):
         self.ok("new", "project", "pa", "--status", "active")
         self.ok("new", "project", "pb", "--status", "active")
-        self.ok("commit", "-m", "two", "projects/pa.md", "projects/pb.md")
+        self.ok("commit", "projects/pa.md", "projects/pb.md")
         pa = self.store / "projects" / "pa.md"
         pb = self.store / "projects" / "pb.md"
         pa.write_text(pa.read_text(encoding="utf-8").replace(
             "---\n", "---\nrepos: [~/code/example]\n", 1), encoding="utf-8")
-        self.ok("commit", "-m", "claim", "projects/pa.md")
+        self.ok("commit", "projects/pa.md")
         # another session's unsaved edit: the same claim on a second page
         pb.write_text(pb.read_text(encoding="utf-8").replace(
             "---\n", "---\nrepos: [~/code/example]\n", 1), encoding="utf-8")
         self.ok("new", "project", "pc")
-        r = self.b("commit", "-m", "pc", "projects/pc.md")
+        r = self.b("commit", "projects/pc.md")
         self.assertEqual(r.returncode, 0, r.stderr)
         # staging the conflicting edit does fail
-        r = self.b("commit", "-m", "pb", "projects/pb.md")
+        r = self.b("commit", "projects/pb.md")
         self.assertEqual(r.returncode, 1)
         self.assertIn("is claimed by", r.stderr)
 
@@ -145,7 +144,7 @@ class Sync(StoreCase):
 
     def test_sync_with_template_changes_and_a_draft(self):
         (self.store / "AGENTS.md").unlink()
-        self.ok("commit", "-m", "lose the manual", "AGENTS.md")
+        self.ok("commit", "AGENTS.md")
         draft = self.store / "projects" / "draft.md"
         draft.write_text(DRAFT, encoding="utf-8")
         before = draft.read_bytes()
@@ -153,7 +152,7 @@ class Sync(StoreCase):
         self.assertTrue((self.store / "AGENTS.md").is_file())
         self.assertEqual(draft.read_bytes(), before)
         self.assertEqual(self.git("ls-files", "projects/draft.md").stdout, "")
-        self.assertNotIn("draft", self.git("show", "HEAD:index.md").stdout)
+        self.assertNotIn("draft", self.git("show", "--textconv", "HEAD:index.md").stdout)
         self.assertEqual(self.status(), "?? projects/draft.md\n")
 
     def test_sync_twice_is_a_no_op(self):
@@ -169,16 +168,16 @@ class Sync(StoreCase):
 
     def test_sync_normalizes_a_tracked_page_only(self):
         self.ok("new", "project", "tracked", "--status", "active")
-        self.ok("commit", "-m", "tracked", "projects/tracked.md")
+        self.ok("commit", "projects/tracked.md")
         tracked = self.store / "projects" / "tracked.md"
         tracked.write_text(tracked.read_text(encoding="utf-8").replace(
             "status: active", "status: in-progress"), encoding="utf-8")
         self.git("add", "projects/tracked.md")
-        self.git("commit", "-q", "--no-verify", "-m", "drifted")   # drift that predates the gate
+        self.git("commit", "-q", "--no-verify", "-m", "store: 1 file")   # drift that predates the gate
         (self.store / "projects" / "draft.md").write_text(
             DRAFT.replace("status: active", "status: in-progress"), encoding="utf-8")
         self.ok("sync")
-        self.assertIn("status: active", self.git("show", "HEAD:projects/tracked.md").stdout)
+        self.assertIn("status: active", self.git("show", "--textconv", "HEAD:projects/tracked.md").stdout)
         self.assertIn("status: in-progress",
                       (self.store / "projects" / "draft.md").read_text(encoding="utf-8"))
 
@@ -198,7 +197,7 @@ class Sync(StoreCase):
         b = load_brain()
         (self.store / "AGENTS.md").unlink()
         (self.store / ".brain-version").write_text(f"{CLI - 1}\n", encoding="utf-8")
-        self.ok("commit", "-m", "setup", "AGENTS.md", ".brain-version")
+        self.ok("commit", "AGENTS.md", ".brain-version")
         before = self.count()
         self.ok("sync")
         subjects = self.git("log", f"-{self.count() - before}", "--format=%B%x00").stdout

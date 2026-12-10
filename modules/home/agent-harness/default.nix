@@ -140,16 +140,26 @@ in
     # exactly three things:
     #   1. the skill + its canonical template (the mechanism and the latest conventions),
     #   2. the `brain` CLI (schema/gate/writers/hooks), and
-    #   3. idempotent (re)installation of the commit hooks on every switch.
-    # The hooks (pre-commit gate, post-commit auto-push and activity warm) are
-    # three-line shims `brain hooks --install` writes into ~/brain/.git/hooks;
-    # they exec this CLI's store path, so each switch re-points them at the current build. The store
+    #   3. idempotent (re)installation of the commit hooks on every switch, and
+    #      the re-point of the store's git-crypt filter at this build's git-crypt.
+    # The four hooks (pre-commit gate, commit-msg generated-message check,
+    # pre-push check, post-commit auto-push and activity warm) are three-line
+    # shims `brain hooks --install` writes into ~/brain/.git/hooks; they exec
+    # this CLI's store path, so each switch re-points them at the current build.
+    # The filter names git-crypt by absolute store path too (a hook's PATH has
+    # no git-crypt), so `brain encrypt --repoint` follows it on every switch
+    # (it does nothing in a store without a key: a locked clone). The store
     # itself is never seeded here: `brain init ~/brain` creates one and `brain clone`
     # fetches one, and each installs its own hooks. The store's living content
     # (pages, index, log) is mutable user data - never symlinked/managed here.
     # Existing stores catch up to template changes via `/brain --sync`.
     (lib.mkIf brainAnywhere {
-      home.packages = [ brain.cli ];
+      # git-crypt for `git-crypt status` and the manual's fallbacks; the CLI
+      # bakes in its own path.
+      home.packages = [
+        brain.cli
+        pkgs.git-crypt
+      ];
 
       home.activation.bootstrapBrain = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         brain="$HOME/brain"
@@ -158,6 +168,9 @@ in
           $DRY_RUN_CMD env PATH="${pkgs.git}/bin:$PATH" BRAIN_DIR="$brain" \
             ${brain.cli}/bin/brain hooks --install >/dev/null \
             || echo "brain: could not install the commit hooks in $brain; run \`brain hooks --install\`" >&2
+          $DRY_RUN_CMD env PATH="${pkgs.git}/bin:$PATH" BRAIN_DIR="$brain" \
+            ${brain.cli}/bin/brain encrypt --repoint >/dev/null \
+            || echo "brain: could not point $brain's git-crypt filter at this build; \`brain encrypt --status\` names the remedy" >&2
         elif [ ! -d "$brain" ]; then
           echo "no store at ~/brain: run \`brain init ~/brain\`, or \`brain clone <url> ~/brain\`" >&2
         fi

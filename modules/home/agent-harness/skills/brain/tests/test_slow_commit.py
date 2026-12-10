@@ -11,7 +11,7 @@ DAY = "2026-12-09"
 CLI = load_brain().TEMPLATE_VERSION     # the stamp every fixture store carries
 
 
-@budget(2, "each test commits through the real gate and both hooks (about 0.5 s a commit: the CLI, the pre-commit reindex and check, the post-commit shim)")
+@budget(3, "each test commits through the real gate and the hooks (about 1 s a commit over git-crypt: the CLI, its clean filter on add, the pre-commit reindex and check with their decrypting reads, the commit-msg and post-commit hooks)")
 class CommitCase(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -40,7 +40,7 @@ class CommitCase(SandboxCase):
         self.ok("new", kind, slug, "--status", "active")
         bucket = bucket or {"project": "projects", "goal": "goals", "area": "areas",
                             "resource": "resources"}[kind]
-        self.ok("commit", "-m", f"add {slug}", f"{bucket}/{slug}.md")
+        self.ok("commit", f"{bucket}/{slug}.md")
         return f"{bucket}/{slug}.md"
 
     def subject(self) -> str:
@@ -51,44 +51,44 @@ class Paths(CommitCase):
     def test_git_rm_then_commit_relative(self):
         p = self.new_committed("project", "p1")
         self.git("rm", "-q", p)
-        self.ok("commit", "-m", "drop", p)
+        self.ok("commit", p)
         self.assertFalse(self.tracked(p))
 
     def test_git_rm_then_commit_absolute(self):
         p = self.new_committed("project", "p1")
         self.git("rm", "-q", p)
-        self.ok("commit", "-m", "drop", str(self.store / p))
+        self.ok("commit", str(self.store / p))
         self.assertFalse(self.tracked(p))
 
-    @budget(2.5, "three commits through the real gate and both hooks: two pages, then both together")
+    @budget(4.5, "three commits through the real gate and the hooks (about 1 s each over git-crypt): two pages, then both together")
     def test_git_rm_alongside_a_path_that_changed(self):
         gone = self.new_committed("project", "p1")
         kept = self.new_committed("project", "p2")
         self.git("rm", "-q", gone)
         self.ok("set", "p2", "summary", "changed")
-        self.ok("commit", "-m", "both", gone, kept)
+        self.ok("commit", gone, kept)
         self.assertFalse(self.tracked(gone))
         self.assertEqual(self.git("status", "--porcelain").stdout, "")
 
     def test_plain_rm_then_commit(self):
         p = self.new_committed("project", "p1")
         (self.store / p).unlink()
-        self.ok("commit", "-m", "drop", p)
+        self.ok("commit", p)
         self.assertFalse(self.tracked(p))
 
     def test_brain_mv_then_commit_both_paths(self):
         p = self.new_committed("project", "p1")
         self.ok("mv", "p1", "archive/p1")
-        self.ok("commit", "-m", "archive p1", p, "archive/p1.md")
+        self.ok("commit", p, "archive/p1.md")
         self.assertFalse(self.tracked(p))
         self.assertTrue(self.tracked("archive/p1.md"))
 
     def test_path_deleted_in_an_earlier_commit_errors(self):
         p = self.new_committed("project", "p1")
         self.git("rm", "-q", p)
-        self.ok("commit", "-m", "drop", p)
+        self.ok("commit", p)
         n = self.count()
-        r = self.b("commit", "-m", "again", p)
+        r = self.b("commit", p)
         self.assertEqual(r.returncode, 1)
         self.assertIn("no such path in the working tree, the index or HEAD", r.stderr)
         self.assertEqual(self.count(), n)
@@ -96,7 +96,7 @@ class Paths(CommitCase):
     def test_typo_errors_before_anything_is_staged(self):
         self.ok("new", "project", "p2")
         n = self.count()
-        r = self.b("commit", "-m", "x", "projects/p2.md", "projects/nope.md")
+        r = self.b("commit", "projects/p2.md", "projects/nope.md")
         self.assertEqual(r.returncode, 1)
         self.assertIn("projects/nope.md: no such path in the working tree, the index or HEAD",
                       r.stderr)
@@ -105,7 +105,7 @@ class Paths(CommitCase):
 
     def test_dot_slash_from_a_subdirectory(self):
         self.ok("new", "project", "p3")
-        r = self.b("commit", "-m", "p3", "./p3.md", cwd=self.store / "projects")
+        r = self.b("commit", "./p3.md", cwd=self.store / "projects")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(self.tracked("projects/p3.md"))
 
@@ -113,7 +113,7 @@ class Paths(CommitCase):
         elsewhere = self.sb.root / "elsewhere"
         elsewhere.mkdir()
         self.ok("new", "project", "p2")
-        r = self.b("commit", "-m", "p2", "projects/p2.md", cwd=elsewhere)
+        r = self.b("commit", "projects/p2.md", cwd=elsewhere)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(self.tracked("projects/p2.md"))
 
@@ -121,17 +121,17 @@ class Paths(CommitCase):
         elsewhere = self.sb.root / "elsewhere"
         elsewhere.mkdir()
         (elsewhere / "x.md").write_text("x", encoding="utf-8")
-        r = self.b("commit", "-m", "x", "./x.md", cwd=elsewhere)
+        r = self.b("commit", "./x.md", cwd=elsewhere)
         self.assertEqual(r.returncode, 1)
         self.assertIn("is outside", r.stderr)
-        r = self.b("commit", "-m", "x", "../x.md", cwd=self.store)
+        r = self.b("commit", "../x.md", cwd=self.store)
         self.assertEqual(r.returncode, 1)
         self.assertIn("is outside", r.stderr)
 
     def test_a_directory_path_covers_its_staged_files(self):
         self.ok("new", "project", "p2")
         self.ok("new", "project", "p3")
-        r = self.b("commit", "-m", "both", "projects")
+        r = self.b("commit", "projects")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(self.tracked("projects/p2.md"))
         self.assertTrue(self.tracked("projects/p3.md"))
@@ -197,7 +197,7 @@ class VersionSkew(CommitCase):
 
     def test_the_hook_blocks_a_plain_git_commit(self):
         self.stage_version(99)
-        r = self.sb.git(self.store, "commit", "-m", "x", extra=self.env, check=False)
+        r = self.sb.git(self.store, "commit", "-m", "store: 1 file", extra=self.env, check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("store v99 is newer than this CLI", r.stderr)
 
@@ -205,7 +205,7 @@ class VersionSkew(CommitCase):
         self.ok("new", "project", "p2")
         (self.store / ".brain-version").write_text("99\n", encoding="utf-8")
         n = self.count()
-        r = self.b("commit", "-m", "p2", "projects/p2.md")
+        r = self.b("commit", "projects/p2.md")
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"store v99 is newer than this CLI (v{CLI}): rebuild before committing",
                       r.stderr)
@@ -240,7 +240,7 @@ class VersionSkew(CommitCase):
         self.ok("new", "project", "p2")
         self.git("rm", "-q", ".brain-version")
         n = self.count()
-        r = self.b("commit", "-m", "p2", "projects/p2.md")
+        r = self.b("commit", "projects/p2.md")
         self.assertEqual(r.returncode, 1)
         self.assertIn("store v99 is newer than this CLI", r.stderr)
         self.assertEqual(self.count(), n)
@@ -276,7 +276,7 @@ class GeneratedMessage(CommitCase):
     end to end: what `brain commit` writes without -m, each a full match of
     the generated grammar, and an explicit message kept as given."""
 
-    @budget(5, "six commits, one per generated form, in one test instead of six")
+    @budget(10, "six commits (about 1 s each over git-crypt), one per generated form, in one test instead of six")
     def test_the_generated_forms_end_to_end(self):
         b = load_brain()
 
@@ -298,15 +298,21 @@ class GeneratedMessage(CommitCase):
         self.ok("new", "resource", "r2")
         committed("--log", "added two", "resources/r1.md", "resources/r2.md",
                   subject="resources: 2 files, log")
-        self.assertIn(f"- {DAY} — added two", self.git("show", "HEAD:log.md").stdout)
+        self.assertIn(f"- {DAY} — added two", self.git("show", "--textconv", "HEAD:log.md").stdout)
         self.ok("log", "typed by hand")
         self.ok("new", "project", "p3")
         committed("projects/p3.md", "log.md", subject="projects: 1 file, log")
 
-    def test_explicit_message_is_kept(self):
+    def test_an_explicit_message_is_kept_only_when_generated(self):
+        """G6: `-m` with free text is refused before anything is staged; a
+        generated form is kept as given."""
         self.ok("new", "project", "p1")
-        self.ok("commit", "-m", "my words", "projects/p1.md")
-        self.assertEqual(self.subject(), "my words")
+        n = self.count()
+        self.assertG6Refused(self.b("commit", "-m", "my words", "projects/p1.md"))
+        self.assertEqual((self.count(), self.git("diff", "--cached", "--name-only").stdout),
+                         (n, ""))
+        self.ok("commit", "-m", "store: 1 file", "projects/p1.md")
+        self.assertEqual(self.subject(), "store: 1 file")
 
 
 if __name__ == "__main__":

@@ -55,15 +55,20 @@ Subcommands:
   snooze    ask again about this repo/directory in N days (workspaces.md)
   commit    commit ONLY the given paths (+ this session's log entry) — several
             agent sessions may be editing the store at once; the message is
-            generated from the staged paths unless -m is given
+            generated from the staged paths (-m takes a generated form only)
   hooks     install (--install) or verify (--check) the store's commit hooks
-  hook      what git's hooks run: `brain hook pre-commit | post-commit`
-  init      scaffold a store from the template (never commits)
+  hook      what git's hooks run: `brain hook pre-commit | commit-msg | pre-push |
+            post-commit`
+  init      create an encrypted store from the template (never commits)
+  clone     clone a store, install its hooks, unlock it (--key-file) or say how
+  encrypt   the store's encryption: --status, --unlock, --lock, --verify-key, --repoint
 
-The commit hooks (pre-commit gate + post-commit auto-push and activity warm) are shims written by
+The store is encrypted with git-crypt: every file but .gitattributes, .gitignore and
+.git-crypt/. The four commit hooks (pre-commit gate, commit-msg generated-message
+check, pre-push check, post-commit auto-push and activity warm) are shims written by
 `brain hooks --install`, each calling `brain hook <name>`: the logic lives here, and
-the nixos-config activation re-installs the shims on every rebuild so they name the
-current CLI.
+the nixos-config activation re-installs the shims (and re-points the git-crypt
+filter) on every rebuild so they name the current CLI.
 
 All dates come from the system clock, never from page/log content: the writers stamp
 created/updated/started/finished automatically, `log` dates entries, and `today` is the
@@ -484,7 +489,7 @@ def _tool(name: str) -> str:
 
 def _run(cmd: list, timeout: float | None = None, *, input_text: str | None = None,
          env: dict | None = None, binary: bool = False, input_bytes: bytes | None = None,
-         detach: bool = False) -> RunResult:
+         detach: bool = False, cwd: str | None = None) -> RunResult:
     """The one subprocess call in the CLI (a test enforces it). A timeout is
     reported as `timeout`, never as empty output. Every git verb that records
     a commit passes here, so this is where the test clock is refused. A bare
@@ -506,7 +511,8 @@ def _run(cmd: list, timeout: float | None = None, *, input_text: str | None = No
     empty = b"" if binary else ""
     try:
         p = subprocess.run(cmd, input=input_bytes if binary else input_text,
-                           capture_output=True, text=not binary, timeout=timeout, env=env)
+                           capture_output=True, text=not binary, timeout=timeout, env=env,
+                           cwd=cwd)
     except subprocess.TimeoutExpired:
         return RunResult("timeout", empty, f"{cmd[0]}: timed out after {timeout}s")
     except (FileNotFoundError, NotADirectoryError):
@@ -577,7 +583,9 @@ def rel(path: Path) -> str:
 # default < brain.toml < local.toml (machine keys only) < the nearest ancestor's
 # page field < the page's own field < a command-line flag (one run).
 #
-# brain.toml is tracked and plaintext and is read with `tomllib`, imported
+# brain.toml is tracked (encrypted like every page, decrypted in the working
+# tree of an unlocked store; `_read_store` refuses it as ciphertext in a locked
+# one) and is read with `tomllib`, imported
 # lazily so `brain version` still runs on a Python without it. A file that
 # cannot be read is a loud error, never a silent fall back to defaults; a file
 # that parses but is invalid contributes nothing (the run then uses the
@@ -1022,26 +1030,213 @@ def _local_config_path() -> Path:
 
 def _read_text_or_none(path: Path) -> str | None:
     try:
-        return path.read_text(encoding="utf-8")
+        return _read_store(path)
     except FileNotFoundError:
         return None
+    except StoreLocked:
+        raise ConfigUnavailable(f"{path.name}: still ciphertext — run `brain encrypt "
+                                f"--unlock`") from None
     except (OSError, UnicodeDecodeError) as e:
         raise ConfigUnavailable(f"{path.name}: cannot be read: {e}") from e
 
 
-def _staged_blob_strict(relp: str) -> str | None:
-    """The index's copy of `relp`, None when the index has no such path (a
-    staged deletion included). Any other git trouble raises StagedTreeError:
-    "no config" must never be what a failed read looks like."""
-    r = _git_store("ls-files", "--stage", "--", relp)
+# One snapshot of the index and of HEAD's tree per state of both: the gate and
+# the regeneration ask for staged texts a dozen times in one run, and each ask
+# used to list both again. Keyed by the index file's identity (git replaces
+# the file on every write) and HEAD's id, so a write in this process, or by
+# another one, is seen.
+_SNAP: dict = {}
+
+
+def _stat_key(path: str):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _quick_key():
+    """The snapshot's key from stat calls alone, once git has named the
+    directories: the index file, HEAD, the ref HEAD names, packed-refs. None
+    when it cannot be built (then git is asked)."""
+    dirs = _SNAP.get("dirs")
+    if not dirs or dirs[0] != str(brain_dir()):
+        return None
+    _, gitdir, common = dirs
+    try:
+        with open(os.path.join(gitdir, "HEAD"), encoding="utf-8") as f:   # git's file
+            head = f.read().strip()
+    except OSError:
+        return None
+    ref = head[5:].strip() if head.startswith("ref: ") else None
+    return (_stat_key(os.path.join(gitdir, "index")), head,
+            _stat_key(os.path.join(common, ref)) if ref else None,
+            _stat_key(os.path.join(common, "packed-refs")))
+
+
+def _snapshot() -> tuple:
+    """({path: (mode, blob id)} of the index, {unmerged path}, {path: blob id}
+    of HEAD's tree ({} before the first commit)). StagedTreeError when git
+    cannot say."""
+    quick = _quick_key()
+    if quick is not None and _SNAP.get("quick") == quick:
+        return _SNAP["idx"], _SNAP["unmerged"], _SNAP["head"]
+    r = _git_store("rev-parse", "--absolute-git-dir", "--path-format=absolute",
+                   "--git-common-dir", "--verify", "-q", "HEAD")
+    lines = r.stdout.split("\n") if r.stdout else []
+    gitdir = lines[0].strip() if lines and lines[0].strip() else None
+    common = lines[1].strip() if len(lines) > 1 and lines[1].strip() else None
+    head_id = lines[2].strip() if len(lines) > 2 and lines[2].strip() else None
+    if gitdir is None or common is None:
+        raise StagedTreeError(_git_failure("rev-parse", r))
+    dirs = (str(brain_dir()), gitdir, common)
+    if _SNAP.get("dirs") != dirs:
+        _SNAP.clear()
+        _SNAP["dirs"] = dirs
+    quick = _quick_key()            # before the reads: a change during them is seen next time
+    try:
+        st = os.stat(os.path.join(gitdir, "index"))
+        key = (gitdir, st.st_ino, st.st_mtime_ns, st.st_size, head_id)
+    except OSError:
+        key = (gitdir, None, None, None, head_id)
+    if _SNAP.get("key") == key:
+        _SNAP["quick"] = quick
+        return _SNAP["idx"], _SNAP["unmerged"], _SNAP["head"]
+    r = _git_store("ls-files", "-s", "-z")
     if r.state != "ok":
         raise StagedTreeError(_git_failure("ls-files", r))
-    if not r.stdout.strip():
-        return None
-    r = _git_store("show", f":{relp}")
+    idx, unmerged = {}, set()
+    for rec in r.stdout.split("\0"):
+        meta, _, path = rec.partition("\t")
+        parts = meta.split()
+        if path and len(parts) == 3:
+            if parts[2] != "0":
+                # an unmerged entry (a conflict in progress): stages 1-3 are not
+                # what a commit records
+                unmerged.add(path)
+            else:
+                idx[path] = (parts[0], parts[1])
+    head: dict = {}
+    if head_id:
+        r = _git_store("ls-tree", "-r", "-z", head_id)
+        if r.state != "ok":
+            raise StagedTreeError(_git_failure("ls-tree", r))
+        for rec in r.stdout.split("\0"):
+            meta, _, path = rec.partition("\t")
+            parts = meta.split()
+            if path and len(parts) == 3 and parts[1] == "blob":
+                head[path] = parts[2]
+    _SNAP.clear()
+    _SNAP.update(key=key, idx=idx, unmerged=unmerged, head=head, dirs=dirs, quick=quick)
+    return idx, unmerged, head
+
+
+def _index_entries(paths=None) -> dict:
+    """{path: (mode, blob id)} of the git index: every entry, or the entries
+    at exactly the paths named. StagedTreeError when git cannot say, or when
+    an entry asked for (any, with no paths) is unmerged."""
+    idx, unmerged, _ = _snapshot()
+    want = None if paths is None else set(paths)
+    bad = sorted(unmerged if want is None else unmerged & want)
+    if bad:
+        raise StagedTreeError(f"{bad[0]}: unmerged (resolve the conflict first)")
+    return dict(idx) if want is None else {p: idx[p] for p in want if p in idx}
+
+
+def _head_entries(paths) -> dict:
+    """{path: blob id} of HEAD at exactly the paths named ({} before the first
+    commit). StagedTreeError when git cannot say."""
+    if not paths:
+        return {}
+    head = _snapshot()[2]
+    return {p: head[p] for p in paths if p in head}
+
+
+def _worktree_differs(paths) -> set:
+    """The paths among `paths` whose working file git does not know to equal
+    the index (`diff-files`: never refreshes the index, so a stat-dirty file
+    counts as different, which only costs a decrypting read)."""
+    if not paths:
+        return set()
+    r = _git_store("--no-optional-locks", "--literal-pathspecs", "diff-files", "--name-only",
+                   "-z", "--", *paths)
     if r.state != "ok":
-        raise StagedTreeError(_git_failure("show", r))
-    return r.stdout
+        raise StagedTreeError(_git_failure("diff-files", r))
+    return {p for p in r.stdout.split("\0") if p}
+
+
+def _staged_texts(paths) -> dict:
+    """{path: text, or None when the index has no such path} as the commit
+    would record each path, decrypted (§D7 "Reading ciphertext"). An entry the
+    commit changes (index ≠ HEAD) comes from its staged blob through `_blobs`
+    (the gate's G3 has already decrypted it); an unchanged one from the working
+    copy when git lists no difference, before and after the read, else from
+    its blob. Never a working file for anything the commit changes. Any
+    failure raises StagedTreeError: a gate never reads "nothing"."""
+    paths = list(dict.fromkeys(paths))
+    if not paths:
+        return {}
+    idx = _index_entries(paths)
+    head = _head_entries(list(idx))
+    key = _SNAP.get("key")
+    out: dict = {p: None for p in paths if p not in idx}
+    # Texts read before in this process, for the same index and HEAD, and (for
+    # one read from the working tree) the same working file.
+    for p in list(idx):
+        hit = _TEXTS.get((key, p))
+        if hit is not None and (hit[0] is None or hit[0] == _wstat(p)):
+            out[p] = hit[1]
+            del idx[p]
+    if not idx:
+        return out
+    changed = [p for p in idx if head.get(p) != idx[p][1]]
+    same = [p for p in idx if head.get(p) == idx[p][1]]
+    differs = _worktree_differs(same)
+    via_blob = list(changed) + [p for p in same if p in differs]
+    texts: dict = {}
+    for p in same:
+        if p in differs:
+            continue
+        try:
+            texts[p] = _read_store(brain_dir() / p, binary=True)
+        except (OSError, StoreLocked):
+            via_blob.append(p)
+    for p in _worktree_differs(list(texts)):
+        texts.pop(p, None)
+        via_blob.append(p)
+    try:
+        data = _blobs([(idx[p][1], p) for p in via_blob])
+    except GitReadError as e:
+        raise StagedTreeError(str(e)) from None
+    for p in via_blob:
+        texts[p] = data[idx[p][1]]
+    for p, raw in texts.items():
+        if raw.startswith(CRYPT_HEADER):
+            raise StagedTreeError(f"{p}: the staged copy is still ciphertext")
+        try:
+            out[p] = raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise StagedTreeError(f"{p}: not UTF-8 ({e})") from None
+        _TEXTS[(key, p)] = (None if p in via_blob else _wstat(p), out[p])
+    return out
+
+
+# (snapshot key, path) -> (working file's stat when read from it, else None; text)
+_TEXTS: dict = {}
+
+
+def _wstat(relp: str):
+    try:
+        st = os.stat(brain_dir() / relp)
+    except OSError:
+        return ("gone",)
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _staged_text(relp: str) -> str | None:
+    """One path as the commit records it (see _staged_texts)."""
+    return _staged_texts([relp])[relp]
 
 
 def _load_config(source: str = "worktree") -> Config:
@@ -1051,7 +1246,7 @@ def _load_config(source: str = "worktree") -> Config:
     cannot be parsed at all (no tomllib), and StagedTreeError when the index
     cannot be read."""
     if source == "index":
-        brain_text = _staged_blob_strict(BRAIN_TOML)
+        brain_text = _staged_text(BRAIN_TOML)
     elif source == "worktree":
         brain_text = _read_text_or_none(brain_dir() / BRAIN_TOML)
     else:
@@ -1142,7 +1337,7 @@ class Page:
 def parse_page(path: Path, text: str | None = None) -> Page:
     """`text` overrides the file's content — the gate passes the staged blob."""
     if text is None:
-        text = path.read_text(encoding="utf-8")
+        text = _read_store(path)
     if not text.startswith("---\n"):
         return Page(path, {}, [], text, has_fm=False)
     end = text.find("\n---", 3)
@@ -1294,39 +1489,27 @@ def _pages_at(source: str = "worktree") -> list:
     out, unstaged edits are not seen). Each Page's `path` is its place in the
     store either way, so `rel(page.path)` is the store-relative path.
 
-    Working tree: an unreadable file is skipped, as health/check report it.
-    Index: the gate reads it, so any failure (git, a smudge filter, a page that
-    cannot be read or decoded) raises StagedTreeError rather than dropping
-    pages from the lint. WP8: this is the second `checkout-index` writer next
-    to _reindex_staged; both put smudged plaintext under .git/, and both must
-    move to the in-memory staged blobs before encryption lands."""
+    Working tree: an unreadable file (ciphertext included) is skipped, as
+    health/check report it. Index: the gate reads it, so any failure (git, a
+    blob that does not decrypt, a page that cannot be decoded) raises
+    StagedTreeError rather than dropping pages from the lint. The staged texts
+    are read in memory (`_staged_texts`): nothing is written under .git."""
     out = []
     if source == "worktree":
         for path in all_pages():
             try:
                 out.append(parse_page(path))
-            except (OSError, UnicodeDecodeError):
+            except (OSError, UnicodeDecodeError, StoreLocked):
                 continue
         return out
     if source != "index":
         raise ValueError(f"unknown page source: {source}")
     relps = _tracked_files()
-    if not relps:
-        return out
     store = brain_dir()
-    tmp = Path(tempfile.mkdtemp(prefix="brain-pages-", dir=store / ".git"))
-    try:
-        r = _git_store("checkout-index", "-z", "--stdin", f"--prefix={tmp}/",
-                       input_text="\0".join(relps) + "\0")
-        if r.state != "ok":
-            raise StagedTreeError(_git_failure("checkout-index", r))
-        for relp in relps:
-            try:
-                out.append(parse_page(store / relp, (tmp / relp).read_text(encoding="utf-8")))
-            except (OSError, UnicodeDecodeError) as e:
-                raise StagedTreeError(f"{relp}: {e}") from e
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    texts = _staged_texts(relps)
+    for relp in relps:
+        if texts[relp] is not None:
+            out.append(parse_page(store / relp, texts[relp]))
     return out
 
 
@@ -1386,7 +1569,7 @@ def _raw_file(ref: str) -> Path | None:
 
 def sha256_of(path: Path) -> str:
     import hashlib  # noqa: PLC0415 — only the digest paths pay the import
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(_read_store(path, binary=True)).hexdigest()
 
 
 def days_since(iso: str) -> int | None:
@@ -1561,7 +1744,7 @@ def _lint_sources(source: str = "worktree") -> list:
         # Strict: a failed read raises StagedTreeError (an error in cmd_check),
         # never "no such file", which would skip the file's links unseen.
         for name in ("index.md", PERSONAL_FILE):
-            text = _staged_blob_strict(name)
+            text = _staged_text(name)
             if text is not None:
                 sources.append(parse_page(brain_dir() / name, text))
         return sources
@@ -1581,16 +1764,15 @@ def _staged_universe() -> list | None:
     satisfied only by an uncommitted file must fail the gate, or the commit
     ships a broken link to every other machine. None on git trouble (caller
     falls back to the on-disk universe)."""
-    r = _git_store("ls-files", "--cached", "--", "*.md")
+    r = _git_store("ls-files", "--cached", "-z", "--", "*.md")
     if r.state != "ok":
         return None
-    out = r.stdout
     # Same universe as _store_md_files: hidden directories (.agents/rules — the
     # manual's topic files, v18 — .obsidian, .trash) are not pages. Without
     # this, .agents/rules/goals.md made every [[goals]] ambiguous at commit
     # time while the working-tree check stayed clean.
-    return [ln for ln in out.splitlines()
-            if ln and not any(part.startswith(".") for part in ln.split("/")[:-1])]
+    return [ln for ln in _nul_names(r.stdout)
+            if not any(part.startswith(".") for part in ln.split("/")[:-1])]
 
 
 def _has_tracker_link(fields: dict) -> bool:
@@ -1743,14 +1925,26 @@ def _state_lint(text: str, only_lines: set | None = None) -> list:
     return hits
 
 
+# {path: added line numbers} of this run's staged diff (cleared by each gate run).
+_ADDED_CACHE: dict = {}
+
+
 def _staged_added_lines(relp: str) -> set:
-    """New-side line numbers the staged diff ADDS to `relp`. Empty set on git
-    trouble — the caller then has nothing to judge, which is the safe way to
-    fail for a gate scoped to regressions."""
-    r = _git_store("diff", "--cached", "-U0", "--", relp)
-    if r.state != "ok":
-        return set()
-    out = r.stdout
+    """New-side line numbers the staged diff ADDS to the text page `relp`
+    (`*.md` only: every other file is covered by G2 and G3). Read with
+    `git diff --cached -U0 --textconv`, so an encrypted page gives plaintext
+    hunks; before the first commit every staged line is added. Fails closed:
+    a git error, a timeout, or a `Binary files … differ` line (textconv did not
+    run) raises StagedTreeError — an unreadable diff is never "no lines"."""
+    if not relp.endswith(".md"):
+        raise ValueError(f"{relp}: the added-lines check reads text pages (*.md) only")
+    if relp in _ADDED_CACHE:
+        return _ADDED_CACHE[relp]
+    _prefetch_added_lines([relp])
+    return _ADDED_CACHE[relp]
+
+
+def _hunk_lines(out: str) -> set:
     added = set()
     for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", out, re.M):
         start = int(m.group(1))
@@ -1759,11 +1953,86 @@ def _staged_added_lines(relp: str) -> set:
     return added
 
 
-def _staged_blob(relp: str) -> str | None:
-    """The page as the commit will record it. The diff's line numbers refer to
-    THIS, not to the worktree, which may have moved on since `git add`."""
-    r = _git_store("show", f":{relp}")
-    return r.stdout if r.state == "ok" else None
+def _prefetch_added_lines(paths: list) -> None:
+    """`_staged_added_lines` for many pages from one `git diff` per chunk (each
+    page's diff runs git-crypt's textconv twice: a commit of many pages must
+    not pay a git process per page on top). Fills _ADDED_CACHE for every path,
+    or raises StagedTreeError naming the first page whose diff git cannot give."""
+    todo = [p for p in dict.fromkeys(paths) if p not in _ADDED_CACHE]
+    if not todo:
+        return
+    # A page HEAD does not have (or every page, before the first commit) adds
+    # every line it holds: its staged text says which, with no diff to run.
+    head = _head_entries(todo) if _has_head() else {}
+    new = [p for p in todo if p not in head]
+    if new:
+        texts = _staged_texts(new)
+        for relp in new:
+            text = texts.get(relp)
+            _ADDED_CACHE[relp] = set(range(1, len(text.split("\n")) + 1)) if text else set()
+    todo = [p for p in todo if p in head]
+    for i in range(0, len(todo), 200):
+        chunk = todo[i:i + 200]
+        r = _run(["git", "-C", str(brain_dir()), "--literal-pathspecs", "diff", "--cached",
+                  "-U0", "--textconv", "--no-color", "--no-renames", "--no-ext-diff",
+                  "--src-prefix=a/", "--dst-prefix=b/", "--", *chunk], 120)
+        if r.state != "ok":
+            raise StagedTreeError(f"cannot read the staged diff of {chunk[0]}: "
+                                  + _git_failure("diff --cached --textconv", r))
+        if re.search(r"^Binary files .* differ$", r.stdout, re.M):
+            raise StagedTreeError(f"cannot read the staged diff of {chunk[0]}: git shows a page "
+                                  f"as binary (the git-crypt textconv did not run)")
+        # One section per file, named by its `+++ b/<path>` line (C-quoted when
+        # the path needs it).
+        sections: dict = {}
+        for sec in re.split(r"(?m)^(?=diff --git )", r.stdout):
+            m = re.search(r"^\+\+\+ (.*)$", sec, re.M)
+            if m:
+                # git ends the line with a tab when the path holds a space
+                name = _git_unquote(m.group(1).rstrip("\t"))
+                if name.startswith("b/"):
+                    sections[name[2:]] = sec
+        for relp in chunk:
+            if relp in sections:
+                _ADDED_CACHE[relp] = _hunk_lines(sections[relp])
+                continue
+            # No `+++` line: no text change git can show (a mode change, say),
+            # or a name this parse missed. Ask git for that page alone, where
+            # whatever it prints belongs to it.
+            one = _run(["git", "-C", str(brain_dir()), "--literal-pathspecs", "diff", "--cached",
+                        "-U0", "--textconv", "--no-color", "--no-renames", "--no-ext-diff",
+                        "--", relp], 120)
+            if one.state != "ok":
+                raise StagedTreeError(f"cannot read the staged diff of {relp}: "
+                                      + _git_failure("diff --cached --textconv", one))
+            if re.search(r"^Binary files .* differ$", one.stdout, re.M):
+                raise StagedTreeError(f"cannot read the staged diff of {relp}: git shows it as "
+                                      f"binary (the git-crypt textconv did not run)")
+            _ADDED_CACHE[relp] = _hunk_lines(one.stdout)
+
+
+def _git_unquote(name: str) -> str:
+    """A path as git prints it in a diff header: as is, or in C quotes with
+    backslash escapes and octal bytes."""
+    if not (len(name) >= 2 and name[0] == '"' and name[-1] == '"'):
+        return name
+    out, body, i = bytearray(), name[1:-1], 0
+    esc = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            if nxt in esc:
+                out.append(esc[nxt])
+                i += 2
+                continue
+            if re.match(r"[0-7]{3}", body[i + 1:i + 4]):
+                out.append(int(body[i + 1:i + 4], 8))
+                i += 4
+                continue
+        out += c.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", "replace")
 
 
 def _state_lint_page(path: Path, staged: bool) -> list:
@@ -1774,14 +2043,14 @@ def _state_lint_page(path: Path, staged: bool) -> list:
         added = _staged_added_lines(r)
         if not added:
             return []
-        text = _staged_blob(r)
+        text = _staged_text(r)
         if text is None:
             return []
         hits = _state_lint(text, only_lines=added)
     else:
         try:
-            hits = _state_lint(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
+            hits = _state_lint(_read_store(path))
+        except (OSError, UnicodeDecodeError, StoreLocked):
             return []
     return [f"{r}:{n}: state reading [{rule}] — {why}: {ev!r}. The tracker "
             f"holds the standings; this page holds the design. Cite the id "
@@ -2276,13 +2545,13 @@ def _personal_findings(source: str, pages: list) -> tuple:
     if source == "index":
         # Strict: a git failure must not pass for "missing" (raises
         # StagedTreeError, which cmd_check reports as an error).
-        text = _staged_blob_strict(PERSONAL_FILE)
+        text = _staged_text(PERSONAL_FILE)
     else:
         try:
-            text = (brain_dir() / PERSONAL_FILE).read_text(encoding="utf-8")
+            text = _read_store((brain_dir() / PERSONAL_FILE))
         except FileNotFoundError:
             text = None
-        except (OSError, UnicodeDecodeError) as e:
+        except (OSError, UnicodeDecodeError, StoreLocked) as e:
             return [f"{PERSONAL_FILE}: cannot be read: {e}"], []
     if text is None:
         return [], [f"{PERSONAL_FILE}: missing — `brain sync` creates it from the template; "
@@ -2310,9 +2579,418 @@ def _config_tracking_warning() -> str | None:
             f"(brain commit {BRAIN_TOML}), or other machines keep the defaults")
 
 
+# --------------------------------------------------------------------------
+# The encryption rules (§D7 "The rules"): G1–G7 in the gate, P1 at push,
+# `encrypt --status --deep` over a whole repository. Every refusal names the
+# path or the source; every check fails closed.
+# --------------------------------------------------------------------------
+
+G2_PLAINTEXT = ("staged in plaintext — every file but .gitattributes, .gitignore and "
+                ".git-crypt/ is encrypted")
+G2_MODE = "not a regular file (symlinks and submodules are not stored)"
+G3_FAILS = "does not decrypt (tampered, or written by a locked checkout)"
+G3_TWICE = "encrypted twice — run `brain encrypt --unlock`, then add it again"
+# git takes a zero-byte working file whose blob is not the empty blob (an
+# encrypted empty file is 22 bytes) as changed on every look: `git stash
+# create`, and with it every true `git merge`, then fails.
+G3_EMPTY = ("empty — an encrypted empty file looks changed to git forever (and breaks `git "
+            "merge`): give it a line (`brain normalize` fills an empty `.gitkeep`)")
+G4_FIXED = "must equal the bytes brain writes — run `brain sync`"
+G6_MESSAGE = ("commit messages are generated: run `brain commit` without -m; the narrative "
+              "goes in --log")
+G7_MARKERS = "unresolved conflict markers"
+CONFLICT_MARKERS = ("<<<<<<< ", ">>>>>>> ")
+_REGULAR = ("100644", "100755")
+
+
+def _decrypt_problems(pairs: list) -> dict:
+    """{(oid, path): G3 message} for each (oid, path) of an encrypted blob that does
+    not decrypt, decrypts to ciphertext (encrypted twice) or to nothing. Up to
+    _DECRYPT_WORKERS at a time; the ones that do decrypt are cached."""
+    def one(oid, path):
+        try:
+            return None if _decrypt(oid, path, None) else G3_EMPTY
+        except BlobError as e:
+            return G3_TWICE if "still ciphertext" in str(e) else G3_FAILS
+    out = {}
+    if not pairs:
+        return out
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    with ThreadPoolExecutor(max_workers=min(_DECRYPT_WORKERS, len(pairs))) as pool:
+        results = list(pool.map(lambda pr: one(*pr), pairs))
+    for pair, why in zip(pairs, results):
+        if why:
+            out[pair] = why
+    return out
+
+
+def _fixed_problems(entries: dict, raw: dict) -> list:
+    """G4 over the index: `.gitattributes` and `.gitignore` staged with
+    today's fixed bytes; `.git-crypt/` holding only git-crypt's
+    `.gitattributes` and `keys/default/0/<40 hex>.gpg` OpenPGP messages."""
+    errs = []
+    try:
+        expected = {".gitattributes": GITATTRIBUTES.encode("utf-8"),
+                    ".gitignore": _fixed_gitignore()}
+    except ConfigUnavailable as e:
+        return [str(e)]
+    for path, want in expected.items():
+        ent = entries.get(path)
+        if ent is None or ent[0] not in _REGULAR or raw.get(ent[1]) != want:
+            errs.append(f"{path}: {G4_FIXED}")
+    for path, (mode, oid) in sorted(entries.items()):
+        if not path.startswith(CRYPT_DIR + "/"):
+            continue
+        data = raw.get(oid, b"")
+        if path == f"{CRYPT_DIR}/.gitattributes":
+            if data != GITCRYPT_ATTRIBUTES:
+                errs.append(f"{path}: {G4_FIXED}")
+        elif not _KEY_FILE_RE.fullmatch(path) or mode not in _REGULAR:
+            errs.append(f"{path}: .git-crypt/ holds only git-crypt's .gitattributes and "
+                        f"keys/default/0/<fingerprint>.gpg — remove it (git rm --cached)")
+        elif not data or data[0] < 0x80:
+            errs.append(f"{path}: not an OpenPGP message (a key file git-crypt writes starts "
+                        f"with an OpenPGP packet) — remove it (git rm --cached)")
+    return errs
+
+
+def _attribute_sources() -> list:
+    """G5: every attribute source besides the root `.gitattributes` and
+    `.git-crypt/.gitattributes` that git would read — another `.gitattributes`
+    in the index or the working tree (names compared case-folded: a
+    case-insensitive filesystem reads `sub/.GitAttributes` too), an attribute
+    line in info/attributes, `attr.tree`, `GIT_ATTR_SOURCE`. Each finding names
+    its source."""
+    found = []
+    allowed = {".gitattributes", f"{CRYPT_DIR}/.gitattributes"}
+    name = ".gitattributes"
+
+    def other(relp: str) -> bool:
+        head, _, base = relp.rpartition("/")
+        return base.casefold() == name and f"{head}/{name}".lstrip("/") not in allowed
+
+    seen = set()
+    r = _git_store("ls-files", "-z", "--cached")
+    if r.state != "ok":
+        found.append(f"cannot list the index to look for attribute sources: "
+                     f"{_git_failure('ls-files', r)}")
+    for relp in r.stdout.split("\0") if r.state == "ok" else ():
+        if relp and other(relp):
+            seen.add(relp)
+            found.append(f"{relp}: an attribute file besides the root .gitattributes (in the "
+                         f"index) — it can switch encryption off; remove it")
+    store = brain_dir()
+    for root, dirs, files in os.walk(store):
+        dirs[:] = [d for d in dirs if not (root == str(store) and d == ".git")]
+        for f in files:
+            relp = os.path.relpath(os.path.join(root, f), store).replace(os.sep, "/")
+            if other(relp) and relp not in seen:
+                found.append(f"{relp}: an attribute file besides the root .gitattributes (in the "
+                             f"working tree) — it can switch encryption off; remove it")
+    r = _git_store("rev-parse", "--git-path", "info/attributes")
+    if r.state != "ok":
+        found.append(f"cannot locate info/attributes: {_git_failure('rev-parse', r)}")
+    else:
+        info = Path(r.stdout.strip())
+        info = info if info.is_absolute() else store / info
+        try:
+            lines = info.read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            lines = []
+        except OSError as e:
+            lines = [f"(unreadable: {e})"]
+        if any(ln.strip() and not ln.lstrip().startswith("#") for ln in lines):
+            found.append(f"{info}: info/attributes holds an attribute line — it can switch "
+                         f"encryption off; empty it (comments only)")
+    r = _git_store("config", "--get", "attr.tree")
+    if r.returncode == 0:
+        found.append(f"attr.tree is set ({r.stdout.strip()}) — it makes git read attributes "
+                     f"from another tree; unset it (git config --unset attr.tree)")
+    elif r.returncode != 1:
+        found.append(f"cannot tell whether attr.tree is set: {_git_failure('config', r)}")
+    if os.environ.get("GIT_ATTR_SOURCE"):
+        found.append("GIT_ATTR_SOURCE is set — it makes git read attributes from another tree; "
+                     "unset it")
+    return found
+
+
+def _gate_encryption() -> list:
+    """G2–G5 on the index, from raw bytes and `_blobs` (G1, the state, is the
+    caller's). An empty list means every rule holds."""
+    try:
+        entries = _index_entries()
+    except StagedTreeError as e:
+        return [f"cannot read the index: {e}"]
+    regular = [(oid, p) for p, (mode, oid) in entries.items() if mode in _REGULAR]
+    try:
+        raw = _raw_blobs(regular)
+    except GitReadError as e:
+        return [f"cannot read the staged blobs: {e}"]
+    errs = []
+    for path, (mode, oid) in sorted(entries.items()):
+        if mode not in _REGULAR:
+            errs.append(f"{path}: {G2_MODE}")
+        elif not _is_plaintext_path(path) and not raw[oid].startswith(CRYPT_HEADER):
+            errs.append(f"{path}: {G2_PLAINTEXT}")
+    try:
+        head = _head_entries(list(entries))
+    except StagedTreeError as e:
+        return errs + [f"cannot read HEAD: {e}"]
+    changed = [(oid, path) for path, (mode, oid) in sorted(entries.items())
+               if mode in _REGULAR and not _is_plaintext_path(path)
+               and head.get(path) != oid and raw[oid].startswith(CRYPT_HEADER)]
+    for (_, path), why in sorted(_decrypt_problems(changed).items(), key=lambda kv: kv[0][1]):
+        errs.append(f"{path}: {why}")
+    errs += _fixed_problems(entries, raw)
+    errs += _attribute_sources()
+    return errs
+
+
+def _marker_findings(relp: str, text: str, lines=None) -> bool:
+    """True when a line of `text` (only the 1-based `lines`, when given)
+    starts with a conflict marker. Split on `\n` only, as git numbers lines:
+    `str.splitlines` also breaks at U+2028, form feed and the like, which
+    would shift git's numbers past the marker."""
+    split = text.split("\n")
+    nums = range(1, len(split) + 1) if lines is None else lines
+    return any(0 < n <= len(split) and split[n - 1].startswith(CONFLICT_MARKERS) for n in nums)
+
+
+def _staged_marker_errors() -> list:
+    """G7 on a commit: the added lines of every staged text page (`*.md`)."""
+    errs = []
+    pages = [relp for relp, status in sorted(_staged_changes().items())
+             if status in "AMT" and relp.endswith(".md")]
+    _prefetch_added_lines(pages)
+    texts = _staged_texts(pages)
+    for relp in pages:
+        text = texts.get(relp)
+        if text is not None and _marker_findings(relp, text, _staged_added_lines(relp)):
+            errs.append(f"{relp}: {G7_MARKERS}")
+    return errs
+
+
+def _worktree_marker_errors() -> list:
+    """G7 in `brain check`: whole pages."""
+    errs = []
+    for path in _store_md_files():
+        try:
+            text = _read_store(path)
+        except (OSError, UnicodeDecodeError, StoreLocked):
+            continue
+        if _marker_findings(rel(path), text):
+            errs.append(f"{rel(path)}: {G7_MARKERS}")
+    return errs
+
+
+def _message_text(text: str) -> str:
+    """A commit message as G6 judges it: trailing blank lines removed, nothing
+    else (comment lines are kept: git may store them)."""
+    lines = text.split("\n")
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return "\n".join(lines)
+
+
+def _g6_ok(text: str) -> bool:
+    return is_generated_message(_message_text(text))
+
+
+def _check_commit_msg(path: str) -> int:
+    """G6, the commit-msg hook: in every state, nothing else."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")   # git's message file
+    except OSError as e:
+        print(f"error: cannot read the commit message ({e})", file=sys.stderr)
+        return 1
+    if _g6_ok(text):
+        return 0
+    print(f"error: {G6_MESSAGE}", file=sys.stderr)
+    return 1
+
+
+GATE_MARK = "brain-gate:"
+_ZERO_ID = re.compile(r"^0+$")
+
+
+def _object_types(oids: list) -> dict:
+    """{oid: type} from one `git cat-file --batch-check` (GitReadError on failure)."""
+    ids = list(dict.fromkeys(oids))
+    if not ids:
+        return {}
+    r = _run(["git", "-C", str(brain_dir()), "cat-file", "--batch-check"],
+             input_text="\n".join(ids) + "\n")
+    if r.state != "ok":
+        raise GitReadError(f"git cat-file --batch-check: {r.detail}")
+    out = {}
+    for ln in r.stdout.splitlines():
+        parts = ln.split()
+        if len(parts) >= 2:
+            out[parts[0]] = parts[1]
+    missing = [i for i in ids if i not in out]
+    if missing:
+        raise GitReadError(f"git cat-file --batch-check: no answer for {missing[0]}")
+    return out
+
+
+def _range_objects(rng: list) -> list:
+    """(oid, path) of every blob `git rev-list --objects <rng>` lists."""
+    r = _run(["git", "-C", str(brain_dir()), "rev-list", "--objects", *rng])
+    if r.state != "ok":
+        raise GitReadError(f"git rev-list --objects: {_git_failure('rev-list', r)}")
+    objs = []
+    for ln in r.stdout.splitlines():
+        oid, sep, path = ln.partition(" ")
+        if sep and path:
+            objs.append((oid, path))
+    types = _object_types([o for o, _ in objs])
+    return [(o, p) for o, p in objs if types.get(o) == "blob"]
+
+
+def _introducing_commits(rng: list) -> dict:
+    """{blob oid: the first commit in `rng` (oldest first) whose diff adds it}."""
+    r = _run(["git", "-C", str(brain_dir()), "log", "--reverse", "--raw", "-z", "--root",
+              "--no-renames", "--abbrev=40", "--format=%x01%H%x00", *rng], binary=True)
+    out = {}
+    if r.state != "ok":
+        return out
+    for rec in r.stdout.split(b"\x01")[1:]:
+        sha, _, rest = rec.partition(b"\0")
+        for _s, _old, new, _p in _parse_raw(rest):
+            out.setdefault(new, sha.decode("ascii", "replace"))
+    return out
+
+
+def _blob_findings(rng: list) -> list:
+    """P1 (3) over the blobs of `rng`: each is ciphertext that decrypts, a
+    released form of a fixed file (RELEASED_FIXED), or an OpenPGP key file
+    under `.git-crypt/keys/default/0/`. ["<commit> <path>: <why>"]."""
+    blobs = _range_objects(rng)
+    raw = _raw_blobs(blobs)
+    bad, enc = [], []
+    for oid, path in blobs:
+        data = raw[oid]
+        if path in RELEASED_FIXED:
+            if oid not in RELEASED_FIXED[path]:
+                bad.append((oid, path, "not a released form of this fixed file"))
+        elif _KEY_FILE_RE.fullmatch(path) and data and data[0] >= 0x80:
+            continue
+        elif data.startswith(CRYPT_HEADER):
+            enc.append((oid, path))
+        else:
+            bad.append((oid, path, "not ciphertext"))
+    # Keyed by (blob, path): another commit's good blob at the same path is
+    # not named.
+    short = {G3_FAILS: "does not decrypt", G3_TWICE: "encrypted twice", G3_EMPTY: "empty"}
+    bad += [(oid, path, short[why]) for (oid, path), why in _decrypt_problems(enc).items()]
+    if not bad:
+        return []
+    intro = _introducing_commits(rng)
+    tip = next((a for a in rng if not a.startswith("-")), "?")
+    return [f"{intro.get(oid, tip)} {path}: {why}" for oid, path, why in bad]
+
+
+def _message_findings(rng: list) -> list:
+    """P1 (4) over the commits of `rng`: ["<commit>: commit message is not generated"]."""
+    r = _run(["git", "-C", str(brain_dir()), "log", "--format=%x01%H%x00%B", *rng])
+    if r.state != "ok":
+        raise GitReadError(f"git log: {_git_failure('log', r)}")
+    out = []
+    for rec in r.stdout.split("\x01")[1:]:
+        sha, _, body = rec.partition("\0")
+        # git log ends each body with one newline of its own
+        if not _g6_ok(body):
+            out.append(f"{sha}: commit message is not generated")
+    return out
+
+
+def _has_object(oid: str) -> bool:
+    return _git_store("cat-file", "-e", oid).returncode == 0
+
+
+def _pre_push(remote: str, lines: list) -> list:
+    """P1 (§D7 "Pre-push") for git's pre-push lines; the refusal lines, each
+    starting with `brain-gate:` (empty when the push may go)."""
+    st = _crypt_state(hooks=False)
+    if st.state == "locked":
+        return [f"{GATE_MARK} store is locked (git-crypt): nothing is pushed from a locked "
+                f"checkout"]
+    if st.state != "unlocked":
+        return [f"{GATE_MARK} this store is not encrypted: nothing is pushed from it"]
+    out = []
+    for ln in lines:
+        parts = ln.split()
+        if len(parts) != 4:
+            continue
+        local_ref, local, remote_ref, remote_oid = parts
+        if _ZERO_ID.match(local):
+            continue                        # a deletion sends nothing
+        if not remote_ref.startswith("refs/heads/"):
+            out.append(f"{GATE_MARK} {remote_ref}: only branches are pushed")
+            continue
+        rng = [local, "--not"]
+        if not _ZERO_ID.match(remote_oid) and _has_object(remote_oid):
+            rng.append(remote_oid)
+        rng.append(f"--remotes={remote}")
+        try:
+            out += [f"{GATE_MARK} {f}" for f in _blob_findings(rng)]
+            out += [f"{GATE_MARK} {f}" for f in _message_findings(rng)]
+        except GitReadError as e:
+            out.append(f"{GATE_MARK} {remote_ref}: cannot check what would be pushed: {e}")
+    return out
+
+
+def _deep_findings() -> list:
+    """`encrypt --status --deep`: P1's blob check over every local ref
+    (refs/stash and refs/notes/* included), its message check over branches
+    and remote-tracking refs, plus G5. One walk per ref, excluding the refs
+    already walked, so each finding names the ref it came from."""
+    r = _git_store("for-each-ref", "--format=%(refname)")
+    if r.state != "ok":
+        return [f"{GATE_MARK} cannot list the refs: {_git_failure('for-each-ref', r)}"]
+    refs = [x for x in r.stdout.splitlines() if x]
+    out, walked, msg_walked = [], [], []
+    for ref in refs:
+        try:
+            out += [f"{GATE_MARK} {ref}: {f}"
+                    for f in _blob_findings([ref, "--not", *walked] if walked else [ref])]
+            if ref.startswith(("refs/heads/", "refs/remotes/")):
+                rng = [ref, "--not", *msg_walked] if msg_walked else [ref]
+                out += [f"{GATE_MARK} {ref}: {f}" for f in _message_findings(rng)]
+                msg_walked.append(ref)
+        except GitReadError as e:
+            out.append(f"{GATE_MARK} {ref}: cannot be read: {e}")
+        walked.append(ref)
+    out += [f"{GATE_MARK} {f}" for f in _attribute_sources()]
+    return out
+
+
 def cmd_check(args) -> int:
+    if getattr(args, "commit_msg", None) is not None:
+        return _check_commit_msg(args.commit_msg)
+    if getattr(args, "pre_push", None) is not None:
+        refusals = _pre_push(args.pre_push[0], sys.stdin.read().splitlines())
+        for line in refusals:
+            print(line, file=sys.stderr)
+        return 1 if refusals else 0
+    _ADDED_CACHE.clear()
+    # G1: only an unlocked store is checked (and committed); a directory that is
+    # no git repository at all is judged as before (nothing can commit from it).
+    st = _crypt_state()
+    if st.state in ("locked", "plain"):
+        print(f"error: {_state_message(st)}", file=sys.stderr)
+        print("brain check: 1 error(s)", file=sys.stderr)
+        return 1
     if args.staged:
         _refuse_test_clock()
+        # G2–G5 first, on raw bytes: when any fails, the content checks below
+        # would read ciphertext, so the gate reports these and stops.
+        crypt_errs = _gate_encryption() if st.state == "unlocked" else []
+        if crypt_errs:
+            for e in crypt_errs:
+                print(f"error: {e}", file=sys.stderr)
+            print(f"brain check: {len(crypt_errs)} error(s)", file=sys.stderr)
+            return 1
         paths = _staged_pages()
     elif args.paths:
         paths = [Path(p) for p in args.paths]
@@ -2367,11 +3045,18 @@ def cmd_check(args) -> int:
         nested = len(relp.parts) != 2
         # Under --staged, judge what the commit records, not the working file
         # (which another session may have moved on since it was staged).
-        blob = _staged_blob(str(relp)) if args.staged else None
-        page = parse_page(path, blob)
-        errs, warns = validate_page(
-            page, required_fm=(bucket in required_buckets and not nested), extra=extra,
-            added=_staged_added_lines(str(relp)) if args.staged else None)
+        try:
+            blob = _staged_text(str(relp)) if args.staged else None
+            page = parse_page(path, blob)
+            errs, warns = validate_page(
+                page, required_fm=(bucket in required_buckets and not nested), extra=extra,
+                added=_staged_added_lines(str(relp)) if args.staged else None)
+        except StagedTreeError as e:
+            all_errors.append(f"cannot read the staged tree: {e}")
+            continue
+        except StoreLocked:
+            all_errors.append(f"{relp}: still ciphertext — run `brain encrypt --unlock`")
+            continue
         # Errors a pending migration is *about* demote to warnings until the
         # store is stamped current — otherwise sync's own mechanical commit
         # could never pass the gate (normalize rewrites the frontmatter block,
@@ -2391,7 +3076,11 @@ def cmd_check(args) -> int:
         # commit ADDS and those are errors (the regression is what the gate is
         # for); everywhere else it reports the whole body as warnings, which
         # `--strict` promotes so the LINT pass can work the backlog down.
-        state = _state_lint_page(path, staged=bool(args.staged))
+        try:
+            state = _state_lint_page(path, staged=bool(args.staged))
+        except StagedTreeError as e:
+            all_errors.append(f"cannot read the staged tree: {e}")
+            continue
         if args.staged:
             errs = errs + state
         else:
@@ -2400,8 +3089,12 @@ def cmd_check(args) -> int:
         # `- [ ] YYYY-MM-DD — <text>` would be silently ignored by every date
         # reader. On a line this commit adds it is an error; elsewhere a warning.
         if page.has_fm and page.fields.get("kind") in WORK_KINDS:
-            mtext = blob if blob is not None else _read_text_or_none(path)
-            added = _staged_added_lines(str(relp)) if args.staged else None
+            try:
+                mtext = blob if blob is not None else _read_text_or_none(path)
+                added = _staged_added_lines(str(relp)) if args.staged else None
+            except (StagedTreeError, ConfigUnavailable) as e:
+                all_errors.append(str(e))
+                continue
             for lineno, why in _milestone_findings(mtext or ""):
                 msg = f"{relp}:{lineno}: {why}"
                 if added is not None and lineno in added:
@@ -2415,12 +3108,26 @@ def cmd_check(args) -> int:
     # enforced it. In-place modification is refused; adding a capture and
     # moving a mis-filed note OUT (brain mv … --event: a delete here) are not.
     # raw/inbox.md is the documented exception (lines are deleted as processed).
+    # G7: no conflict marker is committed (the added lines of every staged text
+    # page; whole pages in a plain `check`), and G5 in a plain `check`.
+    try:
+        if args.staged:
+            all_errors += _staged_marker_errors()
+        elif not args.paths and st.state == "unlocked":
+            all_errors += _worktree_marker_errors() + _attribute_sources()
+        elif not args.paths:
+            all_errors += _worktree_marker_errors()
+    except StagedTreeError as e:
+        all_errors.append(f"cannot read the staged tree: {e}")
     if args.staged:
-        all_errors += [
-            f"{m}: raw/ is immutable — captured inputs are never edited. Restore "
-            f"it (git -C ~/brain restore --staged --worktree {m}) and record the "
-            f"correction on the page that compiles it"
-            for m in _staged_raw_modifications()]
+        try:
+            all_errors += [
+                f"{m}: raw/ is immutable — captured inputs are never edited. Restore "
+                f"it (git -C ~/brain restore --staged --worktree {m}) and record the "
+                f"correction on the page that compiles it"
+                for m in _staged_raw_modifications()]
+        except StagedTreeError as e:
+            all_errors.append(f"cannot read the staged tree: {e}")
     # Link integrity rides the same gate. Always whole-store (even --staged):
     # a staged deletion or rename breaks OTHER files' inbound links, so a
     # staged-only pass could never vouch for anything. Skipped only when the
@@ -2501,20 +3208,39 @@ def store_version(staged: bool = False) -> int | None:
     """The store's template version, or None if never stamped. `staged` reads
     the blob in the git index instead of the working file."""
     if staged:
-        text = _staged_blob(VERSION_FILE)
+        # The version guard judges what the commit records: a failed read is
+        # "unknown" here, and the guard's HEAD and working copies still count.
+        try:
+            text = _staged_text(VERSION_FILE)
+        except StagedTreeError:
+            text = None
     else:
         f = brain_dir() / VERSION_FILE
         try:
-            text = f.read_text(encoding="utf-8") if f.exists() else None
-        except (OSError, UnicodeDecodeError):
+            text = _read_store(f) if f.exists() else None
+        except (OSError, UnicodeDecodeError, StoreLocked):
             text = None
     return _parse_version(text)
 
 
+def _stamp_is_ciphertext() -> bool:
+    """The working stamp is still ciphertext (a locked checkout): its version
+    is unknown here, not missing."""
+    try:
+        with open(brain_dir() / VERSION_FILE, "rb") as f:   # 10 bytes: the header test only
+            return f.read(len(CRYPT_HEADER)) == CRYPT_HEADER
+    except OSError:
+        return False
+
+
 def _head_store_version() -> int | None:
     """The stamp HEAD records (None before the first commit or when unstamped)."""
-    r = _git_store("show", f"HEAD:{VERSION_FILE}")
-    return _parse_version(r.stdout if r.state == "ok" else None)
+    if not _has_head():
+        return None
+    try:
+        return _parse_version(_head_text(VERSION_FILE))
+    except GitReadError:
+        return None
 
 
 def _visible_store_version() -> int | None:
@@ -2554,23 +3280,27 @@ def cmd_version(args) -> int:
         print(f"stamped {VERSION_FILE} = v{TEMPLATE_VERSION}")
         return 0
     sv = store_version()
-    print(f"cli v{TEMPLATE_VERSION}, store {'unstamped' if sv is None else f'v{sv}'}")
+    if sv is not None:
+        shown = f"v{sv}"
+    else:
+        shown = "unknown (locked)" if _stamp_is_ciphertext() else "unstamped"
+    print(f"cli v{TEMPLATE_VERSION}, store {shown}")
     return 0 if sv == TEMPLATE_VERSION else 1
 
 
 def _staged_raw_modifications() -> list:
     """Store-relative raw/ paths the staged diff modifies in place."""
-    r = _git_store("diff", "--cached", "--name-only", "--diff-filter=M", "--", "raw/")
+    r = _git_store("diff", "--cached", "--name-only", "-z", "--diff-filter=M", "--", "raw/")
     if r.state != "ok":
-        return []
-    return [ln for ln in r.stdout.splitlines() if ln and ln != "raw/inbox.md"]
+        raise StagedTreeError(_git_failure("diff --cached", r))
+    return [x for x in _nul_names(r.stdout) if x != "raw/inbox.md"]
 
 
 def _staged_pages() -> list:
-    r = _git_store("diff", "--cached", "--name-only", "--diff-filter=ACM")
+    r = _git_store("diff", "--cached", "--name-only", "-z", "--diff-filter=ACM")
     if r.state != "ok":
         return all_pages()
-    return [brain_dir() / line for line in r.stdout.splitlines() if line.endswith(".md")]
+    return [brain_dir() / x for x in _nul_names(r.stdout) if x.endswith(".md")]
 
 
 # --------------------------------------------------------------------------
@@ -2634,12 +3364,15 @@ def _index_line(page: Page, indent: int = 0,
     return f"{pad}- [[{page_ref(page, ambiguous)}]] — `{status}`{mark} — {summary}"
 
 
-def cmd_reindex(args) -> int:
-    if getattr(args, "staged", False):
-        return _reindex_staged()
-    index = brain_dir() / "index.md"
-    pages_by_bucket = {b: [parse_page(p) for p in bucket_pages(b)] for b in
-                       REQUIRED_BUCKETS + OPTIONAL_BUCKETS}
+# _directory_render / _meetings_render: read the MOC from the working tree.
+_UNREAD = object()
+
+
+def _reindex_render(pages_by_bucket: dict, index_text: str | None, moc_texts: dict | None,
+                    dup: frozenset) -> tuple:
+    """(new index.md text, slugs without a summary, [(path, new, old)] of the
+    directory MOCs whose generated part changes), from parsed pages and the
+    current texts: the working tree's (`moc_texts` None) or the staged tree's."""
     missing_summary = []
 
     def in_section(page, statuses, bucket):
@@ -2658,7 +3391,6 @@ def cmd_reindex(args) -> int:
             return bucket == "archive" or st in statuses
         return st not in ("done", "archived")  # non-archive sections exclude done/archived
 
-    dup = _dup_stems()
     blocks = []
     for title, buckets, statuses, select in SECTIONS:
         lines = [f"## {title}", ""]
@@ -2691,8 +3423,8 @@ def cmd_reindex(args) -> int:
 
     generated = f"{GEN_BEGIN}\n\n" + "\n\n".join(blocks) + f"\n\n{GEN_END}"
 
-    if index.exists():
-        text = index.read_text(encoding="utf-8")
+    if index_text is not None:
+        text = index_text
     else:
         text = "# Index — Brain Store\n\nMaster catalog. One line per page.\n\n**▶ Current focus:** [[now]]\n\n"
 
@@ -2704,16 +3436,30 @@ def cmd_reindex(args) -> int:
         new = text.rstrip("\n") + "\n\n" + generated + "\n"
 
     all_parsed = [pg for pages in pages_by_bucket.values() for pg in pages]
+    def old(moc):
+        return _UNREAD if moc_texts is None else moc_texts.get(moc)
     directories = [d for moc, tag in DIRECTORIES
-                   if (d := _directory_render(all_parsed, moc, tag, dup))
+                   if (d := _directory_render(all_parsed, moc, tag, dup, old(moc)))
                    and d[1] != d[2]]
-    meetings_moc = _meetings_render(all_parsed, dup)
+    meetings_moc = _meetings_render(all_parsed, dup, old(MEETINGS_MOC))
     if meetings_moc is not None and meetings_moc[1] != meetings_moc[2]:
         directories.append(meetings_moc)
 
+    return new, missing_summary, directories
+
+
+def cmd_reindex(args) -> int:
+    if getattr(args, "staged", False):
+        return _reindex_staged()
+    index = brain_dir() / "index.md"
+    pages_by_bucket = {b: [parse_page(p) for p in bucket_pages(b)] for b in
+                       REQUIRED_BUCKETS + OPTIONAL_BUCKETS}
+    new, missing_summary, directories = _reindex_render(
+        pages_by_bucket, _read_store(index) if index.exists() else None, None, _dup_stems())
+
     if args.check:
         stale = []
-        if not (index.exists() and index.read_text(encoding="utf-8") == new):
+        if not (index.exists() and _read_store(index) == new):
             stale.append("index.md")
         stale += [rel(d[0]) for d in directories]
         if not stale:
@@ -2766,15 +3512,18 @@ def _table_cells(row: str) -> list:
 
 
 def _directory_render(pages: list, moc: str, tag: str,
-                      ambiguous: frozenset = frozenset()) -> tuple | None:
+                      ambiguous: frozenset = frozenset(), old=_UNREAD) -> tuple | None:
     """(path, new_text, old_text) for a directory MOC with the 'Where they
     appear' column recomputed — in EVERY table that carries one, since the
     manual sanctions grouping entries into several tables. None when there is
     nothing to do (no such file, no such column, or an unreadable file)."""
     ppath = brain_dir() / moc
-    try:
-        old = ppath.read_text(encoding="utf-8")
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
+    if old is _UNREAD:
+        try:
+            old = _read_store(ppath)
+        except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
+            return None
+    if old is None:
         return None
     lines = old.split("\n")
 
@@ -2833,18 +3582,20 @@ def _directory_render(pages: list, moc: str, tag: str,
     return ppath, "\n".join(lines), old
 
 
-def _meetings_render(pages: list, ambiguous: frozenset = frozenset()) -> tuple | None:
+def _meetings_render(pages: list, ambiguous: frozenset = frozenset(),
+                     old=_UNREAD) -> tuple | None:
     """(path, new_text, old_text) for `mocs/meetings.md` with its generated region
     rewritten: one line per series (its title through an alias, who it is with, the
     cadence, the last and the next meeting). It depends on the pages alone, never
     on the date, so a committed copy does not go stale overnight. None when the
     file or its region is missing."""
     ppath = brain_dir() / MEETINGS_MOC
-    try:
-        old = ppath.read_text(encoding="utf-8")
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
-        return None
-    if GEN_BEGIN not in old or GEN_END not in old:
+    if old is _UNREAD:
+        try:
+            old = _read_store(ppath)
+        except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
+            return None
+    if old is None or GEN_BEGIN not in old or GEN_END not in old:
         return None
     fm_pages = [p for p in pages if p.has_fm]
     index = _RefIndex(fm_pages)
@@ -3734,9 +4485,43 @@ def _normalize_paths(paths: list) -> list:
     return changed
 
 
+# What a template `.gitkeep` holds (a test keeps the templates equal to it).
+# An empty file cannot be stored encrypted (G3), and a store moved from an
+# older version brings its empty `.gitkeep` files along.
+GITKEEP = "# keeps this directory in git (an empty file cannot be stored encrypted)\n"
+
+
+def _fill_gitkeeps(paths) -> list:
+    """Write GITKEEP into every empty `.gitkeep` among `paths`; the
+    store-relative paths it filled."""
+    out = []
+    for path in paths:
+        path = Path(path)
+        if path.name != ".gitkeep" or path.is_symlink() or not path.is_file():
+            continue
+        if path.stat().st_size == 0:
+            path.write_text(GITKEEP, encoding="utf-8")
+            out.append(rel(path))
+    return out
+
+
+def _store_gitkeeps() -> list:
+    """Every `.gitkeep` in the working tree, outside hidden directories and tmp/."""
+    store = brain_dir()
+    out = []
+    for path in store.rglob(".gitkeep"):
+        parts = path.relative_to(store).parts[:-1]
+        if any(p.startswith(".") for p in parts) or parts[:1] == ("tmp",):
+            continue
+        out.append(path)
+    return sorted(out)
+
+
 def cmd_normalize(args) -> int:
     paths = ([Path(p).resolve() for p in args.paths] if args.paths else all_pages())
     changed = _normalize_paths(paths)
+    if not args.paths:
+        changed += _fill_gitkeeps(_store_gitkeeps())
     for c in changed:
         print(f"normalized {c}")
     if not changed:
@@ -3810,7 +4595,7 @@ def _rewritable_files():
         if fr in ("AGENTS.md", "CLAUDE.md", "README.md") or fr.startswith("raw/"):
             continue
         try:
-            yield f, fr, f.read_text(encoding="utf-8")
+            yield f, fr, _read_store(f)
         except (OSError, UnicodeDecodeError):
             continue
 
@@ -4529,7 +5314,7 @@ def _meet_prep(series: Page, st: dict, pages: list, index: _RefIndex, cfg: Confi
     notes = []
     latest = st["held"][-1][1] if st["held"] else None
     for page in ([latest] if latest else []) + [p for _, p in st["planned"]]:
-        text = page.path.read_text(encoding="utf-8")
+        text = _read_store(page.path)
         if _heading_range(_lintable(_blank_generated(text)).split("\n"), "Topics") is None:
             notes.append(f"no ## Topics section on {rel(page.path)}")
     open_topics = st["open_topics"]
@@ -4540,7 +5325,7 @@ def _meet_prep(series: Page, st: dict, pages: list, index: _RefIndex, cfg: Confi
     region = _promises_region(series, index, cfg, read).split("\n")[1:-1]
     out += [f"  {ln}" for ln in region]
     if latest:
-        decisions = _decisions_of(latest.path.read_text(encoding="utf-8"))
+        decisions = _decisions_of(_read_store(latest.path))
         out += ["", f"Last decisions ({_meeting_date(latest)})"]
         out += [f"  {ln}" for ln in decisions] or ["  (none)"]
     out += [""] + notes if notes else []
@@ -4595,7 +5380,7 @@ def cmd_meet(args) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         write_page(page)
     else:
-        old = path.read_text(encoding="utf-8")
+        old = _read_store(path)
         page = parse_page(path, old)
         new_body = _refresh_meeting_text(page.body, date, open_topics, region)
         changed = new_body != page.body
@@ -4649,30 +5434,45 @@ def _staged_changes() -> dict:
     """{path: status letter} of the staged diff, renames shown as a delete and an
     add (so a renamed page is judged at its new path). A diff git cannot give
     raises StagedTreeError: the rules that read it fail closed."""
-    r = _git_store("diff", "--cached", "--name-status", "--no-renames")
+    r = _git_store("diff", "--cached", "--name-status", "--no-renames", "-z")
     if r.state != "ok":
         raise StagedTreeError(_git_failure("diff --cached", r))
-    out: dict = {}
-    for ln in r.stdout.splitlines():
-        status, _, path = ln.partition("\t")
-        if path:
-            out[path] = status[:1]
-    return out
+    return {rec[-1]: rec[0][:1] for rec in _name_status_records(r.stdout)}
+
+
+def _nul_names(out: str) -> list:
+    """The paths of a `-z` git listing (`--name-only -z`, `ls-files -z`): raw
+    names, never C-quoted, so a page with a non-ASCII or control byte in its
+    name is still the page (a quoted `"…\\303\\251.md"` would no longer end in
+    `.md`, and every rule filtering on that would skip it)."""
+    return [x for x in out.split("\0") if x]
+
+
+def _name_status_records(out: str) -> list:
+    """[(status, path, ...)] of `diff --name-status -z`: the status, then one
+    path, or two (old, new) for a rename or copy."""
+    fields = out.split("\0")
+    recs, i = [], 0
+    while i < len(fields):
+        status = fields[i]
+        if not status:
+            i += 1
+            continue
+        n = 2 if status[:1] in "RC" else 1
+        recs.append((status, *fields[i + 1:i + 1 + n]))
+        i += 1 + n
+    return recs
 
 
 def _staged_renames() -> dict:
     """{old path: new path} of the renames git finds in the staged diff (`-M`),
     so a page renamed in the commit is compared with what HEAD held at its old
     path. StagedTreeError when git cannot say."""
-    r = _git_store("diff", "--cached", "--name-status", "-M")
+    r = _git_store("diff", "--cached", "--name-status", "-M", "-z")
     if r.state != "ok":
         raise StagedTreeError(_git_failure("diff --cached -M", r))
-    out: dict = {}
-    for ln in r.stdout.splitlines():
-        parts = ln.split("\t")
-        if len(parts) == 3 and parts[0].startswith("R"):
-            out[parts[1]] = parts[2]
-    return out
+    return {rec[1]: rec[2] for rec in _name_status_records(r.stdout)
+            if len(rec) == 3 and rec[0].startswith("R")}
 
 
 def _n2_pairs(sens: dict, index: "_RefIndex", touched: set, changed: set) -> dict:
@@ -4740,7 +5540,7 @@ def _evidence_successors(changes: dict, by_rel: dict, index: "_RefIndex", errs: 
             if len(same) == 1 and changes.get(same[0]) == "A":
                 succ = same[0]
             elif same:
-                have = {ln for s in same for ln in _evidence_lines(_staged_blob(s) or "")}
+                have = {ln for s in same for ln in _evidence_lines(_staged_text(s) or "")}
                 lost = [ln for ln in old if ln not in have]
                 if lost:
                     errs.append(f"{r}: evidence is prepend-only — {len(lost)} committed line(s) "
@@ -4863,7 +5663,7 @@ def _v20_findings(pages: list, staged: bool) -> tuple:
     for r, pg in evidence:
         if not judged(r):
             continue
-        text = pg.path.read_text(encoding="utf-8") if not staged else (_staged_blob(r) or "")
+        text = _read_store(pg.path) if not staged else (_staged_text(r) or "")
         lines = _section_lines(text, "Evidence")
         new = [ln for _, ln in lines]
         checked = lines
@@ -5104,7 +5904,7 @@ def _perf_collect(review: Page, pages: list, cfg: Config, index: _RefIndex) -> d
                            "kept": [], "late": []}}
     ev = next((p for p in pages if has_tag(p, EVIDENCE_TAG) and _subject_key(p, index) == key), None)
     if ev is not None:
-        for _, ln in _section_lines(ev.path.read_text(encoding="utf-8"), "Evidence"):
+        for _, ln in _section_lines(_read_store(ev.path), "Evidence"):
             m = _EVIDENCE_LINE.match(ln.rstrip())
             if m and is_valid_date(m.group(1)) and _in_window(m.group(1), win):
                 doc["evidence"].append({
@@ -5123,7 +5923,7 @@ def _perf_collect(review: Page, pages: list, cfg: Config, index: _RefIndex) -> d
                     "path": rel(p.path), "title": p.fields.get("title") or p.slug,
                     "kind": p.fields.get("kind"), "status": p.fields.get("status"),
                     "started": started or None, "finished": finished or None,
-                    "milestones": _count_milestones(p.path.read_text(encoding="utf-8"))})
+                    "milestones": _count_milestones(_read_store(p.path))})
         names = {p["path"][: -len(".md")] for p in doc["pages"]}
         stems = {n.rsplit("/", 1)[-1]: n for n in names}
         # log.md holds only the newest entries (rotate-log moves the rest to
@@ -5332,8 +6132,8 @@ NOW_MAX_LINES = 60        # a `now` page with more *content* lines than this is
 def _read_focus() -> str | None:
     index = brain_dir() / "index.md"
     try:
-        text = index.read_text(encoding="utf-8")
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
+        text = _read_store(index)
+    except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
         return None
     m = re.search(r"^\*\*▶ Current focus:\*\*\s*(.+)$", text, re.M)
     return m.group(1).strip() if m else None
@@ -5342,8 +6142,8 @@ def _read_focus() -> str | None:
 def _recent_log(limit: int) -> list:
     log = brain_dir() / "log.md"
     try:
-        text = log.read_text(encoding="utf-8")
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
+        text = _read_store(log)
+    except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
         return []
     return [ln for ln in text.splitlines() if ln.startswith("- ")][:limit]
 
@@ -5356,8 +6156,8 @@ def _archived_log() -> list:
     out: list = []
     for f in sorted(folder.glob("*.md"), reverse=True) if folder.is_dir() else []:
         try:
-            out += [ln for ln in f.read_text(encoding="utf-8").splitlines() if ln.startswith("- ")]
-        except (OSError, UnicodeDecodeError):
+            out += [ln for ln in _read_store(f).splitlines() if ln.startswith("- ")]
+        except (OSError, UnicodeDecodeError, StoreLocked):
             continue
     return out
 
@@ -5425,16 +6225,16 @@ def _task_date(value) -> str | None:
 def _inbox_count() -> int:
     inbox = brain_dir() / "raw" / "inbox.md"
     try:
-        text = inbox.read_text(encoding="utf-8")
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
+        text = _read_store(inbox)
+    except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
         return 0
     return sum(1 for ln in text.splitlines() if ln.startswith("- "))
 
 
 def _page_lines(page: Page) -> int:
     try:
-        return len(page.path.read_text(encoding="utf-8").splitlines())
-    except (OSError, UnicodeDecodeError):
+        return len(_read_store(page.path).splitlines())
+    except (OSError, UnicodeDecodeError, StoreLocked):
         return 0
 
 
@@ -5673,6 +6473,8 @@ def _collect(stale_flag: int | None, cfg: Config,
     for path in all_pages():
         try:
             pg = parse_page(path)
+        except StoreLocked:
+            continue            # a working file left as ciphertext: the `encryption` token
         except (UnicodeDecodeError, OSError):
             unreadable.append(rel(path))
             continue
@@ -5982,11 +6784,12 @@ def _head_text(relp: str) -> str:
         raise GitReadError(f"HEAD:{relp} is not UTF-8: {e}") from None
 
 
-def _blobs(pairs, deadline: float | None = None) -> dict:
-    """{blob id: bytes} for (blob id, path) pairs, in first-seen order, from one
-    raw `git cat-file --batch`. The path rides along for the decrypting read the
-    encryption work adds. Fails closed: a missing object or a git error raises
-    GitReadError, never a short answer."""
+def _raw_blobs(pairs, deadline: float | None = None) -> dict:
+    """{blob id: raw bytes} for (blob id, path) pairs, in first-seen order, from
+    one `git cat-file --batch`: what git stores, ciphertext included (the gate
+    and pre-push read these, never a filtered copy). Fails closed: a missing
+    object, an object that is not a blob or a git error raises GitReadError,
+    never a short answer."""
     ids = list(dict.fromkeys(oid for oid, _ in pairs))
     if not ids:
         return {}
@@ -6006,6 +6809,329 @@ def _blobs(pairs, deadline: float | None = None) -> dict:
         out[oid] = data[nl + 1:nl + 1 + size]
         pos = nl + 1 + size + 1
     return out
+
+
+class BlobError(GitReadError):
+    """An encrypted blob that did not decrypt: no key (a locked checkout), a
+    tampered or truncated blob, or one encrypted twice. Never text."""
+
+
+# Decrypted blobs of this process, by (blob id, path): content-addressed, so
+# never stale. The gate's G3 decrypts every changed entry, and the reads that
+# follow in the same run (the staged pages, the config) take them from here.
+_DECRYPTED: dict = {}
+_DECRYPT_WORKERS = 8
+
+
+def _decrypt(oid: str, path: str, deadline: float | None) -> bytes:
+    """One encrypted blob through git's own smudge route (`cat-file --filters
+    --path`). A non-zero exit, or output that still starts with the header
+    (the filter is off, or the file was encrypted twice), raises BlobError."""
+    key = (oid, path)
+    if key in _DECRYPTED:
+        return _DECRYPTED[key]
+    r = _clock_git(["cat-file", "--filters", f"--path={path}", oid], deadline, binary=True)
+    if r.state != "ok":
+        raise BlobError(f"{path}: does not decrypt ({r.detail or 'git cat-file --filters failed'})")
+    if r.stdout.startswith(CRYPT_HEADER):
+        raise BlobError(f"{path}: still ciphertext after decryption (no key here, or encrypted "
+                        f"twice)")
+    _DECRYPTED[key] = r.stdout
+    return r.stdout
+
+
+def _decrypt_many(pairs: list, deadline: float | None) -> dict:
+    """{(oid, path): plaintext} for encrypted (oid, path) pairs, up to
+    _DECRYPT_WORKERS processes at a time. The first failure raises."""
+    todo = [k for k in dict.fromkeys(pairs) if k not in _DECRYPTED]
+    if len(todo) > 1:
+        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+        with ThreadPoolExecutor(max_workers=min(_DECRYPT_WORKERS, len(todo))) as pool:
+            futures = [pool.submit(_decrypt, oid, path, deadline) for oid, path in todo]
+            for f in futures:
+                f.result()
+    return {k: _decrypt(k[0], k[1], deadline) for k in dict.fromkeys(pairs)}
+
+
+def _blobs(pairs, deadline: float | None = None) -> dict:
+    """{blob id: plaintext bytes} for (blob id, path) pairs: one raw `git
+    cat-file --batch`, then, for each blob that starts with the git-crypt
+    header, git's decrypting read under the path that came with it (§D7
+    "Reading ciphertext"). A blob without the header is returned as it is (the
+    fixed files; a plain store). Fails closed: GitReadError for a git failure,
+    BlobError for a blob that does not decrypt."""
+    pairs = list(pairs)
+    raw = _raw_blobs(pairs, deadline)
+    first_path: dict = {}
+    for oid, path in pairs:
+        first_path.setdefault(oid, path)
+    enc = [(oid, first_path[oid]) for oid in raw if raw[oid].startswith(CRYPT_HEADER)]
+    if enc:
+        plain = _decrypt_many(enc, deadline)
+        for (oid, path), data in plain.items():
+            raw[oid] = data
+    return raw
+
+
+# --------------------------------------------------------------------------
+# Encryption (git-crypt) — design §D7
+#
+# Every tracked file is ciphertext except the three git and git-crypt must
+# read before anything is decrypted: `.gitattributes` and `.gitignore` (fixed
+# bytes) and `.git-crypt/` (git-crypt's own). Nothing about the scope is
+# configurable. A store is in exactly one state (`_crypt_state`): `unlocked`
+# (the only state that is written, committed or pushed), `locked` (a clone
+# with no key or no filter), or `plain` (never encrypted: read, never
+# written). A directory that is not a git repository at all is `off`.
+# --------------------------------------------------------------------------
+
+# The fixed `.gitattributes`: one constant, written by `brain init` and `sync`,
+# compared byte for byte by G4. There is no generator.
+GITATTRIBUTES = (
+    "# brain: every file is encrypted with git-crypt except the three below. "
+    "Written by brain; do not edit.\n"
+    "* filter=git-crypt diff=git-crypt\n"
+    "/.gitattributes !filter !diff\n"
+    "/.gitignore !filter !diff\n"
+    "/.git-crypt/** !filter !diff\n")
+# The plaintext paths: the two fixed files and git-crypt's directory.
+FIXED_FILES = (".gitattributes", ".gitignore")
+CRYPT_DIR = ".git-crypt"
+# git-crypt's own `.git-crypt/.gitattributes` (165 bytes, written by
+# `add-gpg-user`); a slow test pins it against the packaged git-crypt.
+GITCRYPT_ATTRIBUTES = (b"# Do not edit this file.  To specify the files to encrypt, create your own\n"
+                       b"# .gitattributes file in the directory where your files are.\n"
+                       b"* !filter !diff\n*.gpg binary\n")
+_KEY_FILE_RE = re.compile(r"\.git-crypt/keys/default/0/[0-9A-Fa-f]{40}\.gpg")
+# The blob ids of every form a released CLI wrote at each fixed path (§D7
+# "Fixed bytes across releases"). Append-only: history keeps older forms, and
+# P1 and `encrypt --status --deep` accept any member; G4 accepts only today's.
+RELEASED_FIXED = {
+    ".gitattributes": frozenset({"2ddd4e18f38d018acefb33f3f5ebb00cdffbbb9b"}),     # v20
+    ".gitignore": frozenset({"bb16f8af85849c246a0b15c4fccdba1ceaeb9bd8"}),         # v20
+    ".git-crypt/.gitattributes": frozenset({"665b10e8f03300617d75dd31b52dc9e2619bb26c"}),  # 0.8.0
+}
+# The git-crypt this CLI sets the filter to: BRAIN_GITCRYPT, else the path the
+# Nix build bakes in, else git-crypt on PATH (resolved to an absolute path,
+# because an agent's hook has no profile on PATH).
+_GITCRYPT = "@gitcrypt@"
+
+
+def _git_blob_id(data: bytes) -> str:
+    """The SHA-1 blob id git gives `data` (what RELEASED_FIXED holds)."""
+    import hashlib  # noqa: PLC0415
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 — git's id
+
+
+def _gitcrypt_path() -> str | None:
+    """The absolute path of the git-crypt to configure, or None."""
+    env = os.environ.get("BRAIN_GITCRYPT")
+    cand = env or (None if _GITCRYPT.startswith("@") else _GITCRYPT) or shutil.which("git-crypt")
+    if not cand:
+        return None
+    if not os.path.isabs(cand):
+        found = shutil.which(cand)
+        cand = found and os.path.abspath(found)
+    return cand if cand and os.path.isfile(cand) and os.access(cand, os.X_OK) else None
+
+
+def _fixed_gitignore() -> bytes:
+    """The template's `.gitignore`: the only bytes a store's may hold (Q30)."""
+    tpl = template_dir()
+    if tpl is None or not (tpl / ".gitignore").is_file():
+        raise ConfigUnavailable("the canonical template's .gitignore was not found — rebuild "
+                                "this machine, or set BRAIN_TEMPLATE_DIR")
+    return (tpl / ".gitignore").read_bytes()
+
+
+def _is_plaintext_path(relp: str) -> bool:
+    """The paths that are stored in plaintext: the two fixed files at the
+    root and everything under `.git-crypt/`."""
+    return relp in FIXED_FILES or relp.startswith(CRYPT_DIR + "/")
+
+
+class StoreLocked(Exception):
+    """A working file that is still ciphertext: the store is locked, or this
+    one file was left encrypted. Never parsed as text."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        super().__init__(f"{self.path}: still ciphertext")
+
+
+def _read_store(path, binary: bool = False, errors: str = "strict"):
+    """A file of the store's working tree: every read of a page, index.md,
+    log.md, a MOC, workspaces.md, PERSONAL.md, brain.toml, .brain-version or
+    raw/ comes through here. Raises StoreLocked when the file starts with the
+    git-crypt header (and the OSError or UnicodeDecodeError of a plain read)."""
+    data = Path(path).read_bytes()
+    if data.startswith(CRYPT_HEADER):
+        raise StoreLocked(path)
+    return data if binary else data.decode("utf-8", errors)
+
+
+class CryptState(NamedTuple):
+    state: str              # unlocked | locked | plain | off
+    detail: str | None      # what the state rests on
+    remedy: str | None      # the command that fixes it (locked and plain)
+    hooks: bool = True      # the hooks check passes (only judged when locked)
+
+
+def _crypt_config() -> dict:
+    """{key: value} of the git-crypt filter and diff keys, every scope."""
+    r = _git_store("config", "-z", "--get-regexp", r"^(filter|diff)\.git-crypt\.")
+    out = {}
+    for rec in r.stdout.split("\0") if r.state == "ok" else ():
+        key, _, val = rec.partition("\n")
+        if key:
+            out[key.lower()] = val
+    return out
+
+
+_FILTER_KEYS = (("filter.git-crypt.clean", "clean"), ("filter.git-crypt.smudge", "smudge"),
+                ("diff.git-crypt.textconv", "diff"))
+
+
+def _filter_problem(cfg: dict) -> str | None:
+    """Why the filter cannot run (None when it can): each of the three keys
+    names an existing executable by absolute path with git-crypt's verb, and
+    `filter.git-crypt.required` is true."""
+    for key, verb in _FILTER_KEYS:
+        val = cfg.get(key)
+        if not val:
+            return f"{key} is not set"
+        try:
+            words = shlex.split(val)
+        except ValueError:
+            return f"{key} cannot be read: {val!r}"
+        if len(words) != 2 or words[1] != verb or not os.path.isabs(words[0]):
+            return f"{key} is not `<absolute git-crypt> {verb}`: {val!r}"
+        if not (os.path.isfile(words[0]) and os.access(words[0], os.X_OK)):
+            return f"{key} names a missing program: {words[0]}"
+    if cfg.get("filter.git-crypt.required", "").strip().lower() not in ("true", "yes", "on", "1"):
+        return "filter.git-crypt.required is not true"
+    return None
+
+
+def _git_dir() -> Path | None:
+    """This checkout's own git directory (`--git-dir`, not the common one: a
+    linked worktree needs its own key), absolute; None when git cannot say."""
+    r = _git_store("rev-parse", "--absolute-git-dir")
+    return Path(r.stdout.strip()) if r.state == "ok" and r.stdout.strip() else None
+
+
+def _key_file(gitdir: Path) -> Path:
+    return gitdir / "git-crypt" / "keys" / "default"
+
+
+def _head_signs_encryption() -> bool:
+    """HEAD's `.gitattributes` has a `filter=git-crypt` line, or HEAD holds a
+    `.git-crypt/` entry."""
+    r = _git_store("ls-tree", "-z", "HEAD", "--", ".gitattributes", CRYPT_DIR)
+    if r.state != "ok":
+        return False
+    for entry in r.stdout.split("\0"):
+        meta, _, path = entry.partition("\t")
+        parts = meta.split()
+        if path == CRYPT_DIR:
+            return True
+        if path == ".gitattributes" and len(parts) == 3 and parts[1] == "blob":
+            try:
+                data = _raw_blobs([(parts[2], path)])[parts[2]]
+            except GitReadError:
+                return False
+            if _names_the_filter(data.decode("utf-8", "replace")):
+                return True
+    return False
+
+
+def _names_the_filter(text: str) -> bool:
+    return any(re.search(r"(^|\s)filter=git-crypt(\s|$)", ln) for ln in text.splitlines())
+
+
+def _ciphertext_files(limit: int | None = None) -> list:
+    """Tracked working files that start with the git-crypt header (a 10-byte
+    read each), store-relative; at most `limit`."""
+    r = _git_store("ls-files", "-z")
+    out = []
+    for relp in r.stdout.split("\0") if r.state == "ok" else ():
+        if not relp or _is_plaintext_path(relp):
+            continue
+        try:
+            with open(brain_dir() / relp, "rb") as f:   # 10 bytes: the header test only
+                head = f.read(len(CRYPT_HEADER))
+        except OSError:
+            continue
+        if head == CRYPT_HEADER:
+            out.append(relp)
+            if limit is not None and len(out) >= limit:
+                break
+    return out
+
+
+def _crypt_state(hooks: bool = True) -> CryptState:
+    """The store's encryption state: a total decision, taken in a fixed order
+    (§D7 "States"). `unlocked` when the key file exists and the filter can
+    run; else `locked` on any sign of encryption (a key file, a
+    `filter=git-crypt` line in HEAD's or the working root `.gitattributes`, a
+    `.git-crypt/` entry in HEAD, a tracked working file with the header); else
+    `plain`. Filter keys alone decide nothing, and `.gitattributes` byte
+    equality is G4's, not the state's. `off`: not a git repository at all."""
+    store = brain_dir()
+    if not (store / ".git").exists():
+        return CryptState("off", "not a git repository", None)
+    gitdir = _git_dir()
+    if gitdir is None:
+        return CryptState("locked", "git cannot say where the repository is",
+                          f"check the repository: git -C {store} status")
+    has_key = _key_file(gitdir).is_file()
+    problem = _filter_problem(_crypt_config()) if has_key else None
+    if has_key and problem is None:
+        return CryptState("unlocked", "unlocked", None)
+    signs = has_key
+    if not signs:
+        try:
+            signs = _names_the_filter(_read_store(store / ".gitattributes", errors="replace"))
+        except (OSError, StoreLocked):
+            signs = False
+    signs = signs or _head_signs_encryption() or bool(_ciphertext_files(limit=1))
+    if not signs:
+        return CryptState("plain", "plain", _plain_remedy())
+    hooks_ok = not (hooks and _hooks_problems())
+    if has_key:
+        detail, remedy = f"the git-crypt filter cannot run ({problem})", "brain encrypt --repoint"
+    else:
+        detail, remedy = "no key on this checkout", "brain encrypt --unlock (needs your GPG key)"
+    if not hooks_ok:
+        remedy = f"brain hooks --install first, then {remedy}"
+    return CryptState("locked", detail, remedy, hooks_ok)
+
+
+def _plain_remedy() -> str:
+    tpl = template_dir()
+    where = (f"{tpl.resolve() if tpl else '<brain skill templates>'}/.agents/rules/encryption.md")
+    return (f"create one with `brain init` and move the content into it ('Moving a store' in "
+            f"{where})")
+
+
+def _state_message(st: CryptState) -> str:
+    """The refusal a writer, `commit` or `sync` prints in a locked or plain store."""
+    if st.state == "plain":
+        return f"this store is not encrypted, and v20 stores are: {st.remedy}"
+    run = st.remedy.replace("brain hooks --install first, then ",
+                            "`brain hooks --install` first, then ")
+    for cmd in ("brain encrypt --unlock", "brain encrypt --repoint"):
+        run = run.replace(cmd, f"`{cmd}`")
+    return f"store is locked (git-crypt): run {run}"
+
+
+def _require_writable() -> None:
+    """Every writer, `commit` and `sync`, before touching a file: only an
+    unlocked store (or a directory that is no repository at all) is written."""
+    st = _crypt_state()
+    if st.state in ("locked", "plain"):
+        die(_state_message(st))
+
 
 
 class _Commit(NamedTuple):
@@ -6241,8 +7367,8 @@ def _clock_uncommitted(deadline: float | None) -> set:
     out = set()
     for s, old, p in changed:
         try:
-            text = (brain_dir() / p).read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            text = _read_store(brain_dir() / p, errors="replace")
+        except (OSError, StoreLocked):
             continue
         if _substantive(None if s == "A" else blobs.get(old), text):
             out.add(p)
@@ -6393,6 +7519,8 @@ TOKEN_TABLE = {
     "dstask_unmatched": ("store", "add the person's tag: dstask <id> modify +<tag>"),
     "clock": ("store", "run `brain activity --warm` (a shallow clone: git fetch --unshallow)"),
     "hooks": ("store", "run `brain hooks --install`"),
+    "locked": ("store", "brain encrypt --unlock (needs your GPG key)"),
+    "encryption": ("store", "brain encrypt --status"),
 }
 TOKEN_ORDER = {k: i for i, k in enumerate(TOKEN_TABLE)}
 # The workload tokens' segments in the Workload line, in this order.
@@ -6741,10 +7869,85 @@ def _remote_source(remote: dict | None, git_ok: bool) -> dict:
             "behind": remote["behind"], "ahead": remote["ahead"]}
 
 
-def _token(key: str, count: int, detail: str, line: str | None = None) -> dict:
-    cls, remedy = TOKEN_TABLE[key]
-    return {"key": key, "class": cls, "count": count, "detail": detail, "remedy": remedy,
-            "line": line or detail}
+def _token(key: str, count: int, detail: str, line: str | None = None,
+           remedy: str | None = None) -> dict:
+    cls, default = TOKEN_TABLE[key]
+    return {"key": key, "class": cls, "count": count, "detail": detail,
+            "remedy": remedy or default, "line": line or detail}
+
+
+def _locked_token(st: CryptState) -> dict:
+    run = _state_message(st).split(": run ", 1)[1]
+    return _token("locked", 1, f"store is locked (git-crypt): pages are ciphertext here — run "
+                               f"{run}", remedy=st.remedy)
+
+
+def _encryption_findings(st: CryptState) -> list:
+    """(detail, remedy) of each `encryption` finding (§M5): a plain store; in an
+    unlocked one, an attribute source G5 refuses, a working `.gitattributes` or
+    `.gitignore` that is not the fixed bytes, tracked working files still
+    ciphertext."""
+    if st.state == "plain":
+        return [("store is not encrypted (plain): v20 stores are — "
+                 + st.remedy.replace("create one", "create a store"),
+                 "move it into a new store (the manual's 'Moving a store')")]
+    if st.state != "unlocked":
+        return []
+    out = [(f, "remove the source (brain check names it)") for f in _attribute_sources()]
+    store = brain_dir()
+    try:
+        fixed = {".gitattributes": GITATTRIBUTES.encode("utf-8"), ".gitignore": _fixed_gitignore()}
+    except ConfigUnavailable as e:
+        fixed = {}
+        out.append((str(e), "rebuild this machine"))
+    for relp, want in fixed.items():
+        f = store / relp
+        if not f.is_file() or f.read_bytes() != want:       # plaintext by design (fixed)
+            out.append((f"{relp} is not the fixed bytes brain writes", "run `brain sync`"))
+    cipher = _ciphertext_files()
+    if cipher:
+        out.append((f"{len(cipher)} working file(s) still ciphertext: {', '.join(cipher[:3])}",
+                    "run `brain encrypt --unlock`"))
+    return out
+
+
+def _encryption_source(st: CryptState) -> dict:
+    """`sources.encryption` (§M4)."""
+    if st.state == "unlocked":
+        return {"state": "ok", "detail": "unlocked"}
+    if st.state == "locked":
+        return {"state": "locked", "detail": f"{st.detail} — {st.remedy}"}
+    if st.state == "plain":
+        return {"state": "plain", "detail": "not encrypted"}
+    return {"state": "off", "detail": st.detail}
+
+
+def _locked_state(cfg: Config, st: CryptState) -> dict:
+    """The document of a locked store (§M4): nothing read from the store (every
+    file there is ciphertext, brain.toml and .brain-version included), the
+    `locked` token, and `hooks` when the hooks check fails."""
+    doc = _empty_state(cfg)
+    doc["store"] = {"path": str(brain_dir()), "version": None, "cli_version": TEMPLATE_VERSION}
+    doc["config"] = {"ok": None, "errors": []}
+    git = _git_source()
+    doc["sources"].update({
+        "dstask": {"state": "skipped", "detail": "store locked"},
+        "git": git,
+        "clock": {"state": "off", "kind": None, "detail": "store locked"},
+        "encryption": _encryption_source(st),
+        "remote": _remote_source(None, False),
+    })
+    tokens = []
+    if not st.hooks:
+        tokens.append(_token("hooks", 1, "commit gate not installed — run brain hooks --install"))
+    tokens.append(_locked_token(st))
+    doc["tokens"] = tokens
+    cmd = "brain encrypt --repoint" if "--repoint" in (st.remedy or "") else \
+        "brain encrypt --unlock"
+    doc["summary"]["line"] = f"store locked — {cmd}"
+    doc["collect"] = None
+    doc["dstask"] = None
+    return doc
 
 
 def _empty_state(cfg: Config) -> dict:
@@ -6781,7 +7984,14 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
     only `health` asks for it."""
     if not _has_store():
         return _empty_state(cfg)
+    crypt = _crypt_state(hooks=False)
+    if crypt.state == "locked":
+        return _locked_state(cfg, _crypt_state())
     tokens: list = []
+    enc = _encryption_findings(crypt)
+    if enc:
+        tokens.append(_token("encryption", len(enc), "; ".join(d for d, _ in enc),
+                             remedy="; ".join(dict.fromkeys(r for _, r in enc))))
     sv = store_version()
     if sv != TEMPLATE_VERSION:
         seen = "unstamped" if sv is None else f"v{sv}"
@@ -6951,8 +8161,8 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
     if last_log is not None and last_log > HEALTH_LOG_QUIET_DAYS:
         tokens.append(_token("log_quiet", 1, f"last log entry {last_log}d ago"))
     try:
-        loglines = (brain_dir() / "log.md").read_text(encoding="utf-8").splitlines()
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
+        loglines = _read_store((brain_dir() / "log.md")).splitlines()
+    except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
         loglines = []
     if len(loglines) > LOG_MAX_LINES:
         _, log_groups, _ = _log_entry_groups(loglines)
@@ -7009,7 +8219,7 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
         "dstask": {"state": read.state, "detail": read.detail},
         "git": git,
         "clock": {"state": act.state, "kind": "activity", "detail": act.detail},
-        "encryption": {"state": "off", "detail": None},
+        "encryption": _encryption_source(crypt),
         "remote": _remote_source(remote, git["state"] == "ok"),
     }
 
@@ -7471,7 +8681,7 @@ def cmd_capture(args) -> int:
             "# Inbox\n\nUnprocessed captures. Compile into pages, then delete the "
             "line.\n\n" + entry + "\n", encoding="utf-8")
     else:
-        body = inbox.read_text(encoding="utf-8").rstrip("\n")
+        body = _read_store(inbox).rstrip("\n")
         inbox.write_text(body + "\n" + entry + "\n", encoding="utf-8")
     print(f"raw/inbox.md ← 1 entry ({_inbox_count()} pending)")
     return 0
@@ -7506,7 +8716,7 @@ def _append_log_entry(message: str) -> str:
     """Prepend a dated entry (newest first), dating it from the system clock."""
     log = brain_dir() / "log.md"
     entry = f"- {today()} — {message}"
-    old = log.read_text(encoding="utf-8") if log.exists() else None
+    old = _read_store(log) if log.exists() else None
     log.write_text(_log_insert(old, entry), encoding="utf-8")
     return entry
 
@@ -7578,7 +8788,7 @@ def cmd_rotate_log(args) -> int:
     if not log.exists():
         print("no log.md")
         return 0
-    lines = log.read_text(encoding="utf-8").splitlines()
+    lines = _read_store(log).splitlines()
     if len(lines) <= args.threshold and not args.force:
         print(f"log.md is {len(lines)} lines (<= {args.threshold}) — nothing to rotate")
         return 0
@@ -7608,7 +8818,7 @@ def cmd_rotate_log(args) -> int:
         f = archive_dir / f"{year}.md"
         moved = [ln for g in by_year[year] for ln in g]
         if f.exists():
-            ohead, ogroups, otail = _log_entry_groups(f.read_text(encoding="utf-8").splitlines())
+            ohead, ogroups, otail = _log_entry_groups(_read_store(f).splitlines())
             body = ohead + moved + [ln for g in ogroups for ln in g] + otail
         else:
             body = [f"# Log archive {year}", "",
@@ -7645,8 +8855,8 @@ HEALTH_DIGEST_AGE_DAYS = 7  # a heavy raw file undigested longer than this is fl
 def _inbox_oldest_days() -> int | None:
     inbox = brain_dir() / "raw" / "inbox.md"
     try:
-        text = inbox.read_text(encoding="utf-8")
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
+        text = _read_store(inbox)
+    except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
         return None
     ages = [d for ln in text.splitlines()
             if (m := re.match(r"^- (\d{4}-\d{2}-\d{2})", ln))
@@ -7723,8 +8933,8 @@ def _personal_pointer() -> str | None:
     when PERSONAL.md says something the template's stub does not."""
     path = brain_dir() / PERSONAL_FILE
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        text = _read_store(path)
+    except (OSError, UnicodeDecodeError, StoreLocked):
         return None
     tdir = template_dir()
     stub = _read_text_or_none(tdir / PERSONAL_FILE) if tdir else None
@@ -7773,7 +8983,8 @@ def _health(args) -> int:
                              indent=2))
         return 0
     toks = [t for t in S["tokens"] if not args.cls or t["class"] == args.cls]
-    hook = _hook_text(toks, pointer=not args.cls)
+    locked = S["sources"]["encryption"]["state"] == "locked"
+    hook = _hook_text(toks, pointer=not args.cls and not locked)
     if args.json:
         import json  # noqa: PLC0415 — only the JSON paths pay the import
         print(json.dumps({
@@ -8449,7 +9660,16 @@ def _stage_paths(paths: list, optional=()) -> None:
 
 
 def _stage_text(relp: str, text: str) -> None:
-    sha = _git_store("hash-object", "-w", "--stdin", input_text=text, check=True).stdout.strip()
+    """Stage `text` at `relp` without touching the working file. The blob is
+    hashed with `--path`, so the clean filter encrypts it as `git add` would;
+    a blob that does not come out as ciphertext is never staged."""
+    sha = _git_store("hash-object", "-w", "--stdin", f"--path={relp}", input_text=text,
+                     check=True).stdout.strip()
+    if not _is_plaintext_path(relp) and _crypt_state(hooks=False).state != "off":
+        head = _raw_blobs([(sha, relp)])[sha][:len(CRYPT_HEADER)]
+        if head != CRYPT_HEADER:
+            die(f"{relp}: the clean filter did not encrypt it — refusing to stage plaintext "
+                f"(brain encrypt --status)")
     _git_store("update-index", "--add", "--cacheinfo", f"100644,{sha},{relp}", check=True)
 
 
@@ -8476,10 +9696,7 @@ MSG_LOG_SUFFIX = ", log"
 MSG_LOG_ONLY = "log"
 MSG_STAMP = "brain sync: stamp v{version}"
 MSG_REFRESH = "brain sync: mechanical refresh (v{old} → v{new})"
-MSG_REINDEX = "brain sync: reindex after rebase"
 MSG_ROTATE = "brain rotate-log: {n} entries"
-MSG_TRANSFER = ("brain transfer: content of a v{version} store ({pages} pages, "
-                "{raw} raw files, {renamed} renamed to neutral IDs)")
 
 
 def msg_stamp(version: int) -> str:
@@ -8490,16 +9707,8 @@ def msg_refresh(old: int | None, new: int) -> str:
     return MSG_REFRESH.format(old="?" if old is None else old, new=new)
 
 
-def msg_reindex_after_rebase() -> str:
-    return MSG_REINDEX
-
-
 def msg_rotate_log(n: int) -> str:
     return MSG_ROTATE.format(n=n)
-
-
-def msg_transfer(version: int, pages: int, raw: int, renamed: int) -> str:
-    return MSG_TRANSFER.format(version=version, pages=pages, raw=raw, renamed=renamed)
 
 
 def mechanical(message: str) -> str:
@@ -8550,9 +9759,7 @@ def _generated_message_regexes() -> list:
         bucket_form,
         _fmt_regex(MSG_STAMP, version=num),
         _fmt_regex(MSG_REFRESH, old=num + r"|\?", new=num),
-        re.escape(MSG_REINDEX),
         _fmt_regex(MSG_ROTATE, n=num),
-        _fmt_regex(MSG_TRANSFER, version=num, pages=num, raw=num, renamed=num),
     ]
     trailer = rf"(?:\n\n{re.escape(MECHANICAL_TRAILER)})?\n*"
     return [re.compile(core + trailer) for core in cores]
@@ -8560,7 +9767,8 @@ def _generated_message_regexes() -> list:
 
 # Full-match patterns of every message the CLI writes (each optionally followed
 # by the Brain-Mechanical trailer). A message that full-matches names nothing
-# of the store's content; the message rules exempt it.
+# of the store's content, and only such a message is committed (G6) or pushed
+# (P1). Append-only from the v20 release on: history keeps every older form.
 GENERATED_MESSAGES = _generated_message_regexes()
 
 
@@ -8572,7 +9780,6 @@ def is_generated_message(text: str) -> bool:
 # are committed): sync's, and rotate-log's.
 _MECHANICAL_FORMS = [re.compile(_fmt_regex(MSG_STAMP, version=r"\d+") + r"\n*"),
                      re.compile(_fmt_regex(MSG_REFRESH, old=r"\d+|\?", new=r"\d+") + r"\n*"),
-                     re.compile(re.escape(MSG_REINDEX) + r"\n*"),
                      re.compile(_fmt_regex(MSG_ROTATE, n=r"\d+") + r"\n*")]
 
 
@@ -8588,8 +9795,13 @@ def _covered(staged: str, paths: list) -> bool:
 def cmd_commit(args) -> int:
     _refuse_test_clock()
     store = brain_dir()
-    if not (store / ".git").is_dir():
+    if not (store / ".git").exists():
         die(f"{store} is not a git repository")
+    # G6 before anything is staged: only a generated message is committed.
+    if args.message is not None and not _g6_ok(args.message):
+        die(G6_MESSAGE)
+    if args.paths_from_stdin and args.paths:
+        die("pass the paths as arguments OR on stdin (--paths-from-stdin), not both")
     _require_hooks()
     # The store may be newer than this CLI (another machine already synced):
     # an old CLI does not know its rules, so it must not commit to it. HEAD,
@@ -8598,12 +9810,19 @@ def cmd_commit(args) -> int:
     skew = _skew_error(_visible_store_version())
     if skew:
         die(skew)
-    paths = sorted(dict.fromkeys(_store_relpath(x) for x in args.paths))
+    raw_paths = args.paths
+    if args.paths_from_stdin:
+        # NUL-separated (`git ls-files -z … | brain commit --paths-from-stdin`):
+        # names with spaces stay whole, and however many there are, one commit.
+        raw_paths = [x for x in sys.stdin.read().split("\0") if x]
+        if not raw_paths:
+            die("no paths on stdin")
+    paths = sorted(dict.fromkeys(_store_relpath(x) for x in raw_paths))
     if "log.md" in paths and args.log:
         die("pass log.md OR --log, not both")
     # Classify before touching the index: a typo must not leave a half-staged commit.
     todo = _stageable(paths)
-    staged = [ln for ln in _git_store("diff", "--cached", "--name-only").stdout.splitlines() if ln]
+    staged = _nul_names(_git_store("diff", "--cached", "--name-only", "-z").stdout)
     foreign = [f for f in staged if not _covered(f, paths) and f not in _generated_files()]
     if foreign:
         die("other changes are already staged — most likely another session's, so they "
@@ -8613,10 +9832,13 @@ def cmd_commit(args) -> int:
     if args.log:
         entry = f"- {today()} — {args.log}"
         wt = store / "log.md"
-        wt.write_text(_log_insert(wt.read_text(encoding="utf-8") if wt.exists() else None,
-                                  entry), encoding="utf-8")
-        cur = _git_store("show", ":log.md")
-        _stage_text("log.md", _log_insert(cur.stdout if cur.returncode == 0 else None, entry))
+        wt.write_text(_log_insert(_read_store(wt) if wt.exists() else None, entry),
+                      encoding="utf-8")
+        try:
+            cur = _staged_text("log.md")
+        except StagedTreeError as e:
+            die(f"cannot read the staged log.md: {e}")
+        _stage_text("log.md", _log_insert(cur, entry))
     if _git_store("diff", "--cached", "--quiet").returncode == 0:
         die("nothing to commit — none of the given paths changed")
     message = args.message
@@ -8625,8 +9847,8 @@ def cmd_commit(args) -> int:
         # a mechanical commit, which the activity clock must skip.
         message = mechanical(message.strip())
     if not message:
-        names = [ln for ln in _git_store("diff", "--cached", "--name-only", "--no-renames")
-                 .stdout.splitlines() if ln]
+        names = _nul_names(_git_store("diff", "--cached", "--name-only", "--no-renames", "-z")
+                           .stdout)
         # index.md and the directories are regenerated by the hook, not content
         content = [n for n in names if n not in _generated_files()] or names
         message = _commit_message(content, bool(args.log))
@@ -8643,39 +9865,39 @@ def _reindex_staged() -> int:
     """The pre-commit hook's reindex: regenerate index.md and the directory
     columns from the STAGED tree, stage the results, and update a working copy
     only where it had no unstaged edits. Another session's unsaved page can
-    then neither appear in this commit's catalog nor trip its link gate."""
+    then neither appear in this commit's catalog nor trip its link gate. The
+    staged tree is read in memory (`_staged_texts`, decrypted): nothing is
+    written under .git but the encrypted blobs `_stage_text` stages."""
     store = brain_dir()
-    tmp = Path(tempfile.mkdtemp(prefix="brain-reindex-", dir=store / ".git"))
-    try:
-        # WP8: smudged plaintext under .git/, like _pages_at("index"); both move
-        # to the in-memory staged blobs before encryption lands.
-        _git_store("checkout-index", "--all", f"--prefix={tmp}/", check=True)
-        before = os.environ.get("BRAIN_DIR")
-        os.environ["BRAIN_DIR"] = str(tmp)
-        try:
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                cmd_reindex(argparse.Namespace(check=False, staged=False))
-        finally:
-            if before is None:
-                os.environ.pop("BRAIN_DIR", None)
-            else:
-                os.environ["BRAIN_DIR"] = before
-        for relp in sorted(_generated_files()):
-            gen = tmp / relp
-            if not gen.exists():
-                continue
-            new = gen.read_text(encoding="utf-8")
-            cur = _git_store("show", f":{relp}")
-            staged_text = cur.stdout if cur.returncode == 0 else None
-            if staged_text == new:
-                continue
-            _stage_text(relp, new)
-            wt = store / relp
-            wt_text = wt.read_text(encoding="utf-8") if wt.exists() else None
-            if wt_text == staged_text:
-                wt.write_text(new, encoding="utf-8")
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    relps = _tracked_files()
+    gen = sorted(_generated_files())
+    texts = _staged_texts([*relps, *gen])
+    pages_by_bucket: dict = {b: [] for b in REQUIRED_BUCKETS + OPTIONAL_BUCKETS}
+    for relp in relps:
+        if texts[relp] is not None:
+            pages_by_bucket.setdefault(relp.split("/", 1)[0], []).append(
+                parse_page(store / relp, texts[relp]))
+    universe = _staged_universe()
+    if universe is None:
+        raise StagedTreeError("git ls-files failed")
+    seen: dict = {}
+    for relp in universe:
+        stem = Path(relp).stem
+        seen[stem] = seen.get(stem, 0) + 1
+    dup = frozenset(st for st, n in seen.items() if n > 1)
+    new_index, _missing, rendered = _reindex_render(
+        pages_by_bucket, texts.get("index.md"), {m: texts.get(m) for m in gen}, dup)
+    out = {"index.md": new_index}
+    out.update({rel(path): new for path, new, _old in rendered})
+    for relp, new in sorted(out.items()):
+        staged_text = texts.get(relp)
+        if staged_text == new:
+            continue
+        _stage_text(relp, new)
+        wt = store / relp
+        wt_text = _read_store(wt) if wt.exists() else None
+        if wt_text == staged_text:
+            wt.write_text(new, encoding="utf-8")
     return 0
 
 
@@ -8729,7 +9951,16 @@ def _shim_target(text: str) -> list | None:
 
 
 def _hooks_dir() -> Path:
-    return brain_dir().resolve() / ".git" / "hooks"
+    """The store's hooks directory: `.git/hooks`, or in a linked worktree (whose
+    `.git` is a file) the common git directory's, which every worktree shares."""
+    git = brain_dir().resolve() / ".git"
+    if git.is_dir() or not git.exists():
+        return git / "hooks"
+    r = _git_store("rev-parse", "--git-common-dir")
+    common = Path(r.stdout.strip()) if r.state == "ok" and r.stdout.strip() else git
+    if not common.is_absolute():
+        common = brain_dir().resolve() / common
+    return common.resolve() / "hooks"
 
 
 def _hooks_problems() -> list:
@@ -8813,13 +10044,33 @@ def _hook_pre_commit(rest: list) -> int:
     # Regenerate index.md and the directories from the STAGED tree (never the
     # working tree: another session's unsaved pages are not this commit's),
     # then validate what is staged. A regeneration failure is not the gate's
-    # verdict: the check below still judges the tree.
-    try:
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            _reindex_staged()
-    except (Exception, SystemExit):
-        pass
+    # verdict: the check below still judges the tree. Only an unlocked store is
+    # regenerated (G1 refuses the rest; a locked one cannot encrypt).
+    if _crypt_state(hooks=False).state in ("unlocked", "off"):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                _reindex_staged()
+        except (Exception, SystemExit):
+            pass
     return cmd_check(argparse.Namespace(staged=True, paths=[], strict=False))
+
+
+def _hook_commit_msg(rest: list) -> int:
+    """G6 on the message git is about to record (`rest[0]` is its file)."""
+    if not rest:
+        print("error: the commit-msg hook needs the message file", file=sys.stderr)
+        return 1
+    return _check_commit_msg(rest[0])
+
+
+def _hook_pre_push(rest: list) -> int:
+    """P1 on what git is about to push (`rest` = remote name and URL; the refs
+    come on stdin)."""
+    refusals = _pre_push(rest[0] if rest else "origin", sys.stdin.read().splitlines())
+    for line in refusals:
+        print(line, file=sys.stderr)
+    return 1 if refusals else 0
 
 
 def _hook_post_commit(rest: list) -> int:
@@ -8865,8 +10116,18 @@ def _post_commit_push() -> int:
         text = (r.stderr or r.detail or "").strip()
         return ("\n" + "\n".join("  " + ln for ln in text.splitlines())) if text else ""
 
+    def gate_refused(r) -> bool:
+        """Print the pre-push hook's refusal lines when there are any: a refusal
+        is never mistaken for a moved remote, so nothing is rebased on it."""
+        lines = [ln for ln in (r.stderr or "").splitlines() if ln.startswith(GATE_MARK)]
+        if lines:
+            print("\n".join(lines), file=sys.stderr)
+            print("brain: not pushed — the pre-push check refused it (above); fix what it "
+                  "names, then push", file=sys.stderr)
+        return bool(lines)
+
     push = _git_store("push", "--quiet", "origin", branch)
-    if push.state == "ok":
+    if push.state == "ok" or gate_refused(push):
         return 0
     # Push rejected: the remote likely moved.
     clean = (_git_store("diff", "--quiet").returncode == 0
@@ -8883,18 +10144,28 @@ def _post_commit_push() -> int:
             print("brain: remote had moved — rebased local commit(s) on top and pushed.",
                   file=sys.stderr)
             return 0
-        failure = push
-    else:
-        failure = pull
+        if gate_refused(push):
+            return 0
+        print("brain: rebased on the remote, but the push failed — push again later "
+              "(never force)." + detail(push), file=sys.stderr)
+        return 0
+    # Git cannot merge ciphertext: a file both machines changed stops the rebase.
+    u = _git_store("diff", "--name-only", "-z", "--diff-filter=U")
+    conflicted = [x for x in u.stdout.split("\0") if x] if u.state == "ok" else []
     _git_store("rebase", "--abort")
-    print("brain: auto-push failed (real conflicts, or remote unreachable). Reconcile with "
-          "`git -C ~/brain pull --rebase`, resolve, then push — never force."
-          + detail(failure), file=sys.stderr)
+    if conflicted:
+        print(f"brain: not pushed — {', '.join(conflicted)} changed here and on the remote, and "
+              f"git cannot merge encrypted files.\nFollow \"Two machines changed the same "
+              f"file\" in the manual (.agents/rules/encryption.md), then push.", file=sys.stderr)
+        return 0
+    print("brain: not pushed — could not rebase on the remote (unreachable?); the commit is "
+          "kept, and the next commit pushes it (never force)." + detail(pull), file=sys.stderr)
     return 0
 
 
 # name -> what `brain hook <name>` runs. Each name gets a shim.
-HOOKS = {"pre-commit": _hook_pre_commit, "post-commit": _hook_post_commit}
+HOOKS = {"pre-commit": _hook_pre_commit, "commit-msg": _hook_commit_msg,
+         "pre-push": _hook_pre_push, "post-commit": _hook_post_commit}
 
 
 def cmd_hook(args) -> int:
@@ -8907,31 +10178,521 @@ def cmd_hook(args) -> int:
     return HOOKS[args.name](list(args.rest))
 
 
+def _set_filter(gc: str) -> None:
+    """Point the git-crypt filter and diff keys at `gc` by absolute path (git-crypt
+    writes the bare name, which an agent's hook cannot find), and make the
+    filter required, so a missing key fails `git add` instead of staging plaintext."""
+    q = shlex.quote(gc)
+    for key, verb in _FILTER_KEYS:
+        r = _git_store("config", "--local", key, f"{q} {verb}")
+        if r.returncode != 0:
+            die(f"could not set {key}: {(r.stderr or r.detail).strip()}")
+    r = _git_store("config", "--local", "filter.git-crypt.required", "true")
+    if r.returncode != 0:
+        die(f"could not set filter.git-crypt.required: {(r.stderr or r.detail).strip()}")
+
+
+def _gc_run(gc: str, args: list, **kw) -> RunResult:
+    """git-crypt `args`, in the store, with its own directory and git's first
+    on PATH: `git-crypt unlock` checks files out while the filter still names
+    bare `git-crypt` (it re-points only afterwards), and git-crypt runs `git`."""
+    dirs = [os.path.dirname(gc), os.path.dirname(_tool("git") or "")]
+    path = os.pathsep.join([d for d in dirs if d] + [os.environ.get("PATH", "")])
+    kw.setdefault("cwd", str(brain_dir()))
+    return _run([gc, *args], env={**os.environ, "PATH": path}, **kw)
+
+
+def _require_gitcrypt() -> str:
+    gc = _gitcrypt_path()
+    if gc is None:
+        die("git-crypt not found — rebuild this machine (the CLI bakes its path in), or set "
+            "BRAIN_GITCRYPT")
+    return gc
+
+
+def _gpg_program() -> str:
+    """The gpg git-crypt will run: git's `gpg.program`, else `gpg` on PATH.
+    Before the store exists (`brain init` resolves the key first), the
+    global and system config say, as they will for the new repository."""
+    if brain_dir().is_dir():
+        r = _git_store("config", "--get", "gpg.program")
+    else:
+        r = _run(["git", "config", "--get", "gpg.program"])
+    return r.stdout.strip() if r.state == "ok" and r.stdout.strip() else "gpg"
+
+
+def _resolve_gpg_key(key_id: str) -> tuple:
+    """(primary fingerprint, first uid) for `key_id`: a trailing `!` stripped,
+    exactly one `pub` record, and a valid encryption-capable key or subkey. A
+    signing-subkey id (a card's `user.signingkey`) resolves to its primary."""
+    kid = key_id.strip().rstrip("!")
+    r = _run([_gpg_program(), "--batch", "--with-colons", "--list-keys", "--", kid], 30)
+    if r.state != "ok":
+        die(f"gpg does not know the key {kid}: {r.detail}")
+    recs = [ln.split(":") for ln in r.stdout.splitlines()]
+    pubs = [i for i, f in enumerate(recs) if f[0] == "pub"]
+    if len(pubs) != 1:
+        die(f"the key id {kid} matches {len(pubs)} keys — pass one key's full fingerprint "
+            f"with --gpg-key")
+    fpr = uid = None
+    usable = False
+    current = None
+    for f in recs[pubs[0]:]:
+        if f[0] in ("pub", "sub"):
+            current = f
+            if len(f) > 11 and "e" in f[11] and f[1] not in ("r", "e", "d", "i", "n"):
+                usable = True
+        elif f[0] == "fpr" and current is recs[pubs[0]] and fpr is None and len(f) > 9:
+            fpr = f[9]
+        elif f[0] == "uid" and uid is None and len(f) > 9:
+            uid = f[9]
+    if not fpr:
+        die(f"gpg gave no fingerprint for {kid}")
+    if not usable:
+        die(f"the key {fpr} has no valid encryption key or subkey — git-crypt encrypts the "
+            f"store key to it, so it needs one")
+    return fpr, uid or "?"
+
+
 def cmd_init(args) -> int:
-    """Scaffold a store: the template, a git repository on `main`, the schema
-    stamp and the hooks. Never commits (the first commit is the caller's)."""
-    dest = Path(args.dir).expanduser() if args.dir else brain_dir()
+    """Create a store (§D7 "Setup"): the template, the fixed .gitattributes and
+    .gitignore, a git repository on `main`, git-crypt with the key encrypted to
+    one GPG recipient (or a symmetric key only, --no-gpg), the filter by
+    absolute path, the stamp and the hooks. Never commits: the first commit is
+    `git ls-files -z --cached --others --exclude-standard | brain commit
+    --paths-from-stdin`, with `BRAIN_DIR=<dest>` when dest is not the default
+    store (or it would commit there)."""
+    default = brain_dir()
+    dest = Path(args.dir).expanduser() if args.dir else default
     tpl = template_dir()
-    if tpl is None or not all((tpl / m).is_file() for m in MANUAL_FILES):
+    if tpl is None or not all((tpl / m).is_file() for m in MANUAL_FILES) \
+            or not (tpl / ".gitignore").is_file():
         die("canonical template not found — rebuild this machine, or set BRAIN_TEMPLATE_DIR")
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
-        die(f"{dest} exists and is not empty — init only scaffolds a new store")
-    shutil.copytree(tpl, dest, dirs_exist_ok=True)
-    for f in [dest, *dest.rglob("*")]:
-        f.chmod(f.stat().st_mode | 0o200)       # templates come out of the read-only Nix store
-    # `-b main` explicitly, whatever init.defaultBranch says: the rest of the
-    # tooling and the manual speak of `main`.
-    r = _run(["git", "init", "-q", "-b", "main", str(dest)])
-    if r.state != "ok":
-        die("git init failed: " + (r.stderr or r.detail).strip())
-    os.environ["BRAIN_DIR"] = str(dest)
-    with contextlib.redirect_stdout(io.StringIO()):
-        cmd_normalize(argparse.Namespace(paths=[]))   # restamps the scaffold's sentinel dates
-        cmd_version(argparse.Namespace(stamp=True))
-    _install_hooks()
-    print(f"initialised {dest} (branch main, v{TEMPLATE_VERSION}, hooks installed); "
-          "nothing is committed yet")
+        die(f"{dest} exists and is not empty — init only creates a new store")
+    gc = _require_gitcrypt()
+    if not args.no_gpg:
+        key_id = args.gpg_key
+        if not key_id:
+            r = _run(["git", "config", "--get", "user.signingkey"])
+            key_id = r.stdout.strip() if r.state == "ok" else ""
+        if not key_id:
+            die("no GPG key: pass --gpg-key, or --no-gpg for a symmetric key you export "
+                "yourself (git-crypt export-key)")
+        # Resolved before anything is created: a refusal leaves no half-made store.
+        os.environ["BRAIN_DIR"] = str(dest)
+        fpr, uid = _resolve_gpg_key(key_id)
+    existed = dest.exists()
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(tpl, dest, dirs_exist_ok=True)
+        for f in [dest, *dest.rglob("*")]:
+            f.chmod(f.stat().st_mode | 0o200)   # templates come out of the read-only Nix store
+        (dest / ".gitattributes").write_text(GITATTRIBUTES, encoding="utf-8")
+        (dest / ".gitignore").write_bytes((tpl / ".gitignore").read_bytes())
+        # `-b main` explicitly, whatever init.defaultBranch says: the rest of the
+        # tooling and the manual speak of `main`.
+        r = _run(["git", "init", "-q", "-b", "main", str(dest)])
+        if r.state != "ok":
+            die("git init failed: " + (r.stderr or r.detail).strip())
+        os.environ["BRAIN_DIR"] = str(dest)
+        r = _gc_run(gc, ["init"], cwd=str(dest))
+        if r.state != "ok":
+            die("git-crypt init failed: " + (r.stderr or r.detail).strip())
+        if not args.no_gpg:
+            print(f"encrypting to {fpr} ({uid})", file=sys.stderr)
+            r = _gc_run(gc, ["add-gpg-user", "--no-commit", fpr], cwd=str(dest))
+            if r.state != "ok":
+                die("git-crypt add-gpg-user failed: " + (r.stderr or r.detail).strip())
+        _set_filter(gc)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_normalize(argparse.Namespace(paths=[]))   # restamps the scaffold's sentinel dates
+            cmd_version(argparse.Namespace(stamp=True))
+        _install_hooks()
+        problems = _hooks_problems()
+        if problems:
+            die("the hooks do not verify: " + "; ".join(problems))
+        st = _crypt_state()
+        if st.state != "unlocked":
+            die(f"the new store is {st.state} ({st.detail}), not unlocked")
+    except BaseException:
+        # Nothing half-made is left behind: a refusal after this point
+        # removes what init created, so running it again works.
+        if existed:
+            for child in list(dest.iterdir()):
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(dest, ignore_errors=True)
+        raise
+    print(f"initialised {dest} (branch main, v{TEMPLATE_VERSION}, encrypted, hooks installed); "
+          "nothing is committed yet. First commit:\n"
+          f"  git -C {shlex.quote(str(dest))} ls-files -z --cached --others --exclude-standard "
+          f"| {_brain_for(dest, default)}commit --paths-from-stdin")
     return 0
+
+
+def _brain_for(dest: Path, default: Path) -> str:
+    """`brain ` for a printed next step, prefixed with `BRAIN_DIR=<dest>` when
+    `dest` is not the store a bare `brain` would use (`default`, read before
+    the command pointed BRAIN_DIR at dest)."""
+    if os.path.abspath(dest) == os.path.abspath(default):
+        return "brain "
+    return f"BRAIN_DIR={shlex.quote(os.path.abspath(dest))} brain "
+
+
+def cmd_clone(args) -> int:
+    """`git clone`, the hooks, then the unlock: with --key-file at once,
+    otherwise the next step is printed (it needs the GPG key)."""
+    default = brain_dir()
+    dest = Path(args.dir).expanduser() if args.dir else default
+    if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+        die(f"{dest} exists and is not empty")
+    r = _run(["git", "clone", "-q", args.url, str(dest)])
+    if r.state != "ok":
+        die("git clone failed: " + (r.stderr or r.detail).strip())
+    os.environ["BRAIN_DIR"] = str(dest)
+    _install_hooks()
+    if args.key_file:
+        return _encrypt_unlock(args.key_file)
+    print(f"cloned {dest} (hooks installed; locked). Next: run "
+          f"`{_brain_for(dest, default)}encrypt --unlock` (needs your GPG key)")
+    return 0
+
+
+def _resmudge(gc: str) -> int:
+    """Decrypt in place every tracked working file that still starts with the
+    header, each from its own bytes (temp file, then os.replace): git-crypt's
+    `git checkout --` recipe would replace a working file whose ciphertext
+    differs from HEAD. Refuses (dies) on any failure.
+
+    The index still holds each rewritten file's ciphertext size, and git takes
+    a size change as a change without reading the file, so every decrypted file
+    would look modified (and `pull --rebase`, `sync` and `git-crypt lock` would
+    refuse the clone). A file whose ciphertext was exactly its index entry's
+    blob is therefore re-added (`update-index`: the clean filter is
+    deterministic, so the entry keeps its id and only its stat data changes);
+    a file whose ciphertext differed from the index stays a change. The
+    refresh runs even when a file fails (the ones already decrypted are
+    refreshed before the refusal), and it also takes the plaintext files an
+    earlier, interrupted unlock decrypted (`_stale_plaintext`), so running
+    `--unlock` again heals the clone."""
+    store = brain_dir()
+    try:
+        idx = _snapshot()[0]
+    except StagedTreeError as e:
+        die(f"cannot read the index: {e}")
+    same = _stale_plaintext(idx)
+    n = 0
+    try:
+        for relp in _ciphertext_files():
+            path = store / relp
+            data = path.read_bytes()    # ciphertext by the sweep: decrypted below, never parsed
+            r = _gc_run(gc, ["smudge"], binary=True, input_bytes=data, cwd=str(store))
+            if r.state != "ok" or r.stdout.startswith(CRYPT_HEADER):
+                die(f"{relp}: could not be decrypted ({r.detail or 'still ciphertext'}) — "
+                    f"nothing else was changed after the files already listed; restore it "
+                    f"(`git -C {shlex.quote(str(store))} checkout -- {shlex.quote(relp)}` drops "
+                    f"its change) and run `brain encrypt --unlock` again")
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".brain-unlock-")
+            with os.fdopen(fd, "wb") as f:
+                f.write(r.stdout)
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
+            os.replace(tmp, path)
+            print(f"decrypted {relp}")
+            n += 1
+            ent = idx.get(relp)
+            if ent is not None and ent[1] == _git_blob_id(data):
+                same.append(relp)
+    finally:
+        problem = _refresh_entries(same, idx)
+        if problem and sys.exc_info()[0] is None:
+            die(problem)
+        if problem:
+            print(f"brain: also: {problem}", file=sys.stderr)
+    return n
+
+
+def _stale_plaintext(idx: dict) -> list:
+    """Tracked working files that are plaintext but stat-dirty, whose clean
+    (re-encrypted) id is still their index entry's: what an unlock that
+    stopped midway decrypted without refreshing the index. Cheap when there
+    are none: `diff-files` lists only stat-dirty entries."""
+    r = _git_store("--no-optional-locks", "diff-files", "--name-only", "-z")
+    if r.state != "ok":
+        return []
+    out = []
+    for relp in _nul_names(r.stdout):
+        if _is_plaintext_path(relp) or relp not in idx:
+            continue
+        path = brain_dir() / relp
+        try:
+            with open(path, "rb") as f:     # 10 bytes: the header test only
+                if f.read(len(CRYPT_HEADER)) == CRYPT_HEADER:
+                    continue                # still ciphertext: the sweep decrypts it
+        except OSError:
+            continue
+        h = _git_store("hash-object", f"--path={relp}", "--", str(path))
+        if h.state == "ok" and h.stdout.strip() == idx[relp][1]:
+            out.append(relp)
+    return out
+
+
+def _refresh_entries(paths: list, idx: dict) -> str | None:
+    """Re-add `paths` (decrypted files whose clean id is their index entry's)
+    so only their stat data changes; the refusal text when git cannot."""
+    if not paths:
+        return None
+    r = _git_store("update-index", "-q", "-z", "--stdin", input_text="\0".join(paths) + "\0")
+    if r.state != "ok":
+        return ("the files are decrypted, but git's index could not be refreshed: "
+                + _git_failure("update-index", r))
+    try:
+        after = _snapshot()[0]
+    except StagedTreeError as e:
+        return f"cannot read the index after the refresh: {e}"
+    moved = [p for p in paths if after.get(p) != idx[p]]
+    if moved:
+        # Cannot happen with git-crypt's deterministic clean; if it does,
+        # put the entries back rather than leave a change staged.
+        info = "".join(f"{idx[p][0]} {idx[p][1]}\t{p}\0" for p in moved)
+        _git_store("update-index", "-z", "--index-info", input_text=info)
+        return (f"{moved[0]}: re-encrypting the decrypted file did not give the committed "
+                f"blob back — the index entry was restored; report this")
+    return None
+
+
+def _key_sample() -> bytes | None:
+    """One ciphertext blob of this store (HEAD's tree, else the index), to
+    test a key on before it is installed; None when there is none."""
+    try:
+        idx, _, head = _snapshot()
+    except StagedTreeError:
+        return None
+    ids = [(oid, p) for p, oid in head.items() if not _is_plaintext_path(p)] \
+        or [(ent[1], p) for p, ent in idx.items() if not _is_plaintext_path(p)]
+    for i in range(0, min(len(ids), 64), 16):
+        try:
+            raw = _raw_blobs(ids[i:i + 16])
+        except GitReadError:
+            return None
+        for data in raw.values():
+            if data.startswith(CRYPT_HEADER):
+                return data
+    return None
+
+
+def _key_opens(gc: str, key: Path, sample: bytes) -> bool:
+    """True when the git-crypt key file `key` decrypts `sample`."""
+    r = _gc_run(gc, ["smudge", f"--key-file={key}"], binary=True, input_bytes=sample)
+    return r.state == "ok" and not r.stdout.startswith(CRYPT_HEADER)
+
+
+_KEY_MAGIC = b"\0GITCRYPTKEY"
+
+
+def _recipient_key() -> bytes:
+    """The store key, decrypted by gpg from the first recipient file
+    (`.git-crypt/keys/default/0/*.gpg`) it can open."""
+    files = sorted((brain_dir() / CRYPT_DIR / "keys" / "default" / "0").glob("*.gpg"))
+    if not files:
+        die("no GPG recipient in this store (.git-crypt/keys/default/0/ is empty): unlock "
+            "with --key-file")
+    last = ""
+    for kf in files:
+        r = _run([_gpg_program(), "--quiet", "--batch", "--decrypt", str(kf)], binary=True)
+        if r.state == "ok":
+            return r.stdout
+        last = f"{kf.name}: {r.detail}"
+    die(f"gpg could not decrypt the store key with any key here ({last}) — is your GPG key "
+        f"available?")
+
+
+def _encrypt_unlock(key_file: str | None) -> int:
+    """Install the key (from --key-file, the main checkout of a linked
+    worktree, or GPG), point the filter at git-crypt by absolute path, and
+    decrypt every working file still ciphertext from its own bytes. Not
+    `git-crypt unlock`: it refuses a working tree with changes and checks
+    files out from HEAD, which would replace a working file whose ciphertext
+    differs from HEAD's."""
+    st = _crypt_state(hooks=False)
+    if st.state == "plain":
+        die("this store is not encrypted: nothing to unlock")
+    if st.state == "off":
+        die(f"{brain_dir()} is not a git repository")
+    gc = _require_gitcrypt()
+    _install_hooks()
+    gitdir = _git_dir()
+    if gitdir is None:
+        die("git cannot say where the repository is")
+    key = _key_file(gitdir)
+    if key_file:
+        data = Path(key_file).expanduser().read_bytes()         # a key file, never a page
+    elif key.is_file():
+        data = None
+    else:
+        common = _git_store("rev-parse", "--path-format=absolute", "--git-common-dir")
+        ckey = _key_file(Path(common.stdout.strip())) if common.state == "ok" else None
+        if ckey is not None and ckey != key and ckey.is_file():
+            data = ckey.read_bytes()                  # a linked worktree: the main checkout's
+            print(f"using the key of {ckey.parents[3].parent}")
+        else:
+            data = _recipient_key()
+    # Every key is tried on one of the store's ciphertext blobs before it is
+    # installed: a wrong key file must leave the checkout locked, not
+    # "unlocked" with a key that decrypts nothing.
+    sample = _key_sample()
+    if data is None:
+        if sample is not None and not _key_opens(gc, key, sample):
+            die(f"{key} holds a key that does not decrypt this store — remove it "
+                f"(`rm {shlex.quote(str(key))}`) and run `brain encrypt --unlock` again")
+    else:
+        if not data.startswith(_KEY_MAGIC):
+            die("that is not a git-crypt key file")
+        key.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=key.parent, prefix=".brain-key-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.chmod(tmp, 0o600)
+            if sample is not None and not _key_opens(gc, Path(tmp), sample):
+                die("that key does not decrypt this store (it belongs to another store, or "
+                    "the file is damaged) — nothing was installed; the checkout stays locked")
+            if key.is_file() and key.read_bytes() != data:
+                if sample is None:
+                    die(f"{key} holds a different key, and this store has no encrypted file to "
+                        f"tell which one is right — remove it (`rm {shlex.quote(str(key))}`) if "
+                        f"it is the wrong one, then run `brain encrypt --unlock` again")
+                if _key_opens(gc, key, sample):
+                    die(f"{key} already holds this store's key, and the key given is another "
+                        f"one — run `brain encrypt --unlock` without --key-file")
+                print(f"replacing {key}: it does not decrypt this store", file=sys.stderr)
+            os.replace(tmp, key)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+    _set_filter(gc)
+    # A linked worktree made with --no-checkout has an empty index: check it out
+    # now that it can decrypt.
+    if _has_head() and not _git_store("ls-files").stdout.strip():
+        r = _git_store("checkout", "-q", "-f", "HEAD", "--", ".")
+        if r.state != "ok":
+            die("checkout failed: " + (r.stderr or r.detail).strip())
+    _resmudge(gc)
+    st = _crypt_state()
+    if st.state != "unlocked":
+        die(f"still {st.state}: {st.detail}")
+    print("unlocked")
+    return 0
+
+
+def _deep_unavailable(st: CryptState) -> str | None:
+    """Why `--deep` cannot check this store (locked, or no repository): a
+    finding of its own, so neither form reports a clean check it did not make."""
+    if st.state == "locked":
+        return "brain-gate: store is locked (git-crypt): the history cannot be decrypted here"
+    if st.state == "off":
+        return f"brain-gate: {brain_dir()} is not a git repository: there is no history to check"
+    return None
+
+
+def _encrypt_status(args) -> int:
+    st = _crypt_state()
+    if args.json:
+        import json  # noqa: PLC0415
+        doc = {"state": st.state, "detail": st.detail, "remedy": st.remedy,
+               "hooks": st.hooks}
+        if args.deep:
+            cannot = _deep_unavailable(st)
+            doc["findings"] = [cannot] if cannot else _deep_findings()
+        print(json.dumps(doc, indent=2))
+        return 1 if args.deep and doc["findings"] else 0
+    print(f"state: {st.state}" + (f" ({st.detail})" if st.detail and st.detail != st.state
+                                  else ""))
+    if st.remedy:
+        print(f"remedy: {st.remedy}")
+    if not args.deep:
+        return 0
+    cannot = _deep_unavailable(st)
+    if cannot:
+        print(cannot, file=sys.stderr)
+        return 1
+    findings = _deep_findings()
+    for f in findings:
+        print(f, file=sys.stderr)
+    if not findings:
+        print("deep: every blob is ciphertext that decrypts or a fixed file, every message is "
+              "generated")
+    return 1 if findings else 0
+
+
+def _encrypt_lock() -> int:
+    st = _crypt_state(hooks=False)
+    if st.state != "unlocked":
+        die(f"nothing to lock: the store is {st.state}")
+    r = _git_store("config", "--type=bool", "--get", "diff.git-crypt.cachetextconv")
+    if r.state == "ok" and r.stdout.strip() == "true":
+        die("diff.git-crypt.cachetextconv is true: git keeps decrypted diffs under "
+            "refs/notes/textconv/git-crypt, which `git-crypt lock` leaves behind — unset it "
+            "(git config --unset diff.git-crypt.cachetextconv) and delete that ref "
+            "(git update-ref -d refs/notes/textconv/git-crypt) first")
+    r = _gc_run(_require_gitcrypt(), ["lock"])
+    if r.state != "ok":
+        die("git-crypt lock failed: " + (r.stderr or r.detail).strip())
+    print("locked: the working tree is ciphertext and the key is gone from this checkout")
+    return 0
+
+
+def _encrypt_verify_key() -> int:
+    store = brain_dir()
+    keys = sorted((store / CRYPT_DIR / "keys" / "default" / "0").glob("*.gpg"))
+    if not keys:
+        die("no GPG recipient in this store (.git-crypt/keys/default/0/ is empty) — it was "
+            "made with --no-gpg")
+    gitdir = _git_dir()
+    local = _key_file(gitdir) if gitdir else None
+    if local is None or not local.is_file():
+        die("no local key to compare with: run `brain encrypt --unlock` first")
+    want = local.read_bytes()           # the symmetric key file, never a page
+    for kf in keys:
+        r = _run([_gpg_program(), "--quiet", "--decrypt", str(kf)], binary=True)
+        if r.state != "ok":
+            die(f"{kf.name}: gpg could not decrypt it: {r.detail}")
+        if r.stdout != want:
+            die(f"{kf.name}: decrypts to a different key than this checkout's")
+        print(f"{kf.name}: decrypts to this checkout's key")
+    return 0
+
+
+def _encrypt_repoint() -> int:
+    if not (brain_dir() / ".git").exists():
+        return 0
+    gitdir = _git_dir()
+    if gitdir is None or not _key_file(gitdir).is_file():
+        return 0
+    gc = _require_gitcrypt()
+    _set_filter(gc)
+    print(f"git-crypt filter → {gc}")
+    return 0
+
+
+def cmd_encrypt(args) -> int:
+    if args.unlock:
+        return _encrypt_unlock(args.key_file)
+    if args.key_file:
+        die("--key-file goes with --unlock")
+    if (args.deep or args.json) and not args.status:
+        die("--deep and --json go with --status")
+    if args.lock:
+        return _encrypt_lock()
+    if args.verify_key:
+        return _encrypt_verify_key()
+    if args.repoint:
+        return _encrypt_repoint()
+    return _encrypt_status(args)
+
 
 
 # --------------------------------------------------------------------------
@@ -9072,7 +10833,7 @@ def _ws_read() -> tuple:
     """(text, {section: {key: date}}) of workspaces.md; scaffold if missing."""
     path = brain_dir() / WORKSPACES_FILE
     try:
-        text = path.read_text(encoding="utf-8")
+        text = _read_store(path)    # StoreLocked propagates: ciphertext is never the scaffold
     except (FileNotFoundError, OSError, UnicodeDecodeError):
         text = _WS_SCAFFOLD
     lists, section = {s: {} for s in _WS_SECTIONS}, None
@@ -9225,6 +10986,10 @@ def cmd_where(args) -> int:
         raise
     if args.hook:
         text = _where_hook(res, args.session)
+        st = _crypt_state(hooks=False)
+        if st.state == "plain":
+            text = "\n".join(x for x in (_store_line(_token(
+                "encryption", 1, _encryption_findings(st)[0][0])), text) if x)
         if text:
             print(text)
         return 0
@@ -9359,25 +11124,23 @@ def _is_manual(relp: str) -> bool:
     return relp in MANUAL_FILES or any(relp.startswith(d + "/") for d in MANUAL_DIRS)
 
 
-def _gitignore_missing(src: Path, dst: Path) -> str:
-    """The template .gitignore's patterns the store's copy lacks, each group led
-    by its template comment, as text to append ("" when nothing is missing).
-    The store's own lines are never touched: a store may ignore more than the
-    template, never less."""
-    have = {ln.strip() for ln in dst.read_text(encoding="utf-8").splitlines()}
-    out, comment = [], []
-    for ln in src.read_text(encoding="utf-8").splitlines():
-        s = ln.strip()
-        if not s:
-            comment = []
-        elif s.startswith("#"):
-            comment.append(ln)
-        elif s not in have:
-            if comment and out:
-                out.append("")
-            out += comment + [ln]
-            comment = []
-    return "\n".join(out)
+def _gitignore_extra(text: str, template: str) -> list:
+    """The lines of a store's `.gitignore` that the template's lacks (blank
+    lines aside): `sync` moves them to info/exclude, since `.gitignore` itself
+    holds the template's bytes only (Q30)."""
+    have = set(template.splitlines())
+    return [ln for ln in text.splitlines() if ln.strip() and ln not in have]
+
+
+def _info_exclude() -> Path:
+    """This repository's info/exclude (`git rev-parse --git-path`, so a linked
+    worktree finds the common file)."""
+    r = _git_store("rev-parse", "--git-path", "info/exclude")
+    if r.state != "ok" or not r.stdout.strip():
+        die(f"cannot locate info/exclude: {_git_failure('rev-parse', r)}")
+    p = Path(r.stdout.strip())
+    return p if p.is_absolute() else brain_dir() / p
+
 
 # Versions whose upgrade needs judgment — a model-executed, diff-and-ask
 # backfill per the skill's sync procedure. `sync` stops before stamping when
@@ -9452,10 +11215,11 @@ def _head_holds_template(relp: str, template: Path) -> bool:
 
 def cmd_sync(args) -> int:
     store = brain_dir()
-    if not (store / ".git").is_dir():
+    if not (store / ".git").exists():
         die(f"{store} is not a git repository")
     tpl = template_dir()
-    if tpl is None or not all((tpl / m).is_file() for m in MANUAL_FILES):
+    if tpl is None or not all((tpl / m).is_file() for m in MANUAL_FILES) \
+            or not (tpl / ".gitignore").is_file():
         die("canonical template not found — rebuild this machine, or set BRAIN_TEMPLATE_DIR")
 
     def git(*a):
@@ -9469,21 +11233,34 @@ def cmd_sync(args) -> int:
     # Plan: the manual files are canonical (always replaced when they differ);
     # everything else in the template is create-if-missing, never overwritten.
     plan = []
+    # The two fixed files: their bytes are the CLI's (G4). An extra .gitignore
+    # line moves to info/exclude (per clone, never pushed), printed.
+    fixed = {".gitattributes": GITATTRIBUTES.encode("utf-8"),
+             ".gitignore": (tpl / ".gitignore").read_bytes()}
+    for relp, want in fixed.items():
+        dst = store / relp
+        have = dst.read_bytes() if dst.is_file() else None     # plaintext by design (fixed)
+        if have != want:
+            plan.append(("fixed", relp))
+    gi = store / ".gitignore"
+    extra = (_gitignore_extra(gi.read_bytes().decode("utf-8", "replace"),
+                              fixed[".gitignore"].decode("utf-8")) if gi.is_file() else [])
+    plan += [("exclude", ln) for ln in extra]
     for src in sorted(tpl.rglob("*")):
         relp = src.relative_to(tpl)
         dst = store / relp
+        if str(relp) in fixed:
+            continue
         if src.is_dir():
             if not dst.is_dir():
                 plan.append(("mkdir", str(relp)))
         elif _is_manual(str(relp)):
             if not dst.exists():
                 plan.append(("create", str(relp)))
-            elif dst.read_bytes() != src.read_bytes():
+            elif _read_store(dst, binary=True) != src.read_bytes():
                 plan.append(("replace", str(relp)))
         elif not dst.exists():
             plan.append(("create", str(relp)))
-        elif str(relp) == ".gitignore" and _gitignore_missing(src, dst):
-            plan.append(("extend", str(relp)))
     for d in MANUAL_DIRS:
         if (store / d).is_dir():
             for old in sorted((store / d).rglob("*")):
@@ -9497,9 +11274,14 @@ def cmd_sync(args) -> int:
         print("  then: normalize, reindex, untrack newly-ignored, commit; "
               "stamp unless a judgment migration is pending")
         return 0
-    # Every sync commits: refuse a test clock before anything is written, and
-    # a store whose gate is not installed (the commits would skip it).
+    # Every sync commits: refuse a test clock before anything is written, a
+    # locked or plain store, a store with no commit yet (sync never makes the
+    # first one), and a store whose gate is not installed (the commits would
+    # skip it).
     _refuse_test_clock()
+    _require_writable()
+    if not _has_head():
+        die("no commit yet: commit the store's files first (the manual's 'First commit')")
     _require_hooks()
 
     # Tight, revertible commits need a clean start (untracked files are fine —
@@ -9514,9 +11296,11 @@ def cmd_sync(args) -> int:
     recreated = {relp for action, relp in plan
                  if action == "create" and relp in (BRAIN_TOML, PERSONAL_FILE)
                  and _head_holds_template(relp, tpl / relp)}
+    rewritten = {relp for action, relp in plan if action == "fixed"}
     dirty = [ln for ln in status.stdout.splitlines()
              if ln and not ln.startswith("??")
-             and not (ln[:2] in (" D", "D ") and ln[3:] in recreated)]
+             and not (ln[:2] in (" D", "D ") and ln[3:] in recreated)
+             and ln[3:] not in rewritten]
     if dirty:
         die("store has uncommitted changes — commit yours first (brain commit) so the "
             "sync commits stay tight and revertible; if they belong to another session, "
@@ -9530,14 +11314,20 @@ def cmd_sync(args) -> int:
         elif action == "remove":
             dst.unlink()
             changed.append(relp)
-        elif action == "extend":
-            # A store scaffolded by copying from the Nix store can hold this
-            # file read-only (0444); it is the store's own file, so take write.
-            dst.chmod(dst.stat().st_mode | 0o200)
-            text = dst.read_text(encoding="utf-8")
-            sep = "" if not text or text.endswith("\n") else "\n"
-            dst.write_text(text + sep + "\n"
-                           + _gitignore_missing(tpl / relp, dst) + "\n", encoding="utf-8")
+        elif action == "exclude":
+            excl = _info_exclude()
+            have = (excl.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if excl.is_file() else [])        # a per-clone git file, not the store's
+            if relp not in have:
+                excl.parent.mkdir(parents=True, exist_ok=True)
+                with open(excl, "a", encoding="utf-8") as f:
+                    sep = "" if not have or excl.read_bytes().endswith(b"\n") else "\n"
+                    f.write(f"{sep}{relp}\n")
+            print(f"moved to {excl}: {relp}")
+        elif action == "fixed":
+            if dst.exists():
+                dst.chmod(dst.stat().st_mode | 0o200)
+            dst.write_bytes(fixed[relp])
             changed.append(relp)
         else:
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -9550,9 +11340,9 @@ def cmd_sync(args) -> int:
     except StagedTreeError as e:
         die(f"cannot read the git index: {e}")
     changed += _normalize_paths([store / x for x in tracked])
+    changed += _fill_gitkeeps([store / x for x in tracked if x.endswith(".gitkeep")])
     # Untrack anything the (possibly just-created) .gitignore now covers.
-    ignored = [ln for ln in
-               git("ls-files", "-ci", "--exclude-standard").stdout.splitlines() if ln]
+    ignored = _nul_names(git("ls-files", "-ci", "-z", "--exclude-standard").stdout)
     for f in ignored:
         git("rm", "-r", "--cached", "-q", "--", f)
     _stage_paths(changed)
@@ -9623,6 +11413,97 @@ def _days_arg(value: str) -> int:
     return n
 
 
+# Commands that change the store (§D7's table): refused in a locked or plain
+# store before they touch a file.
+_WRITERS = frozenset({"new", "set", "unset", "tag", "done", "mv", "capture", "evidence",
+                      "normalize", "rotate-log", "track", "ignore", "snooze", "commit", "sync"})
+# Readers that read pages: in a locked store there is nothing to read.
+_PAGE_READERS = frozenset({"q", "links", "review", "activity", "meet", "perf", "log", "where",
+                           "config", "reindex"})
+
+
+def _is_writer(args) -> bool:
+    cmd = args.cmd
+    if cmd in _WRITERS:
+        return True
+    if cmd == "log":
+        return not args.for_page
+    if cmd == "meet":
+        return not (args.prep or args.list)
+    if cmd == "perf":
+        return bool(args.write or args.new)
+    if cmd == "reindex":
+        return not args.check
+    if cmd == "version":
+        return bool(args.stamp)
+    return False
+
+
+def _is_writer_cmd(args) -> bool:
+    """`_is_writer`, with `sync --dry-run` (which changes nothing) left out."""
+    return _is_writer(args) and not (args.cmd == "sync" and args.dry_run)
+
+
+def _state_refusal(args) -> int | None:
+    """§D7's command table, before the command runs: in a locked or plain store
+    every writer refuses with the state's message; in a locked one the page
+    readers have nothing to read (day and health give the locked document,
+    `where --hook` the locked line). None: run the command."""
+    if args.cmd in ("init", "clone", "encrypt", "hooks", "hook", "version", "today", "check",
+                    "day", "health", "notify") and not _is_writer(args):
+        return None
+    if args.cmd == "config" and args.defaults:
+        return None
+    writer = _is_writer_cmd(args)
+    if writer and args.cmd in ("commit", "sync"):
+        _refuse_test_clock()            # their own first refusal, as before
+    st = _crypt_state()
+    if st.state not in ("locked", "plain"):
+        return None
+    if writer:
+        die(_state_message(st))
+    if st.state != "locked" or args.cmd not in _PAGE_READERS:
+        return None
+    if args.cmd == "where" and args.hook:
+        if not st.hooks:
+            print(_store_line(_token("hooks", 1, "commit gate not installed — run brain hooks "
+                                                 "--install")))
+        print(_store_line(_locked_token(st)))
+        return 0
+    die(_state_message(st))
+    return 1
+
+
+def _installed() -> bool:
+    """This CLI is the one Nix installed (its file lives in the Nix store)."""
+    return Path(__file__).resolve().as_posix().startswith("/nix/store/")
+
+
+# Commands that neither write nor cache anything, whatever store they read.
+_READ_ONLY = frozenset({"today", "q", "links", "check", "config", "where", "hook"})
+
+
+def _real_store_guard(args) -> None:
+    """Never reach the owner's real store by accident: with no BRAIN_DIR, a
+    command that writes or caches is refused while BRAIN_TEST is set (a test
+    or an acceptance run whose setup failed) or when this is not the installed
+    CLI (a checkout), unless BRAIN_ALLOW_REAL_STORE=1."""
+    if os.environ.get("BRAIN_DIR") or os.environ.get("BRAIN_ALLOW_REAL_STORE") == "1":
+        return
+    if args.cmd in _READ_ONLY or (args.cmd == "version" and not args.stamp) \
+            or (args.cmd == "encrypt" and args.status) \
+            or (args.cmd == "hooks" and not args.install) \
+            or (args.cmd in ("init", "clone") and args.dir):
+        return
+    why = ("BRAIN_TEST is set" if os.environ.get("BRAIN_TEST")
+           else f"this CLI is not the installed one ({Path(__file__).resolve()})"
+           if not _installed() else None)
+    if why:
+        die(f"refusing `{args.cmd}` on the default store {brain_dir()}: BRAIN_DIR is not set "
+            f"and {why} — set BRAIN_DIR to the store you mean, or BRAIN_ALLOW_REAL_STORE=1 "
+            f"for the real one")
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="brain", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -9633,6 +11514,11 @@ def main() -> int:
     c.add_argument("--strict", action="store_true",
                    help="treat warnings as errors — including the whole-store "
                         "state-reading report the gate only applies to new lines")
+    c.add_argument("--commit-msg", metavar="FILE",
+                   help="G6 only: the commit message in FILE is a generated one (the "
+                        "commit-msg hook)")
+    c.add_argument("--pre-push", nargs=2, metavar=("REMOTE", "URL"),
+                   help="P1: what git's pre-push lines on stdin would send (the pre-push hook)")
     c.set_defaults(func=cmd_check)
 
     r = sub.add_parser("reindex", help="regenerate index.md's generated region "
@@ -9899,6 +11785,9 @@ def main() -> int:
                          "without anyone else's uncommitted entries")
     cm.add_argument("paths", nargs="*",
                     help="the files this session wrote or moved (both sides of a move)")
+    cm.add_argument("--paths-from-stdin", action="store_true",
+                    help="read NUL-separated store-relative paths from stdin and make one "
+                         "commit of them (the first commit of a new store)")
     cm.set_defaults(func=cmd_commit)
 
     hk = sub.add_parser("hooks", help="install or verify the store's commit hooks")
@@ -9909,13 +11798,49 @@ def main() -> int:
     hk.set_defaults(func=cmd_hooks)
 
     ho = sub.add_parser("hook", help="what git's hooks run (called by the installed shims)")
-    ho.add_argument("name", help="pre-commit or post-commit")
+    ho.add_argument("name", help="pre-commit, commit-msg, pre-push or post-commit")
     ho.add_argument("rest", nargs="*", help="the hook's own arguments from git")
     ho.set_defaults(func=cmd_hook)
 
-    ini = sub.add_parser("init", help="scaffold a new store from the template (no commit)")
+    ini = sub.add_parser("init", help="create a new, encrypted store from the template "
+                                      "(no commit)")
     ini.add_argument("dir", nargs="?", help="where (default: $BRAIN_DIR or ~/brain)")
+    ikey = ini.add_mutually_exclusive_group()
+    ikey.add_argument("--gpg-key", metavar="ID",
+                      help="the GPG key the store key is encrypted to (default: git's "
+                           "user.signingkey); resolved to its primary fingerprint")
+    ikey.add_argument("--no-gpg", action="store_true",
+                      help="a symmetric key only (tests, or a key you export yourself)")
     ini.set_defaults(func=cmd_init)
+
+    cl = sub.add_parser("clone", help="clone a store, install its hooks, then unlock it "
+                                      "(--key-file) or say how")
+    cl.add_argument("url")
+    cl.add_argument("dir", nargs="?", help="where (default: $BRAIN_DIR or ~/brain)")
+    cl.add_argument("--key-file", metavar="F", help="unlock with this exported git-crypt key")
+    cl.set_defaults(func=cmd_clone)
+
+    en = sub.add_parser("encrypt", help="the store's encryption: state, unlock, lock, key "
+                                        "check, filter re-point")
+    en_mode = en.add_mutually_exclusive_group(required=True)
+    en_mode.add_argument("--status", action="store_true",
+                         help="unlocked, locked or plain, why, and the remedy")
+    en_mode.add_argument("--unlock", action="store_true",
+                         help="install the hooks, unlock (GPG, or --key-file), point the "
+                              "filter at git-crypt, decrypt working files left encrypted")
+    en_mode.add_argument("--lock", action="store_true",
+                         help="git-crypt lock (refused while the textconv cache is on)")
+    en_mode.add_argument("--verify-key", action="store_true",
+                         help="decrypt the recipient's key file with gpg and compare it with "
+                              "this checkout's key")
+    en_mode.add_argument("--repoint", action="store_true",
+                         help="point the filter at this CLI's git-crypt (when a key is here)")
+    en.add_argument("--deep", action="store_true",
+                    help="with --status: every blob of every ref is ciphertext that decrypts "
+                         "or a fixed file, every message generated (exit 1 on any finding)")
+    en.add_argument("--json", action="store_true", help="with --status")
+    en.add_argument("--key-file", metavar="F", help="with --unlock: an exported key")
+    en.set_defaults(func=cmd_encrypt)
 
     wh = sub.add_parser("where", help="which page this directory's project belongs to")
     wh.add_argument("--dir", help="directory to resolve (default: the current one)")
@@ -9950,7 +11875,15 @@ def main() -> int:
 
     args = p.parse_args()
     _clock()  # validate the test clock and announce an override once, up front
-    return args.func(args)
+    _real_store_guard(args)
+    refusal = _state_refusal(args)
+    if refusal is not None:
+        return refusal
+    try:
+        return args.func(args)
+    except StoreLocked as e:
+        die(f"{rel(e.path)} is still ciphertext — run `brain encrypt --unlock` (needs your "
+            f"GPG key)")
 
 
 if __name__ == "__main__":

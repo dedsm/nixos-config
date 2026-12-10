@@ -39,8 +39,12 @@ class Registry(unittest.TestCase):
         for ck in self.b.ALL_CONFIG_KEYS:
             self.assertTrue(ck.doc.strip(), ck.key)
 
-    def test_no_encrypt_keys_before_the_encryption_package(self):
+    def test_no_encrypt_keys(self):
+        # The encryption scope is fixed (GITATTRIBUTES): nothing about it is
+        # configurable, and an [encrypt] table is an unknown table.
         self.assertFalse([k for k in self.b.CONFIG_BY_KEY if k.startswith("encrypt.")])
+        c = cfg_of(self.b, '[encrypt]\nscope = ["projects"]\n')
+        self.assertEqual(c.errors, [f"{self.b.BRAIN_TOML}: encrypt: unknown table"])
 
     def test_a_wrong_type_is_refused_for_every_key(self):
         wrong = {"int": "x", "bool": 1, "str": 5, "list": "x", "date": "2026-12-01"}

@@ -17,7 +17,8 @@ class Shim(SandboxCase):
         self.b = load_brain()
 
     def test_hook_list(self):
-        self.assertEqual(list(self.b.HOOKS), ["pre-commit", "post-commit"])
+        self.assertEqual(list(self.b.HOOKS), ["pre-commit", "commit-msg", "pre-push",
+                                              "post-commit"])
 
     def test_shim_shape_unsubstituted(self):
         lines = self.b._hook_shim("pre-commit").splitlines()
@@ -47,7 +48,7 @@ class Shim(SandboxCase):
 
     def test_unknown_hook_name(self):
         with self.assertRaises(KeyError):
-            self.b._hook_shim("commit-msg")
+            self.b._hook_shim("post-merge")
 
 
 class Check(SandboxCase):

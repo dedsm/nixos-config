@@ -226,7 +226,7 @@ class GateRefusesTestClock(SandboxCase):
     def test_commit_refuses(self):
         for extra in self.VARS:
             with self.subTest(extra=extra):
-                r = self.sb.brain("commit", "-m", "x", "raw/x.md", extra=extra)
+                r = self.sb.brain("commit", "-m", "raw: 1 file", "raw/x.md", extra=extra)
                 self.assertEqual(r.returncode, 1)
                 self.assertIn("test clock set: refusing", r.stderr)
 
@@ -238,7 +238,9 @@ class GateRefusesTestClock(SandboxCase):
         self.assertEqual(r.returncode, 1)
         self.assertNotIn("test clock set: refusing", r.stderr)
         self.assertIn("error: cannot read the staged tree: git ls-files", r.stderr)
-        self.assertIn("brain check: 2 error(s)", r.stderr)
+        # G7 and the raw/ rule read the staged diff too, and fail closed on it
+        self.assertIn("error: cannot read the staged tree: git diff --cached", r.stderr)
+        self.assertIn("brain check: 4 error(s)", r.stderr)
 
     def test_sync_refuses_before_writing(self):
         store = self.sb.root / "s"
@@ -286,7 +288,7 @@ class RunRefusesCommitVerbs(unittest.TestCase):
 
     def test_git_verb(self):
         b = self._load({})
-        cases = {("git", "-C", "/s", "commit", "-m", "x"): "commit",
+        cases = {("git", "-C", "/s", "commit", "-m", "store: 1 file"): "commit",
                  ("/usr/bin/git", "-c", "a.b=c", "-C", "/s", "merge"): "merge",
                  ("git", "--git-dir", "/s/.git", "--no-pager", "pull"): "pull",
                  ("git", "-C", "/s", "status"): "status",
@@ -307,7 +309,7 @@ class RunRefusesCommitVerbs(unittest.TestCase):
         done = mock.Mock(returncode=0, stdout="", stderr="")
         b = self._load({"BRAIN_TEST": "1", "BRAIN_TEST_ALLOW_COMMIT": "1"})
         with mock.patch.object(b.subprocess, "run", return_value=done):
-            self.assertEqual(b._run(["git", "-C", "/s", "commit", "-m", "x"]).state, "ok")
+            self.assertEqual(b._run(["git", "-C", "/s", "commit", "-m", "store: 1 file"]).state, "ok")
         b = self._load({"BRAIN_TEST": "1"})
         with mock.patch.object(b.subprocess, "run", return_value=done):
             self.assertEqual(b._run(["git", "-C", "/s", "status"]).state, "ok")

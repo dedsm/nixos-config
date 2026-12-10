@@ -184,7 +184,7 @@ class ToolPaths(unittest.TestCase):
                 os.environ.update({"BRAIN_TEST": "1", "BRAIN_TODAY": "2026-12-09"})
                 os.environ.pop("BRAIN_TEST_ALLOW_COMMIT", None)
                 with self.assertRaises(SystemExit):
-                    self.b._run(["git", "commit", "-m", "x"], 10)
+                    self.b._run(["git", "commit", "-m", "store: 1 file"], 10)
 
 
 if __name__ == "__main__":

@@ -172,6 +172,8 @@ def tclock(date: str) -> dict:
 # per (tier, plain, variant) that `mkstore` copies.
 _PROBES: dict = {}
 _TEMPLATES: dict = {}
+# The GPG keyring template (`Sandbox.gpg_keys`): (sandbox, {name: fingerprint}).
+_GPG_TEMPLATE: list = []
 
 
 def _variant_series() -> list:
@@ -221,13 +223,10 @@ class Sandbox:
     def __init__(self, fast: bool = False):
         self.fast = fast
         self.used_gpg = False
-        # Short root: gpg-agent's socket path must stay under the platform
-        # limit (104 bytes on macOS), and GNUPGHOME lives directly under it.
         self.root = Path(tempfile.mkdtemp(prefix="bt"))
         self.home = self.root / "home"
         self.home.mkdir()
-        self.gnupghome = self.root / "g"
-        self.gnupghome.mkdir(mode=0o700)
+        self.gnupghome = _short_gnupghome(self.root)
         gitconfig = self.root / "gitconfig"
         gitconfig.write_text("", encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if k not in INHERITED_DROP}
@@ -427,45 +426,54 @@ class Sandbox:
         if (tsb.root / "keys" / "tpl.key").is_file():
             (self.root / "keys").mkdir(exist_ok=True)
             shutil.copy2(tsb.root / "keys" / "tpl.key", self.root / "keys" / f"{name}.key")
-        # The copy's files have new inodes and ctimes: refresh the index so git
-        # sees the tree exactly as it sees a fresh build's.
-        self.git(store, "update-index", "-q", "--refresh", check=False)
+        # The copy's files have new inodes and ctimes; the template's config
+        # (`_build_store`) makes git compare only the whole-second mtime and the
+        # size, which copy2 kept, so git does not re-run the clean filter (a
+        # git-crypt process) on every tracked file of every copy.
         return store
 
     def _build_store(self, name: str, plain: bool = False, variant: str | None = None) -> Path:
-        """mkstore's store, built from scratch: the templates, git, the hooks,
-        the stamp, one commit at T0 (whose gate runs, but whose post-commit
-        hook does not: no detached `activity --warm` outlives the build), then
-        the variant's commits the same way."""
+        """mkstore's store, built from scratch, as the acceptance preamble's
+        `mkstore` builds it. Encrypted (once `brain encrypt` exists): `brain
+        init --no-gpg` (templates, fixed files, git, git-crypt, the filter by
+        absolute path, stamp, hooks), its symmetric key exported to
+        keys/<name>.key, and the root commit with a generated message through
+        the gate (but not the post-commit hook: no detached `activity --warm`
+        outlives the build). `plain`: a never-encrypted, v19-like repository
+        (templates, git, a v19 stamp, no hooks), on which every writer refuses.
+        Then the variant's commits, through the gate."""
         store = self.root / name
-        shutil.copytree(TEMPLATES, store)
-        self.git(store, "init", "-q", "-b", "main")
-        self.git(store, "config", "user.email", "t@example.invalid")
-        self.git(store, "config", "user.name", "t")
-        self.mkhooks(store)
         env = {"BRAIN_DIR": str(store), **tclock(T0)}
-        if self.has_crypt():
-            if plain:
-                (store / "brain.toml").write_text("[encrypt]\npaths = []\n", encoding="utf-8")
-            else:
-                keys = self.root / "keys"
-                keys.mkdir(exist_ok=True)
-                self.used_gpg = True
-                self._ok(self.brain("encrypt", "--init", "--no-gpg", extra=env))
-                gc = self.env.get("BRAIN_GITCRYPT", "git-crypt")
-                self.run([gc, "export-key", keys / f"{name}.key"], cwd=store, extra=env,
-                         check=True)
-        self._ok(self.brain("normalize", extra=env))
-        self._ok(self.brain("version", "--stamp", extra=env))
-        self.git(store, "add", "-A")
-        hooks = store / ".git" / "hooks"
         commit_hooks = self.root / "build-hooks"
         commit_hooks.mkdir()
+        if self.has_crypt() and not plain:
+            self.used_gpg = True
+            self._ok(self.brain("init", store, "--no-gpg", extra=env))
+            keys = self.root / "keys"
+            keys.mkdir(exist_ok=True)
+            gc = self.env.get("BRAIN_GITCRYPT") or shutil.which("git-crypt",
+                                                                path=self.env.get("PATH"))
+            self.run([gc or "git-crypt", "export-key", keys / f"{name}.key"], cwd=store,
+                     extra=env, check=True)
+        else:
+            shutil.copytree(TEMPLATES, store)
+            self.git(store, "init", "-q", "-b", "main")
+            if self.has_crypt():
+                (store / ".brain-version").write_text("19\n", encoding="utf-8")
+            else:
+                self.mkhooks(store)
+                self._ok(self.brain("normalize", extra=env))
+                self._ok(self.brain("version", "--stamp", extra=env))
+        self.git(store, "config", "user.email", "t@example.invalid")
+        self.git(store, "config", "user.name", "t")
+        self.git(store, "add", "-A")
+        hooks = store / ".git" / "hooks"
         for f in hooks.iterdir() if hooks.is_dir() else ():
             if f.name != "post-commit":
                 shutil.copy2(f, commit_hooks / f.name)
+        version = (store / ".brain-version").read_text(encoding="utf-8").strip()
         self.git(store, "-c", f"core.hooksPath={commit_hooks}", "commit", "-qm",
-                 "brain sync: init", extra={**env, **git_dates(T0)})
+                 f"brain sync: stamp v{version}", extra={**env, **git_dates(T0)})
         for date, message, files in (VARIANTS[variant]() if variant else ()):
             for relp, text in files.items():
                 (store / relp).parent.mkdir(parents=True, exist_ok=True)
@@ -473,7 +481,78 @@ class Sandbox:
             self.git(store, "add", "--", *files)
             self.git(store, "-c", f"core.hooksPath={commit_hooks}", "commit", "-qm", message,
                      extra={"BRAIN_DIR": str(store), **tclock(date), **git_dates(date)})
+        # Test stores only: git compares the whole-second mtime and the size of
+        # a working file, not its inode or ctime, so a copy of this store
+        # (`mkstore`) is as clean to git as the store itself. Every tracked
+        # file gets one fixed, old mtime, which no write in a test can match,
+        # and the index learns it (one filter run per file, once per process).
+        self.git(store, "config", "core.checkStat", "minimal")
+        self.git(store, "config", "core.trustctime", "false")
+        old = 1_700_000_000
+        for relp in self.git(store, "ls-files", "-z").stdout.split("\0"):
+            if relp and (store / relp).is_file() and not (store / relp).is_symlink():
+                os.utime(store / relp, (old, old))
+        self.git(store, "update-index", "-q", "--refresh", check=False)
         return store
+
+    def gpg_keys(self) -> dict:
+        """Throwaway GPG keys in this sandbox's GNUPGHOME, generated once per
+        process (in a sandbox of their own) and copied here; never the real
+        keyring. {name: fingerprint}:
+          main      primary (certify+sign) with an encryption subkey
+          main-sign a signing-only subkey of main (a card's `user.signingkey`)
+          noenc     a sign-only key with no encryption subkey
+          dup-a, dup-b  two keys that share the user id dup@example.invalid"""
+        if not _GPG_TEMPLATE:
+            with _setup_cost():
+                tsb = Sandbox(fast=self.fast)
+                atexit.register(tsb.close)
+                tsb.used_gpg = True
+                gpg = shutil.which("gpg", path=tsb.env.get("PATH")) or "gpg"
+                quick = [gpg, "--batch", "--pinentry-mode", "loopback", "--passphrase", ""]
+
+                def fpr(uid, sub=False):
+                    out = tsb.run([gpg, "--batch", "--with-colons", "--list-keys", uid],
+                                  check=True).stdout.splitlines()
+                    recs = [ln.split(":") for ln in out]
+                    if sub:
+                        last = None
+                        for i, f in enumerate(recs):
+                            if f[0] == "sub" and "s" in f[11]:
+                                last = recs[i + 1][9]
+                        return last
+                    return next(f[9] for f in recs if f[0] == "fpr")
+                tsb.run([*quick, "--quick-gen-key", "Main <main@example.invalid>", "ed25519",
+                         "cert,sign", "never"], check=True)
+                keys = {"main": fpr("main@example.invalid")}
+                tsb.run([*quick, "--quick-add-key", keys["main"], "cv25519", "encr", "never"],
+                        check=True)
+                tsb.run([*quick, "--quick-add-key", keys["main"], "ed25519", "sign", "never"],
+                        check=True)
+                keys["main-sign"] = fpr("main@example.invalid", sub=True)
+                tsb.run([*quick, "--quick-gen-key", "Noenc <noenc@example.invalid>", "ed25519",
+                         "cert,sign", "never"], check=True)
+                keys["noenc"] = fpr("noenc@example.invalid")
+                for n in ("a", "b"):
+                    tsb.run([*quick, "--quick-gen-key", f"Dup {n} <dup@example.invalid>",
+                             "default", "default", "never"], check=True)
+                recs = [ln.split(":") for ln in tsb.run(
+                    [gpg, "--batch", "--with-colons", "--list-keys", "dup@example.invalid"],
+                    check=True).stdout.splitlines()]
+                prim = [recs[i + 1][9] for i, f in enumerate(recs)
+                        if f[0] == "pub" and recs[i + 1][0] == "fpr"]
+                keys["dup-a"], keys["dup-b"] = prim
+                gpgconf = shutil.which("gpgconf", path=tsb.env.get("PATH"))
+                if gpgconf:
+                    tsb.run([gpgconf, "--kill", "all"])
+                _GPG_TEMPLATE.append((tsb, keys))
+        tsb, keys = _GPG_TEMPLATE[0]
+        self.used_gpg = True
+        shutil.rmtree(self.gnupghome)
+        shutil.copytree(tsb.gnupghome, self.gnupghome,
+                        ignore=shutil.ignore_patterns("S.*", "*.lock", ".#*"))
+        self.gnupghome.chmod(0o700)
+        return dict(keys)
 
     @staticmethod
     def _ok(r: subprocess.CompletedProcess) -> None:
@@ -490,6 +569,30 @@ class Sandbox:
             subprocess.run([gpgconf, "--kill", "all"], env=self.environ(),
                            capture_output=True, timeout=30)
         shutil.rmtree(self.root, ignore_errors=True)
+        if not self.gnupghome.is_relative_to(self.root):
+            shutil.rmtree(self.gnupghome.parent, ignore_errors=True)
+
+
+# gpg-agent's socket (`<GNUPGHOME>/S.gpg-agent.browser`, the longest name it
+# makes) must fit the platform's limit for a socket path: 104 bytes on macOS,
+# 108 on Linux.
+SOCKET_PATH_MAX = 104
+_LONGEST_SOCKET = "S.gpg-agent.browser"
+
+
+def _short_gnupghome(root: Path) -> Path:
+    """The sandbox's GNUPGHOME: `<root>/g` when the agent's sockets fit there,
+    else a directory of its own under a short base (`/tmp`), which `close`
+    removes. Fails (never skips) when even that is too long."""
+    home = root / "g"
+    if len(str(home / _LONGEST_SOCKET)) >= SOCKET_PATH_MAX:
+        base = "/tmp" if os.path.isdir("/tmp") else None
+        home = Path(tempfile.mkdtemp(prefix="bg", dir=base)) / "g"
+        if len(str(home / _LONGEST_SOCKET)) >= SOCKET_PATH_MAX:
+            raise AssertionError(f"no short directory for GNUPGHOME: {home} is too long for "
+                                 f"gpg-agent's socket")
+    home.mkdir(mode=0o700)
+    return home
 
 
 def budget(seconds: float, why: str):
@@ -510,6 +613,10 @@ def is_fast_tier(case: unittest.TestCase) -> bool:
     return type(case).__module__.rsplit(".", 1)[-1].startswith("test_fast_")
 
 
+# G6's refusal, as the CLI and the commit-msg hook print it.
+G6_REFUSAL = "commit messages are generated: run `brain commit` without -m"
+
+
 class SandboxCase(unittest.TestCase):
     """A TestCase with a fresh Sandbox per test, a fast-tier one in `test_fast_*`."""
 
@@ -517,35 +624,55 @@ class SandboxCase(unittest.TestCase):
         self.sb = Sandbox(fast=is_fast_tier(self))
         self.addCleanup(self.sb.close)
 
+    def assertG6Refused(self, r: subprocess.CompletedProcess) -> None:
+        """`r` (a `brain commit -m` or a `git commit`) was refused by G6. The
+        one place a test may pass a free-text message (test_fast_suite_rules)."""
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(G6_REFUSAL, r.stderr)
+
 
 def quiet(stderr: str) -> str:
     """stderr without the test clock's once-per-run "clock overridden" line."""
     return "".join(ln for ln in stderr.splitlines(keepends=True) if "clock overridden" not in ln)
 
 
+_PARSED: dict = {}
+_CALLS: dict = {}
+
+
+def parsed(path: Path):
+    """The module at `path` as an AST, parsed once per process (the suite's
+    meta-tests scan every test module several times)."""
+    import ast  # noqa: PLC0415
+    if path not in _PARSED:
+        _PARSED[path] = ast.parse(path.read_text(encoding="utf-8"))
+    return _PARSED[path]
+
+
 def calls_by_function(path: Path, predicate) -> list:
     """(innermost enclosing function name, line) of every call in `path` for
     which `predicate(ast.Call)` is true; "<module>" outside any function."""
     import ast  # noqa: PLC0415
-    found = []
+    if path not in _CALLS:
+        every = []
 
-    class Visitor(ast.NodeVisitor):
-        stack = ["<module>"]
+        class Visitor(ast.NodeVisitor):
+            stack = ["<module>"]
 
-        def visit_FunctionDef(self, node):
-            self.stack.append(node.name)
-            self.generic_visit(node)
-            self.stack.pop()
+            def visit_FunctionDef(self, node):
+                self.stack.append(node.name)
+                self.generic_visit(node)
+                self.stack.pop()
 
-        visit_AsyncFunctionDef = visit_FunctionDef
+            visit_AsyncFunctionDef = visit_FunctionDef
 
-        def visit_Call(self, node):
-            if predicate(node):
-                found.append((self.stack[-1], node.lineno))
-            self.generic_visit(node)
+            def visit_Call(self, node):
+                every.append((self.stack[-1], node))
+                self.generic_visit(node)
 
-    Visitor().visit(ast.parse(path.read_text(encoding="utf-8")))
-    return found
+        Visitor().visit(parsed(path))
+        _CALLS[path] = every
+    return [(func, node.lineno) for func, node in _CALLS[path] if predicate(node)]
 
 
 def require_tools(*names: str) -> dict:

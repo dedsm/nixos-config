@@ -47,12 +47,15 @@ let
     # where this build's template lives (BRAIN_TEMPLATE_DIR still overrides).
     substituteInPlace $out/bin/brain \
       --replace-fail '@brainTemplateDir@' '${templates}'
-    # git and dstask are baked in too: an agent's hook has none of the user's
-    # profile on PATH. BRAIN_GIT / BRAIN_DSTASK still override, and a
-    # placeholder left unsubstituted counts as absent (so PATH is used).
+    # git, dstask and git-crypt are baked in too: an agent's hook has none of
+    # the user's profile on PATH. BRAIN_GIT / BRAIN_DSTASK / BRAIN_GITCRYPT
+    # still override, and a placeholder left unsubstituted counts as absent
+    # (so PATH is used). git-crypt's path is the one `brain init` and
+    # `brain encrypt --unlock`/`--repoint` write into the store's filter config.
     substituteInPlace $out/bin/brain \
       --replace-fail '@git@' '${pkgs.git}/bin/git' \
-      --replace-fail '@dstask@' '${pkgs.dstask}/bin/dstask'
+      --replace-fail '@dstask@' '${pkgs.dstask}/bin/dstask' \
+      --replace-fail '@gitcrypt@' '${pkgs.git-crypt}/bin/git-crypt'
     # The commit-hook shims `brain hooks --install` writes exec this very
     # binary, so they always name the build that installed them.
     substituteInPlace $out/bin/brain --replace-fail '@self@' "$out/bin/brain"

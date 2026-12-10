@@ -14,7 +14,7 @@ DAY = "2026-12-09"
 GATE = "commit gate not installed: run `brain hooks --install`"
 
 
-@budget(2, "a test commits through the real gate and both hooks (about 0.5 s a commit: the CLI, the pre-commit reindex and check, the post-commit shim), and pushes to a bare remote")
+@budget(3, "a test commits through the real gate and the hooks (about 1 s a commit over git-crypt: the CLI, its clean filter on add, the pre-commit reindex and check with their decrypting reads, the commit-msg and post-commit hooks), and pushes to a bare remote")
 class HookCase(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -82,7 +82,7 @@ class Install(HookCase):
         bad = self.store / "projects" / "bad.md"
         bad.write_text("---\ntitle: Bad\nkind: project\nstatus: sideways\n---\n", encoding="utf-8")
         self.git("add", "projects/bad.md")
-        r = self.sb.git(self.store, "commit", "-qm", "bad", extra=self.env, check=False)
+        r = self.sb.git(self.store, "commit", "-qm", "projects: 1 file", extra=self.env, check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("error:", r.stderr)
 
@@ -103,7 +103,7 @@ class Init(SandboxCase):
                      "init.defaultBranch", "master"], check=True)
 
     def test_init_scaffolds_a_store_with_hooks_and_no_commit(self):
-        r = self.sb.brain("init", str(self.dest), extra=self.env)
+        r = self.sb.brain("init", str(self.dest), "--no-gpg", extra=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
         branch = self.sb.git(self.dest, "symbolic-ref", "--short", "HEAD").stdout.strip()
         self.assertEqual(branch, "main")
@@ -166,12 +166,12 @@ class Check(HookCase):
         self.ok("new", "project", "p0")
         (self.hooks / "pre-commit").chmod(0o644)
         n = self.git("rev-list", "--count", "HEAD").stdout
-        r = self.b("commit", "-m", "p0", "projects/p0.md")
+        r = self.b("commit", "projects/p0.md")
         self.assertEqual(r.returncode, 1)
         self.assertIn(GATE, r.stderr)
         self.assertEqual(self.git("rev-list", "--count", "HEAD").stdout, n)
         self.ok("hooks", "--install")
-        self.ok("commit", "-m", "p0", "projects/p0.md")
+        self.ok("commit", "projects/p0.md")
 
     def test_health_raises_the_hooks_token(self):
         r = self.b("health", "--no-fetch")
@@ -185,11 +185,11 @@ class Check(HookCase):
 class PreCommit(HookCase):
     def test_pre_commit_regenerates_the_index_from_the_staged_tree(self):
         self.ok("new", "project", "p1", "--status", "active")
-        self.ok("commit", "-m", "p1", "projects/p1.md")
-        self.assertIn("[[p1]]", self.git("show", "HEAD:index.md").stdout)
+        self.ok("commit", "projects/p1.md")
+        self.assertIn("[[p1]]", self.git("show", "--textconv", "HEAD:index.md").stdout)
 
     def test_unknown_hook_name(self):
-        r = self.b("hook", "commit-msg")
+        r = self.b("hook", "post-merge")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("unknown hook", r.stderr)
 
@@ -258,36 +258,36 @@ class PostCommit(HookCase):
         (clone / "resources" / f"{name}.md").write_text(
             f"---\ntitle: {name}\nkind: resource\nstatus: active\ncreated: {DAY}\n"
             f"updated: {DAY}\nowner: me\n---\n", encoding="utf-8")
-        for cmd in (["add", "-A"], ["commit", "-qm", f"other {name}"], ["push", "-q", "origin", "main"]):
+        for cmd in (["add", "-A"], ["commit", "-qm", "resources: 1 file"], ["push", "-q", "origin", "main"]):
             self.sb.git(clone, *cmd)
 
     def test_a_plain_push(self):
         self.ok("new", "project", "p1", "--status", "active")
-        self.ok("commit", "-m", "p1", "projects/p1.md")
+        self.ok("commit", "projects/p1.md")
         self.assertEqual(self.remote_head(), self.head())
 
     def test_no_origin_does_nothing(self):
         self.git("remote", "remove", "origin")
         self.ok("new", "project", "p1")
-        r = self.ok("commit", "-m", "p1", "projects/p1.md")
+        r = self.ok("commit", "projects/p1.md")
         self.assertEqual(quiet(r.stderr), "")
 
     def test_a_moved_remote_is_rebased_over_and_pushed(self):
         self.push_from_clone("theirs")
         self.ok("new", "project", "p1", "--status", "active")
-        r = self.ok("commit", "-m", "p1", "projects/p1.md")
+        r = self.ok("commit", "projects/p1.md")
         self.assertIn("remote had moved", r.stderr)
         self.assertEqual(self.remote_head(), self.head())
         self.assertTrue((self.store / "resources" / "theirs.md").is_file())
         self.assertEqual(self.git("log", "--format=%s", "-2").stdout.split("\n")[:2],
-                         ["p1", "other theirs"])
+                         ["projects: 1 file", "resources: 1 file"])
 
     def test_a_moved_remote_with_other_uncommitted_changes_is_left_unpushed(self):
         self.push_from_clone("theirs")
         # another session's unsaved edit to a tracked file
         (self.store / "README.md").write_text("another session's edit\n", encoding="utf-8")
         self.ok("new", "project", "p1", "--status", "active")
-        r = self.ok("commit", "-m", "p1", "projects/p1.md")
+        r = self.ok("commit", "projects/p1.md")
         self.assertIn("not pushed", r.stderr)
         self.assertNotEqual(self.remote_head(), self.head())
         self.assertEqual((self.store / "README.md").read_text(encoding="utf-8"),
@@ -300,9 +300,11 @@ class PostCommit(HookCase):
         (self.store / "resources" / "theirs.md").write_text(
             f"---\ntitle: mine\nkind: resource\nstatus: active\ncreated: {DAY}\n"
             f"updated: {DAY}\nowner: me\n---\nmine\n", encoding="utf-8")
-        r = self.ok("commit", "-m", "mine", "resources/theirs.md")
-        self.assertIn("auto-push failed", r.stderr)
-        self.assertIn("pull --rebase", r.stderr)
+        r = self.ok("commit", "resources/theirs.md")
+        self.assertIn("brain: not pushed — resources/theirs.md changed here and on the remote, "
+                      "and git cannot merge encrypted files.\nFollow \"Two machines changed the "
+                      "same file\" in the manual (.agents/rules/encryption.md), then push.",
+                      r.stderr)
         self.assertEqual(self.git("status", "--porcelain").stdout, "")
         self.assertFalse((self.store / ".git" / "rebase-merge").exists())
         self.assertNotEqual(self.remote_head(), self.head())
@@ -314,7 +316,7 @@ class PostCommit(HookCase):
         refuse.write_text("#!/bin/sh\necho 'refused: for a test' >&2\nexit 1\n", encoding="utf-8")
         refuse.chmod(0o755)
         self.ok("new", "project", "p1", "--status", "active")
-        r = self.ok("commit", "-m", "p1", "projects/p1.md")
+        r = self.ok("commit", "projects/p1.md")
         self.assertIn("refused: for a test", r.stderr)
 
     def post_commit_inproc(self):

@@ -104,7 +104,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },
@@ -133,7 +133,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },
@@ -163,7 +163,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },
@@ -202,7 +202,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },
@@ -233,7 +233,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },

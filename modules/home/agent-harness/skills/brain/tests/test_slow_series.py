@@ -15,10 +15,9 @@ a test makes no commit it does not test. What needs no git is in the fast tier
 from __future__ import annotations
 
 import re
-import shutil
 import unittest
 
-from fixture import TEMPLATES, SandboxCase, budget, git_dates, require_tools, tclock, tree_bytes
+from fixture import SandboxCase, budget, git_dates, require_tools, tclock, tree_bytes
 from workload import fm
 
 DAY = "2026-12-16"
@@ -176,11 +175,10 @@ class N2(GitSeries):
         self.assertEqual(code, 0, err)
 
     def test_a_root_commit_is_exempt(self):
-        store = self.sb.empty_repo(self.sb.root / "fresh")
-        shutil.copytree(TEMPLATES, store, dirs_exist_ok=True)
+        store = self.sb.root / "fresh"
         env = {"BRAIN_DIR": str(store), **tclock(DAY), **git_dates(DAY)}
-        for args in (("hooks", "--install"), ("normalize",), ("version", "--stamp")):
-            self.assertEqual(self.sb.brain(*args, extra=env).returncode, 0, args)
+        r = self.sb.brain("init", store, "--no-gpg", extra=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
         for rel, text in ((f"resources/{SID}.md", self.series_text()),
                           ("resources/pat-doe.md", fm("pat-doe", "resource", "active",
                                                       tags=["person"]))):
@@ -275,6 +273,7 @@ class Carry(GitSeries):
         self.assertEqual(code, 1, err)
         self.assertIn(f"error: {self.path('2026-12-16')}: missing open topic", err)
 
+    @budget(1.5, "`brain meet`, then the staged gate three times over decrypting reads")
     def test_the_carried_line_ticked_or_struck_satisfies_it(self):
         self.ok("meet", "pat-doe", "--date", "2026-12-09")
         rel = self.path("2026-12-09")
@@ -296,6 +295,7 @@ class Carry(GitSeries):
         self.assertEqual(code, 0, err)
         self.assertIn(f"warning: {old}: missing open topic", err)
 
+    @budget(2, "`brain meet`, its commit through the gate and the hooks (about 1 s over git-crypt), then `reindex --check`")
     def test_the_meet_commit_is_ordinary_and_the_hook_keeps_the_directory_current(self):
         """The one trailer test: `meet`, `evidence` and `perf --write` all leave their
         pages to an ordinary `brain commit <paths>`."""
@@ -304,7 +304,7 @@ class Carry(GitSeries):
         self.assertNotIn("Brain-Mechanical", self.git("log", "-1", "--format=%B").stdout)
         names = self.git("show", "--name-only", "--format=", "HEAD").stdout.split()
         self.assertIn("mocs/meetings.md", names)
-        self.assertIn("2026-12-09", self.git("show", "HEAD:mocs/meetings.md").stdout)
+        self.assertIn("2026-12-09", self.git("show", "--textconv", "HEAD:mocs/meetings.md").stdout)
         self.assertEqual(self.b("reindex", "--check").returncode, 0)
 
 
@@ -402,8 +402,13 @@ class Evidence(GitSeries):
         self.assertEqual(code, 0, err)
 
     def test_a_head_version_still_encrypted_is_an_error_not_a_skipped_check(self):
+        head = self.git("rev-parse", f"HEAD:{EVIDENCE}").stdout.strip()
+
         def ciphertext(mod):
-            mod._blobs = lambda pairs, deadline=None: {oid: mod.CRYPT_HEADER + b"x" for oid, _ in pairs}
+            real = mod._blobs
+            mod._blobs = lambda pairs, deadline=None: {
+                oid: (mod.CRYPT_HEADER + b"x" if oid == head else data)
+                for oid, data in real(pairs, deadline).items()}
         code, err = self.edit(lambda t: t.replace("— first", "— first, reworded"), setup=ciphertext)
         self.assertEqual(code, 1)
         self.assertIn(f"{EVIDENCE}: cannot read the committed version", err)

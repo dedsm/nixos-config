@@ -474,7 +474,7 @@ class Documents(WorkloadCase):
                           "flag", None})
         src = d["properties"]["sources"]["properties"]["dstask"]["properties"]["state"]["enum"]
         self.assertEqual(set(src), {"ok", "unavailable", "off", "skipped", "degraded", "absent",
-                                    "locked", "uninitialised", "stale"})
+                                    "locked", "plain", "stale"})
         self.assertEqual(set(d["properties"]["sources"]["properties"]["clock"]["properties"]
                              ["kind"]["enum"]), {"activity", None})
 

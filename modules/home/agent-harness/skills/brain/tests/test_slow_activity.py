@@ -309,7 +309,7 @@ class Rotation(History):
         self.ok("rotate-log", "--force", "--keep", "1", extra=tclock("2026-12-08"))
         self.assertTrue((self.store / "log-archive" / "2026.md").exists())
 
-    @budget(1.5, "a `brain commit` through the real gate and both hooks, then an activity read")
+    @budget(2.5, "a `brain commit` through the real gate and the hooks (about 1 s over git-crypt), then an activity read")
     def test_brain_commit_with_its_generated_message(self):
         # With the store's hooks (the gate must be there); the background warm
         # only computes what the next read computes anyway.
@@ -364,19 +364,28 @@ class Renames(History):
 
 
 class Degraded(History):
+    @budget(2.5, "two commits over git-crypt (about 1 s each would be the tier's budget alone), "
+                 "a shallow clone unlocked with its key, then `brain health`")
     def test_a_shallow_clone_gives_clock(self):
         self.page()
         self.commit("2026-11-01")
         self.append("projects/px.md", "x\n")
         self.commit("2026-11-02")
-        shallow = self.sb.root / "shallow"
-        self.sb.run([self.git_bin, "clone", "-q", "--depth", "1", f"file://{self.store}",
-                     shallow], check=True)
+        shallow = self.shallow_clone()
         r = self.b("health", "--no-fetch", "--json", extra={"BRAIN_DIR": str(shallow)})
         doc = json.loads(r.stdout)
         self.assertIn("clock", [t["key"] for t in doc["tokens"]])
         self.assertEqual(doc["sources"]["clock"]["state"], "degraded")
         self.assertIn("shallow", doc["sources"]["clock"]["detail"])
+
+    def shallow_clone(self):
+        """A depth-1 clone of the store, unlocked with the store's key."""
+        shallow = self.sb.root / "shallow"
+        self.sb.run([self.git_bin, "clone", "-q", "--depth", "1", f"file://{self.store}",
+                     shallow], check=True)
+        self.ok("encrypt", "--unlock", "--key-file", self.sb.root / "keys" / "act.key",
+                extra={"BRAIN_DIR": str(shallow)})
+        return shallow
 
     def quiet_shallow(self):
         """A page worked on yesterday, created 69 days ago, in a shallow clone."""
@@ -384,11 +393,10 @@ class Degraded(History):
         self.commit("2026-10-01")
         self.append("projects/px.md", "x\n")
         self.commit("2026-12-08")
-        shallow = self.sb.root / "shallow"
-        self.sb.run([self.git_bin, "clone", "-q", "--depth", "1", f"file://{self.store}",
-                     shallow], check=True)
-        return shallow
+        return self.shallow_clone()
 
+    @budget(3, "two commits over git-crypt, a shallow clone unlocked with its key, then three "
+               "`brain review` runs over decrypting reads")
     def test_review_says_the_clock_is_degraded(self):
         shallow = self.quiet_shallow()
         full = self.ok("review").stdout
@@ -403,6 +411,8 @@ class Degraded(History):
         self.assertEqual(doc["clock"]["state"], "degraded")
         self.assertIn("shallow", doc["clock"]["detail"])
 
+    @budget(2.5, "two commits over git-crypt, a shallow clone unlocked with its key, then two "
+                 "`brain q` runs over decrypting reads")
     def test_q_stale_says_the_clock_is_degraded(self):
         shallow = self.quiet_shallow()
         full = self.ok("q", "--stale", "30")
@@ -635,7 +645,7 @@ class Warming(History):
                                   "argv_tail": ["activity", "--warm"], "code": 0})
         self.assertEqual(len(self.cache_files()), 1)
 
-    @budget(1.5, "two commits, then a real `brain sync`: its commit through the gate, and the full warm")
+    @budget(3.5, "two commits, then a real `brain sync`: its commit through the gate (about 1 s each over git-crypt), and the full warm")
     def test_sync_commits_are_mechanical_and_warm_the_cache(self):
         self.page()
         self.commit("2026-11-01")
@@ -649,6 +659,7 @@ class Warming(History):
         self.assertIn("Brain-Mechanical: true", body)
         self.assertTrue(self.cache_files())
 
+    @budget(2, "two commits and a `brain rotate-log` commit, each through the gate (about 1 s a commit over git-crypt)")
     def test_a_rotate_log_commit_carries_the_trailer(self):
         self.page()
         self.commit("2026-11-01")

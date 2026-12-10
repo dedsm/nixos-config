@@ -62,7 +62,10 @@
       ],
       "properties": {
         "ok": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "errors": {
           "type": "array",
@@ -99,7 +102,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },
@@ -128,7 +131,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },
@@ -158,7 +161,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },
@@ -197,7 +200,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },
@@ -228,7 +231,7 @@
                 "degraded",
                 "absent",
                 "locked",
-                "uninitialised",
+                "plain",
                 "stale"
               ]
             },

@@ -116,6 +116,7 @@ class Remote(WorkloadStore):
         self.ok("day")
         self.assertFalse([ln for ln in self.logged()[n:] if " fetch" in f" {ln}"])
 
+    @budget(1.5, "a fetching `brain health`, then `brain day` and `brain health` over decrypting reads")
     def test_health_without_fetching_matches_day(self):
         self.rich()
         self.fetching_health()                                   # one fetch, so FETCH_HEAD exists
@@ -126,6 +127,7 @@ class Remote(WorkloadStore):
         self.assertEqual(day["sources"], health["sources"])
         self.assertTrue(day["tokens"])
 
+    @budget(1.5, "a fetching `brain health`, then `brain day` over decrypting reads")
     def test_the_text_header_names_the_last_fetch(self):
         self.fetching_health()
         self.assertRegex(self.ok("day").stdout.splitlines()[0], r"fetched \d\d:\d\d")
@@ -186,7 +188,7 @@ class StagedGate(WorkloadStore):
         p.write_text(p.read_text(encoding="utf-8").replace("owner: me", 'owner: me\nparent: "[[g1]]"'),
                      encoding="utf-8")
         self.sb.git(self.store, "add", "goals")
-        self.sb.git(self.store, "commit", "-qn", "-m", "a v19 pair", extra=tclock(T0))
+        self.sb.git(self.store, "commit", "-qn", "-m", "goals: 2 files", extra=tclock(T0))
         r = self.b("check")
         self.assertEqual(r.returncode, 1)
         self.assertIn("brain set g1 horizon half", r.stderr)
@@ -206,7 +208,7 @@ class StagedGate(WorkloadStore):
         self.assertEqual(code, 1)
         self.assertIn("error: projects/p1.md:", err)
         self.assertIn("- [ ] YYYY-MM-DD — <text>", err)
-        self.sb.git(self.store, "commit", "-qn", "-m", "near miss", extra=tclock(T0))
+        self.sb.git(self.store, "commit", "-qn", "-m", "projects: 1 file", extra=tclock(T0))
         p = self.store / "projects" / "p1.md"
         p.write_text(p.read_text(encoding="utf-8") + "\nA line about it.\n", encoding="utf-8")
         self.sb.git(self.store, "add", "projects/p1.md")

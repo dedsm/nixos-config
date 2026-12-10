@@ -98,8 +98,8 @@
       "detail": null
     },
     "encryption": {
-      "state": "off",
-      "detail": null
+      "state": "ok",
+      "detail": "unlocked"
     },
     "remote": {
       "state": "off",

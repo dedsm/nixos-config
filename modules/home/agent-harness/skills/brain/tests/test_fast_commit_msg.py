@@ -73,9 +73,7 @@ class GeneratedMessages(SandboxCase):
             b.msg_stamp(20),
             b.msg_refresh(19, 20),
             b.msg_refresh(None, 20),
-            b.msg_reindex_after_rebase(),
             b.msg_rotate_log(150),
-            b.msg_transfer(19, 41, 13, 2),
         ]
         for text in forms:
             for variant in (text, text + TRAILER, text + TRAILER + "\n"):
@@ -86,11 +84,19 @@ class GeneratedMessages(SandboxCase):
         b = self.b
         self.assertEqual(b.msg_stamp(20), "brain sync: stamp v20")
         self.assertEqual(b.msg_refresh(19, 20), "brain sync: mechanical refresh (v19 → v20)")
-        self.assertEqual(b.msg_reindex_after_rebase(), "brain sync: reindex after rebase")
         self.assertEqual(b.msg_rotate_log(3), "brain rotate-log: 3 entries")
-        self.assertEqual(b.msg_transfer(19, 41, 13, 2),
-                         "brain transfer: content of a v19 store (41 pages, 13 raw files, "
-                         "2 renamed to neutral IDs)")
+
+    def test_the_removed_forms_are_not_generated(self):
+        """Two forms were removed before they were ever released (no automatic
+        merge, no transfer verb): neither matches, with or without the trailer."""
+        for text in ("brain sync: reindex after rebase",
+                     "brain transfer: content of a v19 store (41 pages, 13 raw files, "
+                     "2 renamed to neutral IDs)"):
+            for variant in (text, text + TRAILER):
+                with self.subTest(text=variant):
+                    self.assertFalse(self.full(variant))
+        self.assertFalse(hasattr(self.b, "msg_reindex_after_rebase"))
+        self.assertFalse(hasattr(self.b, "msg_transfer"))
 
     def test_free_text_never_matches(self):
         for text in ("meeting with pat-doe", "projects: 1 file about pat-doe",

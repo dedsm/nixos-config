@@ -7,7 +7,10 @@ tests"): source scans of every module in tests/ except the fixture itself.
   per-process templates, empty repositories from `Sandbox.empty_repo`);
 - no program is spawned except through the fixture (`Sandbox.run`, `.popen`,
   `.git`, `.brain`), so every spawn gets the sandbox's isolation and gpg use
-  is recorded.
+  is recorded;
+- no commit message literal after `-m` (or `-qm`, `-am`, ...) that is not a
+  generated one (G6), except inside an `assert…Refused` helper, which checks
+  the refusal.
 
 Each rule has an allow-list of (file, function) with the reason. A new
 exception goes there, with its reason, never into the scan. The fast tier's
@@ -18,7 +21,7 @@ from __future__ import annotations
 import ast
 import unittest
 
-from fixture import HERE
+from fixture import HERE, parsed
 
 # Modules the rules do not apply to: the fixture is where the allowed versions
 # of all three live; the runner spawns its own workers by design.
@@ -147,6 +150,53 @@ def hidden_spawn_imports(tree) -> list:
     return found
 
 
+def _message_flag(word) -> bool:
+    """`-m`, or short options ending in it (`-qm`, `-am`): the next word is a
+    commit message."""
+    return (isinstance(word, str) and word.startswith("-") and not word.startswith("--")
+            and word.endswith("m") and len(word) >= 2)
+
+
+def _literal(node):
+    """A string literal's text, an f-string's with `1` for each placeholder (a
+    version, a count), or None (a name, a call: not checkable here)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else "1" for v in node.values)
+    return None
+
+
+def free_text_messages(tree, ok) -> list:
+    """(line, message) of every literal message after a `-m`-like word in a
+    call's arguments (nested lists and tuples too) that `ok` rejects, outside
+    any call to an `assert…Refused` helper."""
+    bad = []
+
+    def seqs(call):
+        yield call.args
+        for sub in ast.walk(call):
+            if isinstance(sub, (ast.List, ast.Tuple)):
+                yield sub.elts
+
+    def visit(node, refused):
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func).rsplit(".", 1)[-1]
+            if name.startswith("assert") and name.endswith("Refused"):
+                refused = True
+            if not refused:
+                for elts in seqs(node):
+                    for a, b in zip(elts, elts[1:]):
+                        if isinstance(a, ast.Constant) and _message_flag(a.value):
+                            text = _literal(b)
+                            if text is not None and not ok(text):
+                                bad.append((b.lineno, text))
+        for child in ast.iter_child_nodes(node):
+            visit(child, refused)
+    visit(tree, False)
+    return sorted(set(bad))
+
+
 def violations(predicate, allowed: dict) -> list:
     from fixture import calls_by_function  # noqa: PLC0415
     bad = []
@@ -172,8 +222,19 @@ class Rules(unittest.TestCase):
         self.assertEqual(violations(spawns, SPAWN_ALLOWED), [],
                          "spawn through the fixture: Sandbox.run / .popen / .git / .brain")
         hidden = [f"{p.name}:{ln}: {what}" for p in modules()
-                  for ln, what in hidden_spawn_imports(ast.parse(p.read_text(encoding="utf-8")))]
+                  for ln, what in hidden_spawn_imports(parsed(p))]
         self.assertEqual(hidden, [])
+
+    def test_no_free_text_commit_message(self):
+        """G6: every commit is made with a generated message. A test that means
+        to show a free-text message refused passes it inside assertG6Refused."""
+        from fixture import load_brain  # noqa: PLC0415
+        ok = load_brain()._g6_ok
+        bad = [f"{p.name}:{ln}: {text!r}" for p in [*modules(), HERE / "fixture.py"]
+               for ln, text in free_text_messages(parsed(p), ok)]
+        self.assertEqual(bad, [], "commit messages are generated (G6): drop -m and let the "
+                                  "CLI write it, use a generated form, or wrap the call in "
+                                  "assertG6Refused")
 
     def test_every_allow_list_entry_still_names_a_real_call(self):
         """A stale exception would quietly allow the next one."""
@@ -218,6 +279,22 @@ class TheScansSeeWhatTheyClaim(unittest.TestCase):
                     'self.sb.empty_repo(path, bare=True)',
                     'self.sb.run([sys.executable, BRAIN_PY, "init", dest])',
                     'self.sb.run([GIT, "status"])'])
+
+    def test_free_text_messages(self):
+        ok = {"store: 1 file", "log"}.__contains__
+        hits = ['self.ok("commit", "-m", "my words", p)', 'git("commit", "-qm", "x")',
+                'run(["git", "commit", "-q", "-m", "drop"])', 'self.ok("commit", "-m", f"add {s}")',
+                'self.git(s, "-c", "a=b", "commit", "-am", "fix")']
+        misses = ['self.ok("commit", "-m", "store: 1 file", p)', 'git("commit", "-qm", "log")',
+                  'self.assertG6Refused(self.b("commit", "-m", "my words"))',
+                  'self.git("commit", "-m", msg)', 'self.ok("commit", "--message-file", "x")',
+                  'self.ok("new", "--multi", "y")']
+        for src in hits:
+            with self.subTest(hit=src):
+                self.assertTrue(free_text_messages(ast.parse(src), ok), src)
+        for src in misses:
+            with self.subTest(miss=src):
+                self.assertFalse(free_text_messages(ast.parse(src), ok), src)
 
     def test_spawn(self):
         self.check(spawns, ["subprocess.run(c)", "subprocess.Popen(c)", "os.system(c)",
