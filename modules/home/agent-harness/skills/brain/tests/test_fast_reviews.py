@@ -129,10 +129,9 @@ class EvidenceVerb(ReviewCase):
                          r"# E\n\n## Evidence\n\n- 2026-12-20 — first\n")
 
     def test_a_subject_without_an_evidence_page_says_how_to_make_one(self):
-        r = self.ev("sam-roe", "x")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no evidence page for sam-roe", r.stderr)
-        self.assertIn("brain new resource --evidence --subject sam-roe", r.stderr)
+        self.refused("evidence", "sam-roe", "x", extra={"BRAIN_TODAY": "2026-12-20"},
+                     says=["no evidence page for sam-roe",
+                           "brain new resource --evidence --subject sam-roe"])
 
     def test_bad_input_is_refused(self):
         for args, says in ((["   "], "evidence needs some text"),
@@ -276,9 +275,8 @@ class Cycles(ReviewCase):
         self.assertNotIn("review_missing", self.tokens("2026-12-25"))
 
     def test_new_for_a_person_picks_a_neutral_id_and_needs_a_declared_cycle(self):
-        r = self.b("perf", "--new", "sam-roe", extra={"BRAIN_TODAY": "2026-12-25"})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no review cycle declared", r.stderr)
+        self.refused("perf", "--new", "sam-roe", says="no review cycle declared",
+                     extra={"BRAIN_TODAY": "2026-12-25"})
         self.put("resources/sam-roe.md", fm("Sam", "resource", tags=["person"],
                                             extra="review_cycle: 6m\nreview_anchor: 2026-01-05\n"))
         r = self.b("perf", "--new", "sam-roe", extra={"BRAIN_TODAY": "2026-12-25"})
@@ -320,12 +318,13 @@ class Perf(ReviewCase):
     def test_a_review_needs_a_due_date(self):
         self.put("resources/review-example.md", fm("R", "resource", "planned",
                                                    tags=["perf-review"]) + BODY)
-        r = self.b("perf", "review-example")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no due date", r.stderr)
+        for args in (["review-example"], ["review-example", "--write"]):
+            self.refused("perf", *args, says=["no due date",
+                                              "brain set review-example due YYYY-MM-DD"])
 
     def test_a_page_that_is_not_a_review_is_refused(self):
-        self.assertEqual(self.b("perf", "example-area").returncode, 1)
+        for args in (["example-area"], ["example-area", "--write"]):
+            self.refused("perf", *args, says="is not a perf-review page")
 
     def test_pages_under_the_parent_that_moved_in_the_window_are_collected(self):
         self.review()
@@ -342,6 +341,16 @@ class Perf(ReviewCase):
         self.assertEqual(pages["goals/g1.md"]["milestones"], [1, 2])
         self.assertEqual(pages["projects/p2.md"]["finished"], "2026-12-18")
         self.assertEqual([e["path"] for e in doc["log"]], ["projects/p1.md"])
+
+    def test_log_entries_rotated_into_log_archive_are_collected_too(self):
+        self.review()
+        self.put("projects/p1.md", fm("P1", started="2026-12-10", parent="[[example-area]]"))
+        self.put("log.md", "# Log\n\n- 2026-12-20 — shipped [[p1]]\n")
+        self.put("log-archive/2026.md", "# Log archive — 2026\n\n- 2026-12-11 — began [[p1]]\n"
+                                        "- 2026-10-01 — before the window [[p1]]\n")
+        doc = self.perf_json("review-example")
+        self.assertEqual([(e["date"], e["text"]) for e in doc["log"]],
+                         [("2026-12-20", "shipped [[p1]]"), ("2026-12-11", "began [[p1]]")])
 
     def test_owed_tasks_resolved_in_the_window_are_kept_and_open_late_ones_are_late(self):
         self.review()

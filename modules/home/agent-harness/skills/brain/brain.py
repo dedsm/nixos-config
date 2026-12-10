@@ -3802,6 +3802,93 @@ def _stem_is_neutral(page: Page, kind: str, index: _RefIndex) -> bool:
     return bool(NEUTRAL_RE.fullmatch(page.slug))
 
 
+def _rewritable_files():
+    """(path, store-relative path, text) of every file a rename's link rewrite
+    may change: raw/ is immutable and the manual/README carry example links."""
+    for f in _store_md_files():
+        fr = rel(f)
+        if fr in ("AGENTS.md", "CLAUDE.md", "README.md") or fr.startswith("raw/"):
+            continue
+        try:
+            yield f, fr, f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+
+
+def _link_hits(olds: list) -> set:
+    """The store-relative paths of the files whose links a rename of
+    [(old path ref, old stem or None)] would rewrite, found before anything moves."""
+    pats = []
+    for old_ref, old_stem in olds:
+        pats.append(re.compile(r"\[\[[ \t]*" + re.escape(old_ref) + r"[ \t]*([\]|#])"))
+        if old_stem:
+            pats.append(re.compile(r"\[\[[ \t]*" + re.escape(old_stem) + r"[ \t]*([\]|#])"))
+    return {fr for _, fr, text in _rewritable_files()
+            if any(_sub_outside_verbatim(pat, "[[x\\1", text)[1] for pat in pats)}
+
+
+# N2 and renames: renaming a page rewrites the links to it, and when the pages
+# rewritten (or renamed) include a sensitive page and a person it names, N2
+# refuses them as one commit. Splitting them by hand breaks a link either way,
+# so `mv` works out the order: (1) the renamed pages at their new paths, (2) the
+# other pages it rewrote, (3) the sensitive pages it rewrote, (4) the old paths'
+# deletions. The old and the new page both exist for commits 1-3, so every link
+# resolves, and no commit holds a sensitive page and a person page. A page that
+# cannot stand beside its own copy for a commit (one evidence page per subject,
+# one meeting page per series and date, one page per workspace claim) has no
+# such order: `mv` refuses before moving anything and says how to do it.
+_N2_NO_COPY = ((lambda pg, kind: has_tag(pg, EVIDENCE_TAG), "one evidence page per subject"),
+               (lambda pg, kind: kind == "meeting", "one meeting page per series and date"),
+               (lambda pg, kind: bool(_claims([pg])), "one page per workspace claim"))
+
+
+def _mv_n2_conflict(page: Page, olds: list, renamed: list, again: str) -> bool:
+    """Whether renaming `page` (and `renamed`, the other pages that move with it)
+    makes changes N2 refuses as one commit. Refuses, before anything moves, when
+    no commit order passes (see _N2_NO_COPY)."""
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    index = _RefIndex(pages)
+    hits = _link_hits(olds)
+    touched = hits | {rel(page.path)} | {rel(s) for s in renamed}
+    sens = {rel(p.path): (p, k) for p in pages if (k := _sensitive_kind(p, index))}
+    named = _n2_pairs(sens, index, touched, touched)
+    if not named:
+        return False
+    kind = _sensitive_kind(page, index)
+    reason = next((why for test, why in _N2_NO_COPY if test(page, kind)), None)
+    if reason is None or has_tag(page, PERSON_TAG):
+        return True
+    people = sorted(p for p in named if p in hits)
+    sensitive = sorted({r for v in named.values() for r in v})
+    ps = " ".join(people)
+    die(f"{rel(page.path)}: renaming it rewrites links in {', '.join(people)} and in "
+        f"{', '.join(sensitive)} — a sensitive page and a person it names, which N2 refuses in "
+        f"one commit — and it cannot stand beside its renamed copy for a commit ({reason}). "
+        f"Do it in three commits:\n"
+        f"  1. remove the [[{page.slug}]] link(s) from {', '.join(people)}, then "
+        f"`brain commit {ps}`\n"
+        f"  2. `{again}` again, then `brain commit` what it changed\n"
+        f"  3. link {', '.join(people)} to the new name again, then `brain commit {ps}`")
+
+
+def _print_mv_commit_plan(renames: list, rewritten: list) -> None:
+    """The commits, in order, that take a rename past N2 (see _N2_NO_COPY's comment)."""
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    index = _RefIndex(pages)
+    sensitive = set(_sensitive_paths(pages, index))
+    added = [rel(d) for _, d in renames]
+    removed = [rel(s) for s, _ in renames]
+    rest = [r for r in dict.fromkeys(rewritten)
+            if r not in added and r not in _generated_files()]
+    steps = [added, [r for r in rest if r not in sensitive], [r for r in rest if r in sensitive],
+             removed]
+    print("N2: these changes stage a sensitive page together with a person it names, so they "
+          "cannot be one commit — commit them in this order (each one passes the gate):")
+    for step in steps:
+        if step:
+            print("  brain commit " + " ".join(step))
+
+
 def _link_rewriter(pairs: list):
     """A function (text) -> (text, count) retargeting `[[ref]]` links store-wide for
     [(old path ref, old stem, new path ref, new stem)]: a path-form link stays
@@ -3860,6 +3947,8 @@ def _mv_neutral(src: Path) -> int:
                 f"date — merge them first")
         if dst.exists():
             die(f"destination already exists: {rel(dst)}")
+    split = _mv_n2_conflict(page, [(rel(s)[: -len(".md")], s.stem) for s, _ in renames],
+                            [s for s, _ in renames], f"brain mv {page.slug} --neutral")
     pairs = []
     for s, d in renames:
         s_rel, d_rel = rel(s)[: -len(".md")], rel(d)[: -len(".md")]
@@ -3872,14 +3961,7 @@ def _mv_neutral(src: Path) -> int:
         folder.rmdir()
     apply = _link_rewriter(pairs)
     rewritten, total = [], 0
-    for f in _store_md_files():
-        fr = rel(f)
-        if fr in ("AGENTS.md", "CLAUDE.md", "README.md") or fr.startswith("raw/"):
-            continue
-        try:
-            text = f.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
+    for f, fr, text in _rewritable_files():
         text, n = apply(text)
         if n:
             f.write_text(text, encoding="utf-8")
@@ -3891,6 +3973,8 @@ def _mv_neutral(src: Path) -> int:
     print(f"{total} link(s) rewritten in {len(rewritten)} file(s)"
           + (f": {', '.join(rewritten)}" if rewritten else ""))
     cmd_reindex(argparse.Namespace(check=False))
+    if split:
+        _print_mv_commit_plan(renames, rewritten)
     if old != new:
         _retag_hints(moved, old, new)
     return 0
@@ -3996,6 +4080,12 @@ def cmd_mv(args) -> int:
                 f"{', '.join(sorted(shared))} — fix them to the path form first "
                 f"(brain links shows them)")
 
+    split = False
+    if not adopting:
+        moving = next((p for p in _pages_at("worktree") if p.path.resolve() == src.resolve()), None)
+        if moving is not None and moving.has_fm:
+            split = _mv_n2_conflict(moving, [(old_ref, old_slug if new_slug != old_slug else None)],
+                                    [], f"brain mv {old_slug} {args.dest}")
     dst.parent.mkdir(parents=True, exist_ok=True)
     src.rename(dst)
     # Bare slug at bucket top level, path otherwise — path also when the stem
@@ -4016,14 +4106,7 @@ def cmd_mv(args) -> int:
         pats.append((re.compile(r"\[\[[ \t]*" + re.escape(old_slug) + r"[ \t]*([\]|#])"),
                      f"[[{new_ref}\\1"))
     rewritten, total = [], 0
-    for f in _store_md_files():
-        fr = rel(f)
-        if fr in ("AGENTS.md", "CLAUDE.md", "README.md") or fr.startswith("raw/"):
-            continue
-        try:
-            text = f.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
+    for f, fr, text in _rewritable_files():
         n = 0
         for pat, repl in pats:
             text, k = _sub_outside_verbatim(pat, repl, text)
@@ -4053,6 +4136,8 @@ def cmd_mv(args) -> int:
           + (f" ({total} link(s) rewritten in {len(rewritten)} file(s): "
              f"{', '.join(rewritten)})" if rewritten else " (no links to rewrite)"))
     cmd_reindex(argparse.Namespace(check=False))
+    if split:
+        _print_mv_commit_plan([(src, dst)], rewritten)
     if moved.has_fm and new_slug != old_slug:
         _retag_hints(moved, old_slug, new_slug)
     return 0
@@ -4562,15 +4647,148 @@ def _evidence_lines(text: str) -> list:
 
 def _staged_changes() -> dict:
     """{path: status letter} of the staged diff, renames shown as a delete and an
-    add (so a renamed page is judged at its new path)."""
+    add (so a renamed page is judged at its new path). A diff git cannot give
+    raises StagedTreeError: the rules that read it fail closed."""
     r = _git_store("diff", "--cached", "--name-status", "--no-renames")
-    out: dict = {}
     if r.state != "ok":
-        return out
+        raise StagedTreeError(_git_failure("diff --cached", r))
+    out: dict = {}
     for ln in r.stdout.splitlines():
         status, _, path = ln.partition("\t")
         if path:
             out[path] = status[:1]
+    return out
+
+
+def _staged_renames() -> dict:
+    """{old path: new path} of the renames git finds in the staged diff (`-M`),
+    so a page renamed in the commit is compared with what HEAD held at its old
+    path. StagedTreeError when git cannot say."""
+    r = _git_store("diff", "--cached", "--name-status", "-M")
+    if r.state != "ok":
+        raise StagedTreeError(_git_failure("diff --cached -M", r))
+    out: dict = {}
+    for ln in r.stdout.splitlines():
+        parts = ln.split("\t")
+        if len(parts) == 3 and parts[0].startswith("R"):
+            out[parts[1]] = parts[2]
+    return out
+
+
+def _n2_pairs(sens: dict, index: "_RefIndex", touched: set, changed: set) -> dict:
+    """N2's pairs: {person page path: {sensitive page paths}} for each sensitive
+    page in `touched` ({path: (page, kind)} in `sens`) and each page in
+    `changed` that it names in `with` or `subject`. A meeting page names nobody
+    itself, but its path carries the series' ID: it stands for the people its
+    series is `with`."""
+    named: dict = {}
+    for r, (pg, kind) in sens.items():
+        if r not in touched:
+            continue
+        owner = index.parent_of(pg) if kind == "meeting" else pg
+        for name in ("with", "subject"):
+            for ref in _ref_values(owner.fields.get(name) if owner is not None else None):
+                person = index.resolve(ref) if ref.strip() != "me" else None
+                if person is not None and rel(person.path) in changed:
+                    named.setdefault(rel(person.path), set()).add(r)
+    return named
+
+
+def _n2_message(named: dict) -> str:
+    pages_ = sorted({r for v in named.values() for r in v})
+    return (f"{', '.join(pages_)} and {', '.join(sorted(named))} are staged in one commit — "
+            f"commit them separately: together they tie the neutral ID to the person (after a "
+            f"`brain mv`, commit in the order it printed)")
+
+
+def _evidence_successors(changes: dict, by_rel: dict, index: "_RefIndex", errs: list) -> dict:
+    """Evidence is prepend-only, judged from HEAD: every evidence page HEAD
+    holds with lines, whose path this commit modifies or deletes, has a
+    successor in the staged tree that keeps those lines. The successor is the
+    page at the same path, else the page git finds it renamed to, else the one
+    evidence page added for the same subject: there the HEAD lines must be the
+    last lines, and {successor path: [(HEAD path, HEAD lines)]} is returned for
+    the caller to check. When the subject's lines went into an evidence page
+    that already existed (two pages for one subject, merged), each line must be
+    in one of the subject's pages; that is checked here. A page deleted, or
+    stripped of its `evidence` tag, while it has committed lines is an error
+    appended to `errs`."""
+    out: dict = {}
+    candidates = [(r, s) for r, s in sorted(changes.items()) if s in "DMT" and r.endswith(".md")]
+    if not candidates:
+        return out
+    renames = _staged_renames()
+    try:
+        head = _head_texts([r for r, _ in candidates])
+    except GitReadError as e:
+        errs.append(f"{', '.join(r for r, _ in candidates)}: cannot read the committed version, "
+                    f"so evidence cannot be checked as prepend-only: {e}")
+        return out
+    for r, _status in candidates:
+        old_text = head[r]
+        old_page = parse_page(brain_dir() / r, old_text)
+        if not old_page.has_fm or not has_tag(old_page, EVIDENCE_TAG):
+            continue
+        old = _evidence_lines(old_text)
+        if not old:
+            continue
+        succ = r if r in by_rel else renames.get(r) if renames.get(r) in by_rel else None
+        if succ is None:
+            key = _subject_key(old_page, index)
+            same = sorted(s for s, pg in by_rel.items()
+                          if has_tag(pg, EVIDENCE_TAG) and _subject_key(pg, index) == key)
+            if len(same) == 1 and changes.get(same[0]) == "A":
+                succ = same[0]
+            elif same:
+                have = {ln for s in same for ln in _evidence_lines(_staged_blob(s) or "")}
+                lost = [ln for ln in old if ln not in have]
+                if lost:
+                    errs.append(f"{r}: evidence is prepend-only — {len(lost)} committed line(s) "
+                                f"are in none of {', '.join(same)}: move every line, unchanged")
+                continue
+        if succ is None:
+            errs.append(f"{r}: an evidence page with committed lines is deleted (or is no longer "
+                        f"a page) — evidence is "
+                        f"prepend-only: restore it (`git restore --staged --worktree {r}`), or "
+                        f"move its lines into the subject's other evidence page")
+            continue
+        if not has_tag(by_rel[succ], EVIDENCE_TAG):
+            errs.append(f"{succ}: the `evidence` tag is dropped from a page with committed "
+                        f"evidence lines — evidence is prepend-only: put the tag back")
+            continue
+        out.setdefault(succ, []).append((r, old))
+    return out
+
+
+def _head_texts(relps: list) -> dict:
+    """{path: text} of each path as HEAD records it, from one `ls-tree` and one
+    `cat-file --batch` (through `_blobs`, the reader that decrypts). Raises
+    GitReadError when any of them cannot be read, is not in HEAD, or is still
+    ciphertext: a check that compares with HEAD never compares with nothing."""
+    if not relps:
+        return {}
+    r = _git_store("ls-tree", "-z", "HEAD", "--", *relps)
+    if r.state != "ok":
+        raise GitReadError(f"git ls-tree HEAD: {r.detail}")
+    oids = {}
+    for entry in r.stdout.split("\0"):
+        meta, _, path = entry.partition("\t")
+        parts = meta.split()
+        if path and len(parts) == 3 and parts[1] == "blob":
+            oids[path] = parts[2]
+    missing = [p for p in relps if p not in oids]
+    if missing:
+        raise GitReadError(f"not in HEAD: {', '.join(missing)}")
+    data = _blobs([(oids[p], p) for p in relps])
+    out = {}
+    for p in relps:
+        blob = data[oids[p]]
+        if blob.startswith(CRYPT_HEADER):
+            raise GitReadError(f"HEAD:{p} is still encrypted")
+        try:
+            out[p] = blob.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise GitReadError(f"HEAD:{p}: {e}") from e
     return out
 
 
@@ -4613,7 +4831,7 @@ def _v20_findings(pages: list, staged: bool) -> tuple:
     warns: list = []
     index = _RefIndex(pages)
     changes = _staged_changes() if staged else {}
-    touched = {p for p, s in changes.items() if s in "ACM"} if staged else None
+    touched = {p for p, s in changes.items() if s in "ACMT"} if staged else None
     by_rel = {rel(p.path): p for p in pages}
     sens = {r: (pg, k) for r, pg in sorted(by_rel.items())
             if (k := _sensitive_kind(pg, index))}
@@ -4625,24 +4843,11 @@ def _v20_findings(pages: list, staged: bool) -> tuple:
         if judged(r) and not _stem_is_neutral(pg, kind, index):
             errs.append(_n1_message(pg, index))
 
-    if staged and changes and _has_head():
-        named: dict = {}
-        for r, (pg, kind) in sens.items():
-            if r not in touched:
-                continue
-            # A meeting page names nobody itself, but its path carries the
-            # series' ID: it stands for the people its series is `with`.
-            owner = index.parent_of(pg) if kind == "meeting" else pg
-            for name in ("with", "subject"):
-                for ref in _ref_values(owner.fields.get(name) if owner is not None else None):
-                    person = index.resolve(ref) if ref.strip() != "me" else None
-                    if person is not None and rel(person.path) in changes:
-                        named.setdefault(rel(person.path), set()).add(r)
+    has_head = staged and bool(changes) and _has_head()
+    if has_head:
+        named = _n2_pairs(sens, index, touched, set(changes))
         if named:
-            pages_ = sorted({r for v in named.values() for r in v})
-            errs.append(f"{', '.join(pages_)} and {', '.join(sorted(named))} are staged in one "
-                        f"commit — commit them separately: together they tie the neutral ID to "
-                        f"the person")
+            errs.append(_n2_message(named))
 
     evidence = [(r, pg) for r, pg in by_rel.items() if has_tag(pg, EVIDENCE_TAG)]
     subjects: dict = {}
@@ -4652,29 +4857,28 @@ def _v20_findings(pages: list, staged: bool) -> tuple:
         if len(rs) > 1 and any(judged(r) for r in rs):
             errs.append(f"two evidence pages for the same subject: {', '.join(sorted(rs))} — "
                         f"keep one and move the lines of the other into it")
+    # Prepend-only starts from HEAD, not from the staged tree: a page renamed,
+    # deleted or stripped of its tag in this commit is still judged.
+    preds = _evidence_successors(changes, by_rel, index, errs) if has_head else {}
     for r, pg in evidence:
         if not judged(r):
             continue
         text = pg.path.read_text(encoding="utf-8") if not staged else (_staged_blob(r) or "")
         lines = _section_lines(text, "Evidence")
+        new = [ln for _, ln in lines]
         checked = lines
-        if staged and changes.get(r) == "M":
-            try:
-                old = _evidence_lines(_head_text(r))
-            except GitReadError as e:
-                errs.append(f"{r}: cannot read the committed version, so evidence cannot be "
-                            f"checked as prepend-only: {e}")
-                continue
-            new = [ln for _, ln in lines]
-            if old and new[len(new) - len(old):] != old:
-                errs.append(f"{r}: evidence is prepend-only — an existing line was edited, "
-                            f"removed or moved; new lines go on top (`brain evidence \"…\"`)")
+        for old_r, old in preds.get(r, []):
+            moved = f" (from {old_r})" if old_r != r else ""
+            if new[len(new) - len(old):] != old:
+                errs.append(f"{r}: evidence is prepend-only — an existing line{moved} was "
+                            f"edited, removed or moved; new lines go on top "
+                            f"(`brain evidence \"…\"`)")
                 kept = set(old)
-                checked = [(n, ln) for n, ln in lines if ln not in kept]
+                checked = [(n, ln) for n, ln in checked if ln not in kept]
             else:
                 # Only what this commit adds is judged for its form: a line
                 # already committed cannot be fixed in place (prepend-only).
-                checked = lines[: len(lines) - len(old)]
+                checked = checked[: len(checked) - len(old)]
         for lineno, ln in checked:
             if not _evidence_line_ok(ln):
                 errs.append(f"{r}:{lineno}: evidence line is not `{EVIDENCE_FORM}`: {ln.strip()!r}")
@@ -4922,7 +5126,9 @@ def _perf_collect(review: Page, pages: list, cfg: Config, index: _RefIndex) -> d
                     "milestones": _count_milestones(p.path.read_text(encoding="utf-8"))})
         names = {p["path"][: -len(".md")] for p in doc["pages"]}
         stems = {n.rsplit("/", 1)[-1]: n for n in names}
-        for ln in _recent_log(10_000):
+        # log.md holds only the newest entries (rotate-log moves the rest to
+        # log-archive/), and a review window runs for months: read both.
+        for ln in _recent_log(10_000) + _archived_log():
             m = re.match(r"^- (\d{4}-\d{2}-\d{2}) — (.*)$", ln)
             if not m or not _in_window(m.group(1), win):
                 continue
@@ -4930,6 +5136,7 @@ def _perf_collect(review: Page, pages: list, cfg: Config, index: _RefIndex) -> d
                 full = target if target in names else stems.get(target)
                 if full:
                     doc["log"].append({"date": m.group(1), "path": full + ".md", "text": m.group(2)})
+        doc["log"].sort(key=lambda e: e["date"], reverse=True)
     else:
         mine = _series_of_person(person, pages, index)
         for s in mine:
@@ -5139,6 +5346,20 @@ def _recent_log(limit: int) -> list:
     except (FileNotFoundError, UnicodeDecodeError, OSError):
         return []
     return [ln for ln in text.splitlines() if ln.startswith("- ")][:limit]
+
+
+def _archived_log() -> list:
+    """The entry lines of log-archive/*.md (what `rotate-log` moved out of
+    log.md), newest year first. An archive file that cannot be read is skipped,
+    as `_recent_log` skips an unreadable log.md."""
+    folder = brain_dir() / LOG_ARCHIVE
+    out: list = []
+    for f in sorted(folder.glob("*.md"), reverse=True) if folder.is_dir() else []:
+        try:
+            out += [ln for ln in f.read_text(encoding="utf-8").splitlines() if ln.startswith("- ")]
+        except (OSError, UnicodeDecodeError):
+            continue
+    return out
 
 
 def _log_dates() -> list:
@@ -7300,10 +7521,7 @@ def cmd_log(args) -> int:
         slug = slug_of(ref)
         hits = [ln for ln in _recent_log(10_000)
                 if f"[[{slug}]]" in ln or f"[[{rel(ref)[:-3]}]]" in ln]
-        for extra in (brain_dir() / "log-archive").glob("*.md") \
-                if (brain_dir() / "log-archive").is_dir() else []:
-            hits += [ln for ln in extra.read_text(encoding="utf-8").splitlines()
-                     if ln.startswith("- ") and f"[[{slug}]]" in ln]
+        hits += [ln for ln in _archived_log() if f"[[{slug}]]" in ln]
         print("\n".join(sorted(set(hits), reverse=True)) or f"(no log entries for {slug})")
         return 0
 

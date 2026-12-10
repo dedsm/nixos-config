@@ -509,27 +509,22 @@ class Meet(SeriesCase):
 
     def test_by_person_with_zero_one_and_two_series(self):
         self.person("sam-roe")
-        r = self.meet("sam-roe")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no active series", r.stderr)
+        day = {"BRAIN_TODAY": "2026-12-09"}
+        self.refused("meet", "sam-roe", says="no active series", extra=day)
         self.series("n-0000a2", "Second with Pat", ("pat-doe",))
-        r = self.meet("pat-doe")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("1:1 with Pat", r.stderr)
-        self.assertIn("Second with Pat", r.stderr)
+        r = self.refused("meet", "pat-doe", says=["1:1 with Pat", "Second with Pat"], extra=day)
         self.assertNotIn("Traceback", r.stderr)
 
     def test_a_group_series_is_not_a_one_to_one_for_its_members(self):
         self.person("sam-roe")
         self.series("n-0000a3", "Leads", ("pat-doe", "sam-roe"), cadence="2w")
-        self.assertEqual(self.meet("sam-roe").returncode, 1)
+        self.refused("meet", "sam-roe", says="no active series",
+                     extra={"BRAIN_TODAY": "2026-12-09"})
         self.ok_meet("n-0000a3")
 
     def test_an_archived_series_gets_no_meeting(self):
         self.series("n-0000a9", "Old", ("pat-doe",), status="archived")
-        r = self.meet("n-0000a9")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("archived", r.stderr)
+        self.refused("meet", "n-0000a9", says="archived", extra={"BRAIN_TODAY": "2026-12-09"})
 
     def test_the_promises_region_lists_both_directions_with_dates_and_uuids(self):
         self.config(OWED)
