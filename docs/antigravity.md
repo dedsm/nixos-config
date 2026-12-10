@@ -1,6 +1,6 @@
 # Google Antigravity
 
-Module: [`modules/home/antigravity/`](../modules/home/antigravity/) · toggle: `dedsm.antigravity.enable` (on in `users/david/nixos.nix`, not in `shared.nix` — this is Linux-only, see [Darwin](#darwin)), with per-component sub-toggles `dedsm.antigravity.hub.enable`, `.ide.enable`, `.cli.enable`, all on by default.
+Module: [`modules/home/antigravity/`](../modules/home/antigravity/) · toggle: `dedsm.antigravity.enable` (on in `users/david/shared.nix`, so both hosts; see [Darwin](#darwin)), with per-component sub-toggles `dedsm.antigravity.hub.enable`, `.ide.enable`, `.cli.enable`, all on by default.
 
 Antigravity 2.0 split the product into three separately-shipped artifacts, and this config installs all three:
 
@@ -28,8 +28,8 @@ If nixpkgs falls badly behind again, the input's package files can be `callPacka
 
 ## The IDE keyring flag
 
-On Linux the IDE stores credentials in the desktop keyring, and Electron's autodetection doesn't reliably find it outside a GNOME session, so it needs `--password-store=gnome-libsecret` (the same flag this config passes to VS Code). nixpkgs' IDE takes a `commandLineArgs` argument like every `buildVscode` package, so the module passes it through `.override`.
+On Linux (only; the module doesn't pass it on macOS) the IDE stores credentials in the desktop keyring, and Electron's autodetection doesn't reliably find it outside a GNOME session, so it needs `--password-store=gnome-libsecret` (the same flag this config passes to VS Code). nixpkgs' IDE takes a `commandLineArgs` argument like every `buildVscode` package, so the module passes it through `.override`.
 
 ## Darwin
 
-**Antigravity is not installed on macOS at all** — it isn't used there, so `dedsm.antigravity.enable` is set in `users/david/nixos.nix` rather than `shared.nix`. nixpkgs' three packages do support `aarch64-darwin` (the hub installs `Applications/Antigravity.app` plus a `bin/antigravity` wrapper), so moving the toggle into `shared.nix` should be enough if that ever changes, but it hasn't been tried.
+Installed on macOS too, from the same three nixpkgs packages (`aarch64-darwin`): the hub installs `Applications/Antigravity.app` plus a `bin/antigravity` wrapper. The only platform difference in the module is the IDE keyring flag above, which is passed on Linux only (macOS uses Keychain). Whether the apps run well on macOS has only been checked as far as the build, not in use.

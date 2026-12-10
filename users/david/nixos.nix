@@ -6,7 +6,6 @@
   dedsm = {
     dms.enable = true;
     linux-desktop.enable = true;
-    antigravity.enable = true;
   };
 
   services.kdeconnect = {

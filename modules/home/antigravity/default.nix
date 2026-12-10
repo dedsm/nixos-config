@@ -20,15 +20,19 @@ let
     };
 
   # All three components come from unstable, which tracks Google's releases
-  # closely enough. Linux only: the toggle is set in users/david/nixos.nix, as
-  # macOS doesn't use Antigravity; see docs/antigravity.md.
+  # closely enough, on both platforms; see docs/antigravity.md.
   #
-  # The IDE keeps credentials in the desktop keyring, and Electron's
-  # autodetection doesn't reliably find it outside a GNOME session.
+  # On Linux the IDE keeps credentials in the desktop keyring, and Electron's
+  # autodetection doesn't reliably find it outside a GNOME session. The flag
+  # is a libsecret one, so macOS (Keychain) gets the package as it is.
   # unfree (lib/pkgs.nix)
-  idePkg = pkgs.unstable.antigravity-ide.override {
-    commandLineArgs = "--password-store=gnome-libsecret";
-  };
+  idePkg =
+    if pkgs.stdenv.isLinux then
+      pkgs.unstable.antigravity-ide.override {
+        commandLineArgs = "--password-store=gnome-libsecret";
+      }
+    else
+      pkgs.unstable.antigravity-ide;
 
 in
 {

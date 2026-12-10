@@ -15,6 +15,8 @@
     direnv.enable = true;
     ssh.enable = true;
     gh.enable = true;
+    # Hub, IDE and agy CLI (docs/antigravity.md).
+    antigravity.enable = true;
 
     # Plugins shared by the coding-agent harnesses, per harness. Each flag
     # only takes effect where that harness's own module is enabled (all
