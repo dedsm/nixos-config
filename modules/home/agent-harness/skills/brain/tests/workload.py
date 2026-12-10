@@ -111,8 +111,8 @@ class WorkloadCase(SandboxCase):
         return json.loads(r.stdout)
 
     def keys(self, doc, *, drop=("clock",)):
-        """The sorted token keys of a day/health document, `clock` dropped (the
-        activity clock is degraded until it is built)."""
+        """The sorted token keys of a day/health document, `clock` dropped (a
+        fast-tier store has no git, so its activity clock is degraded)."""
         return sorted(t["key"] for t in doc["tokens"] if t["key"] not in drop)
 
     def inproc(self, *args, clock_ok=False, extra=None, setup=None):
@@ -125,7 +125,7 @@ class WorkloadCase(SandboxCase):
         with mock.patch.dict(os.environ, env, clear=True):
             b = load_brain()
             if clock_ok:
-                def activity(pages, cfg, as_of):
+                def activity(pages, cfg, as_of, **kw):
                     dates = {b.rel(p.path): (str(p.fields.get("updated")), "test")
                              for p in pages}
                     return b.Activity("ok", None, dates)

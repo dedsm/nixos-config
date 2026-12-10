@@ -638,8 +638,8 @@ class QuietUsesTheThresholds(SandboxCase):
             status = "blocked" if slug == "p-blocked" else "active"
             (self.store / "projects" / f"{slug}.md").write_text(
                 f"---\ntitle: {slug}\nkind: project\nstatus: {status}\nowner: me\n"
-                f"created: 2026-11-01\nupdated: 2026-11-24\nverified: 2026-11-24\n"
-                f"started: 2026-11-01\n{extra}---\n\n# x\n", encoding="utf-8")   # 15 days quiet
+                f"created: 2026-11-24\nupdated: 2026-11-24\nverified: 2026-11-24\n"
+                f"started: 2026-11-24\n{extra}---\n\n# x\n", encoding="utf-8")   # 15 days quiet
         (self.store / "brain.toml").write_text("[quiet]\nfocus = 10\nordinary = 20\n",
                                                encoding="utf-8")
 
@@ -668,8 +668,8 @@ class QuietUsesTheThresholds(SandboxCase):
     def test_goal_stall_threshold_is_configurable(self):
         for slug, kind in (("g1", "goal"),):
             (self.store / "goals" / f"{slug}.md").write_text(
-                f"---\ntitle: {slug}\nkind: {kind}\nstatus: active\nowner: me\ncreated: 2026-11-01\n"
-                f"updated: 2026-11-24\nverified: 2026-11-24\nstarted: 2026-11-01\ndue: 2026-12-31\n"
+                f"---\ntitle: {slug}\nkind: {kind}\nstatus: active\nowner: me\ncreated: 2026-11-24\n"
+                f"updated: 2026-11-24\nverified: 2026-11-24\nstarted: 2026-11-24\ndue: 2026-12-31\n"
                 f"---\n\n# x\n", encoding="utf-8")
         for stall, flagged in ((14, True), (30, False)):
             (self.store / "brain.toml").write_text(f"[quiet]\ngoal_stall = {stall}\n",

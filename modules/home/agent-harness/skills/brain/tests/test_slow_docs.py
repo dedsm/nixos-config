@@ -40,6 +40,13 @@ class BrainSkillDoc(unittest.TestCase):
                      "--hook", "--notify", "--class"):
             self.assertIn(name, self.text, name)
 
+    def test_the_activity_clock_is_described(self):
+        for name in ("brain activity --warm", "`Brain-Mechanical: true`", "author date",
+                     ".git/brain/activity-v", "`ACTIVITY_BUDGET`", "degraded", "brain config --page"):
+            self.assertIn(name, self.text, name)
+        self.assertNotIn("⚠ Nd", self.text)
+        self.assertNotRegex(self.text, r"[Ss]taleness is judged on `verified`")
+
     def test_the_shape_tags_are_named(self):
         for tag in ("series", "perf-review", "evidence"):
             self.assertIn(f"`{tag}`", self.text, tag)

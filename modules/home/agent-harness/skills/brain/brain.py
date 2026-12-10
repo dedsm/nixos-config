@@ -11,8 +11,9 @@ Subcommands:
             + PERSONAL.md (exits non-zero on errors; --staged gates what a commit adds)
   reindex   regenerate index.md's generated region and the people/orgs
             directories' generated "Where they appear" column from the pages
-  q         structured query over frontmatter (status/overdue/stale/tag/kind,
-            --due-within N, --under PAGE for everything below a page through `parent`)
+  q         structured query over frontmatter (status/overdue/tag/kind, --stale N on
+            the activity clock, --due-within N, --under PAGE for everything below a
+            page through `parent`)
   links     lint internal links (broken/ambiguous wikilinks are errors, relative
             markdown paths warn); --to PAGE lists the pages linking to PAGE
   mv        move/rename a page and rewrite [[references]] across the store
@@ -25,7 +26,9 @@ Subcommands:
   unset     remove one optional frontmatter field (never a required one)
   tag       add and remove tags: brain tag PAGE +a -b
   config    the effective settings (brain.toml, local.toml) and where each comes
-            from; --page for one page's resolution chain, --check to validate
+            from; --page for one page's resolution chain and activity, --check to validate
+  activity  each page's last activity (a body or status change, or a log line naming
+            it; never a stamp) and its evidence; --warm builds the cache in full
   done      mark a page done (status=done, finished=today)
   normalize repair-on-drift: canonicalise status/kind/tags in place
   capture   append a timestamped entry to raw/inbox.md (or a raw file from stdin)
@@ -51,7 +54,7 @@ Subcommands:
   hook      what git's hooks run: `brain hook pre-commit | post-commit`
   init      scaffold a store from the template (never commits)
 
-The commit hooks (pre-commit gate + post-commit auto-push) are shims written by
+The commit hooks (pre-commit gate + post-commit auto-push and activity warm) are shims written by
 `brain hooks --install`, each calling `brain hook <name>`: the logic lives here, and
 the nixos-config activation re-installs the shims on every rebuild so they name the
 current CLI.
@@ -80,6 +83,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -291,6 +295,10 @@ GEN_END = "<!-- END generated -->"
 # index's own marker fits it. The state lint and the milestone reader skip regions (their
 # text is the CLI's, not the author's); the link lint still reads them.
 GEN_REGION_RE = re.compile(r"<!-- BEGIN generated:[^\n]*?-->.*?<!-- END generated -->", re.DOTALL)
+# The activity clock (see "The activity clock" below): its rule version, which
+# names its cache file, and the seconds `day`, `health` and the hooks give it.
+ACTIVITY_ALGO = 2          # bump when a rule changes: older caches are then ignored
+ACTIVITY_BUDGET = 2.0
 
 
 # --------------------------------------------------------------------------
@@ -462,29 +470,42 @@ def _tool(name: str) -> str:
 
 
 def _run(cmd: list, timeout: float | None = None, *, input_text: str | None = None,
-         env: dict | None = None) -> RunResult:
+         env: dict | None = None, binary: bool = False, input_bytes: bytes | None = None,
+         detach: bool = False) -> RunResult:
     """The one subprocess call in the CLI (a test enforces it). A timeout is
     reported as `timeout`, never as empty output. Every git verb that records
     a commit passes here, so this is where the test clock is refused. A bare
-    `git` or `dstask` runs the tool `_tool` resolves."""
+    `git` or `dstask` runs the tool `_tool` resolves. `binary` passes
+    `input_bytes` and returns stdout as bytes (the clock's blob and history
+    reads); `detach` starts the command in its own session with no pipes and
+    returns at once (the post-commit hook's background warm)."""
     if _git_verb(cmd) in GIT_COMMIT_VERBS:
         _refuse_test_clock()
     if cmd and cmd[0] in _BAKED_TOOLS:
         cmd = [_tool(cmd[0]), *cmd[1:]]
+    if detach:
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+        except OSError as e:
+            return RunResult("unavailable", "", f"{cmd[0]}: {e.strerror or e}")
+        return RunResult("ok", "", "")
+    empty = b"" if binary else ""
     try:
-        p = subprocess.run(cmd, input=input_text, capture_output=True, text=True,
-                           timeout=timeout, env=env)
+        p = subprocess.run(cmd, input=input_bytes if binary else input_text,
+                           capture_output=True, text=not binary, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
-        return RunResult("timeout", "", f"{cmd[0]}: timed out after {timeout}s")
+        return RunResult("timeout", empty, f"{cmd[0]}: timed out after {timeout}s")
     except (FileNotFoundError, NotADirectoryError):
-        return RunResult("unavailable", "", f"{cmd[0]}: not found")
+        return RunResult("unavailable", empty, f"{cmd[0]}: not found")
     except OSError as e:
-        return RunResult("unavailable", "", f"{cmd[0]}: {e.strerror or e}")
+        return RunResult("unavailable", empty, f"{cmd[0]}: {e.strerror or e}")
+    stderr = p.stderr.decode("utf-8", "replace") if binary else p.stderr
     if p.returncode == 0:
-        return RunResult("ok", p.stdout, "", 0, p.stderr)
-    first = next((ln.strip() for ln in p.stderr.splitlines() if ln.strip()), "")
+        return RunResult("ok", p.stdout, "", 0, stderr)
+    first = next((ln.strip() for ln in stderr.splitlines() if ln.strip()), "")
     return RunResult("unavailable", p.stdout, first or f"{cmd[0]}: exit {p.returncode}",
-                     p.returncode, p.stderr)
+                     p.returncode, stderr)
 
 
 def is_valid_date(value: str) -> bool:
@@ -664,10 +685,6 @@ MACHINE_KEYS = frozenset(k.key for k in CONFIG_KEYS if k.key.startswith("notify.
 BRAIN_TOML = "brain.toml"
 PERSONAL_FILE = "PERSONAL.md"
 PERSONAL_MAX_BYTES = 8 * 1024
-# The default quiet threshold for the one place that must not depend on the
-# store's config: index.md is committed and generated, so it is identical on
-# every machine whatever brain.toml says.
-STALE_DAYS = CONFIG_BY_KEY["quiet.ordinary"].default
 
 
 def _toml_type(v) -> str:
@@ -2590,13 +2607,10 @@ def _index_line(page: Page, indent: int = 0,
     att = f.get("attention")
     mark = f" · `{att}`" if att else ""
     summary = f.get("summary") or f.get("title") or page.slug
-    stale = ""
-    if f.get("status") in LIVE_STATUSES and f.get("kind") in WORK_KINDS:
-        d = days_since(f.get("verified") or f.get("updated") or "")
-        if d is not None and d > STALE_DAYS:
-            stale = f"  ⚠ {d}d"
+    # No quiet marker: index.md is committed, so it must not depend on the date
+    # or the config (quiet is `brain day`'s and `brain review`'s to say).
     pad = "  " * indent
-    return f"{pad}- [[{page_ref(page, ambiguous)}]] — `{status}`{mark} — {summary}{stale}"
+    return f"{pad}- [[{page_ref(page, ambiguous)}]] — `{status}`{mark} — {summary}"
 
 
 def cmd_reindex(args) -> int:
@@ -2816,12 +2830,42 @@ def is_live_work(page: Page) -> bool:
     return f.get("kind") in WORK_KINDS and f.get("status") in LIVE_STATUSES
 
 
+def _stale_paths(days: int, include_all: bool) -> set:
+    """`q --stale DAYS`: the pages quiet for more than DAYS by the activity
+    clock, the flag standing in for every threshold. Live work only, unless
+    `include_all`; a live goal matches when it stalls by DAYS (it and every
+    live child), the way goals are judged everywhere."""
+    cfg = _config_or_defaults()
+    pages = []
+    for path in all_pages():
+        try:
+            pg = parse_page(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if pg.has_fm:
+            pages.append(pg)
+    as_of = _today()
+    act = _activity(pages, cfg, as_of, budget=None)
+    warning = _clock_warning(act)
+    if warning:
+        print(warning, file=sys.stderr)
+    qctx = {"activity": act, "pages": pages, "index": _RefIndex(pages), "flag": days,
+            "stall_flag": days, "as_of": as_of}
+    out = set()
+    for p in pages:
+        if is_live_work(p):
+            if _quiet(p, cfg, as_of, qctx).over:
+                out.add(p.path)
+        elif include_all:
+            eff = _effective_activity(p, act, pages)
+            if eff and (as_of - datetime.date.fromisoformat(eff[0])).days > days:
+                out.add(p.path)
+    return out
+
+
 def cmd_query(args) -> int:
     now = today()
-    stale_before = None
-    if args.stale is not None:
-        cutoff = datetime.date.fromisoformat(now) - datetime.timedelta(days=args.stale)
-        stale_before = cutoff.isoformat()
+    stale = _stale_paths(args.stale, args.all) if args.stale is not None else None
 
     near: dict = {}
     limit = (_today() + datetime.timedelta(days=args.due_within)).isoformat() \
@@ -2875,15 +2919,11 @@ def cmd_query(args) -> int:
             d = days_since(f.get("verified") or "")
             if d is not None and d <= args.unverified:
                 continue
-        if stale_before is not None:
-            # Staleness only means something for live work. Without this a
-            # `done` page and a people directory dominate the results, which is
-            # how --stale came to return 2/3 noise.
-            if not (args.all or is_live_work(page)):
-                continue
-            upd = f.get("updated")
-            if not (upd and is_valid_date(str(upd)) and upd < stale_before):
-                continue
+        # Staleness only means something for live work (unless --all). Without
+        # that a `done` page and a people directory dominate the results, which
+        # is how --stale came to return 2/3 noise.
+        if stale is not None and page.path not in stale:
+            continue
         rows.append(page)
 
     rows.sort(key=lambda p: (near.get(p.path) or p.fields.get("due") or "9999-99-99", p.slug))
@@ -3821,13 +3861,6 @@ def _page_lines(page: Page) -> int:
         return 0
 
 
-def _quiet_days(p: Page) -> int | None:
-    # `verified` is the real signal — when the page's claims were last
-    # checked against reality. `updated` moves on a typo fix, so it is only
-    # the fallback for pages that have never been verified.
-    return days_since(p.fields.get("verified") or p.fields.get("updated") or "")
-
-
 _CHECKBOX_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\]", re.M)
 
 
@@ -3991,28 +4024,26 @@ def _descendants(root, pages: list) -> list:
     return out
 
 
-def _goal_rollup(pages: list, stall_days: int) -> list:
+def _goal_rollup(pages: list, cfg: Config, qctx: dict) -> list:
     """The goals layer, derived entirely at read time. Per live quarter goal (a
     half- or year-horizon goal is planned beyond the quarter: it has its own
     `day` section, and is never orphaned or stalled): its live
     children (WORK_KINDS pages whose `parent` names it), milestone counts and
     the two week-plan flags — ORPHANED (no live child to move it) and STALLED
-    (the goal and every live child quiet beyond `quiet.goal_stall` days; one
-    touched page anywhere in the tree clears it)."""
-    live = [p for p in pages if p.fields.get("status") in LIVE_STATUSES]
+    (the goal and every live child without activity for more than
+    `quiet.goal_stall` days; activity anywhere among them clears it)."""
     out = []
-    for g in (p for p in live if p.fields.get("kind") == "goal" and _horizon_of(p) == "quarter"):
-        children = [c for c in live
-                    if c is not g and c.fields.get("kind") in WORK_KINDS
-                    and _parent_match(c, g)]
-        # A page without a usable date can't vouch for movement, so it counts
-        # as untouched rather than shielding the goal from the flag.
-        stalled = all((q := _quiet_days(p)) is None or q > stall_days
-                      for p in [g, *children])
+    for g in pages:
+        if g.fields.get("kind") != "goal" or g.fields.get("status") not in LIVE_STATUSES \
+                or _horizon_of(g) != "quarter":
+            continue
+        children = _live_children(g, pages)
+        q = _quiet(g, cfg, qctx["as_of"], qctx)
         out.append({
-            "page": g, "children": children, "quiet": _quiet_days(g),
+            "page": g, "children": children, "quiet": q.days,
+            "child_quiet": [_quiet(c, cfg, qctx["as_of"], qctx).days for c in children],
             "milestones": _milestones(g),
-            "orphaned": not children, "stalled": stalled,
+            "orphaned": not children, "stalled": q.over,
         })
     return out
 
@@ -4023,8 +4054,8 @@ def _goal_json(g: dict) -> dict:
         page_json(g["page"]), quiet_days=g["quiet"],
         milestones=None if ms is None else {"done": ms[0], "total": ms[1]},
         orphaned=g["orphaned"], stalled=g["stalled"],
-        children=[dict(page_json(c), quiet_days=_quiet_days(c))
-                  for c in g["children"]])
+        children=[dict(page_json(c), quiet_days=q)
+                  for c, q in zip(g["children"], g["child_quiet"])])
 
 
 def _raw_digests(pages: list) -> tuple:
@@ -4055,7 +4086,8 @@ def _raw_digests(pages: list) -> tuple:
     return undigested, drifted
 
 
-def _collect(stale_flag: int | None, cfg: Config) -> dict:
+def _collect(stale_flag: int | None, cfg: Config,
+             clock_budget: float | None = ACTIVITY_BUDGET) -> dict:
     # One unreadable file (a non-UTF-8 export dropped into resources/, say)
     # must not take review/health down with a traceback: health runs
     # unattended, and a crash there silently blanks ALL vitals. The gate
@@ -4072,29 +4104,35 @@ def _collect(stale_flag: int | None, cfg: Config) -> dict:
     live = [p for p in pages if is_live_work(p)]
     undigested, drifted = _raw_digests(pages)
     index = _RefIndex(pages)
-    act = _activity(pages, cfg, _today())
-    quiet, thresholds = [], {}
+    as_of = _today()
+    act = _activity(pages, cfg, as_of, budget=clock_budget)
+    # The goal stall answers to `quiet.goal_stall` alone (only `q --stale` gives
+    # it a flag); `--stale` overrides every other page's `quiet_days`.
+    qctx = {"activity": act, "pages": pages, "index": index, "flag": stale_flag,
+            "as_of": as_of}
+    quiet, thresholds, quiet_days = [], {}, {}
     for p in live:
+        q = _quiet(p, cfg, as_of, qctx)
+        quiet_days[rel(p.path)] = q.days
         if p.fields.get("kind") == "goal":
             continue                      # a goal is stalled or orphaned, never quiet
-        thr = _resolve_field(p, "quiet_days", cfg, index, flag=stale_flag)
-        thresholds[rel(p.path)] = thr
-        q = _activity_days(p, act)
-        if q is not None and not thr.never and q > thr.value:
-            quiet.append((p, q))
+        thresholds[rel(p.path)] = q.threshold
+        if q.over:
+            quiet.append((p, q.days))
     grace = cfg["verify.grace_days"]
 
     return {
         "undigested": undigested,
         "digest_drift": drifted,
         "focus_pointer": _read_focus(),
-        "goals": _goal_rollup(pages, cfg["quiet.goal_stall"]),
+        "goals": _goal_rollup(pages, cfg, qctx),
         "focus": [p for p in live if p.fields.get("attention") == "focus"],
         "working": [p for p in live if not p.fields.get("attention")],
         "tracking": [p for p in live if p.fields.get("attention") == "tracking"],
         "blocked": [p for p in pages if p.fields.get("status") == "blocked"],
         "quiet": sorted(quiet, key=lambda t: -t[1]),
         "thresholds": thresholds,
+        "quiet_days": quiet_days,
         "activity": act,
         # Never verified, and at least `verify.grace_days` old (0 = at once).
         "unverified": [p for p in live if not p.fields.get("verified")
@@ -4109,37 +4147,623 @@ def _collect(stale_flag: int | None, cfg: Config) -> dict:
 
 
 # --------------------------------------------------------------------------
-# The state: one pass over pages, dates, limits, dstask and activity (design M4)
+# The activity clock (design M6)
 #
-# `_state` is what `day`, `health` and the SessionStart hook read, so they cannot
-# disagree. It never writes, and it never fetches unless asked to.
+# "Quiet" means nobody did anything with a page, and a stamp ritual must not
+# reset that: setting `verified`, `next` or `due` is bookkeeping, not work. A
+# page's activity is the newest of (a) a commit that changed a body line
+# outside the generated regions, or its `status:` line; (b) the same change,
+# uncommitted (dated today); (c) a log line naming the page, added by a commit
+# that did not change only the page's frontmatter; (d) its `created` date.
+# Dates are author dates (`%as`): the post-commit rebase rewrites committer
+# dates. Mechanical commits (subject `brain sync:` or the Brain-Mechanical
+# trailer) and merge commits do not count; the merged commits do.
+#
+# One path-limited `git log --raw` pass gives the changed paths and blob ids;
+# the contents come from one `cat-file --batch` (`_blobs`), and the diff, the
+# frontmatter extents and rename pairing are done here, never by git: an
+# encrypted rename with edits is invisible to git's own rename detection.
+# The result is cached in `.git/brain/activity-v<ALGO>.json`, keyed by HEAD
+# and the paths the history read covers: paths, dates and object ids only,
+# never page text.
 # --------------------------------------------------------------------------
+
+PAGE_BUCKETS = tuple(REQUIRED_BUCKETS + OPTIONAL_BUCKETS)
+LOG_ARCHIVE = "log-archive"
+MECHANICAL_SUBJECT = "brain sync:"
+_CLOCK_CHUNK = 200         # commits whose blobs are read in one batch
+# Every path the history read covers. The cache records it, so a bucket added
+# later is a full rebuild, not a cache that never read that bucket's history.
+_CLOCK_PATHS = (*PAGE_BUCKETS, "log.md", LOG_ARCHIVE)
+_LOG_FORMAT = "%x01%H%x00%as%x00%(trailers:key=Brain-Mechanical,valueonly,separator=%x2C)%x00%s%x00"
+_RAW_RE = re.compile(rb":(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([A-Z])\d*\0([^\0]*)\0")
+_LINK_BLANK_RE = re.compile(r"\[\[[^\]\n]*\]\]")
+_WS_RE = re.compile(r"\s+")
+_NULL_ID = re.compile(r"^0+$")
+
+
+class GitReadError(Exception):
+    """A git read the clock depends on failed (a missing object, a git error)."""
+
+
+class _Overrun(Exception):
+    """The clock's time budget ran out."""
+
 
 class Activity(NamedTuple):
     """What the activity clock found: `ok` or `degraded` (with why), and the date
-    of each page's last activity as {store-relative path: (YYYY-MM-DD, evidence)}."""
+    of each page's last activity as {store-relative path: (YYYY-MM-DD, evidence)}.
+    Degraded, the dates are each page's `created` only."""
     state: str
     detail: str | None
     dates: dict
 
 
-def _activity(pages: list, cfg: Config, as_of) -> Activity:
-    """The activity clock's seam. Until the clock is built the source is
-    degraded, so quiet falls back to `verified`/`updated` and the balance stays
-    empty; the `clock` token says so."""
-    return Activity("degraded", "activity clock not built", {})
+def _is_page_path(p: str) -> bool:
+    return p.endswith(".md") and "/" in p and p.split("/", 1)[0] in PAGE_BUCKETS
 
 
-def _activity_days(page: Page, act: Activity) -> int | None:
-    """Days since `page` last saw activity: the clock's date when it has one,
-    else the `verified`/`updated` fallback."""
-    hit = act.dates.get(rel(page.path)) if act.state == "ok" else None
-    if hit:
-        d = days_since(hit[0])
-        if d is not None:
-            return d
-    return _quiet_days(page)
+def _is_log_path(p: str) -> bool:
+    return p == "log.md" or (p.startswith(LOG_ARCHIVE + "/") and p.endswith(".md"))
 
+
+def _fold(line: str) -> str:
+    """A line with every wikilink blanked to `[[]]` and all whitespace removed:
+    what is left is what a person wrote. Two lines equal after folding differ
+    only by a link rewrite (`brain mv`) or whitespace."""
+    return _WS_RE.sub("", _LINK_BLANK_RE.sub("[[]]", line))
+
+
+def _decode(b) -> str | None:
+    if b is None:
+        return None
+    text = b.decode("utf-8", "replace") if isinstance(b, bytes) else b
+    return text.replace("\r\n", "\n")
+
+
+def _substance(text: str | None) -> tuple:
+    """(status, folded body lines) of a page's text: the parts whose change is
+    activity. Generated regions are blanked, empty lines dropped, CRLF read as
+    LF. A page without a closing `---` is all body (parse_page's reading)."""
+    text = _decode(text)
+    if text is None:
+        return (None, ())
+    page = parse_page(Path("<clock>"), text)
+    status = page.fields.get("status") if page.has_fm else None
+    body = _blank_generated(page.body if page.has_fm else text)
+    lines = tuple(f for ln in body.split("\n") if (f := _fold(ln)))
+    return (None if status is None else str(status), lines)
+
+
+def _raw_body(text: str | None) -> str | None:
+    """A page's body as written (CRLF read as LF), for telling a change confined
+    to the frontmatter from a body change that is not substantive (a link
+    rewrite, whitespace)."""
+    text = _decode(text)
+    return None if text is None else parse_page(Path("<clock>"), text).body
+
+
+def _substantive(old: str | None, new: str | None) -> bool:
+    """Whether going from `old` to `new` (None: absent) is activity on the page."""
+    return _substance(old) != _substance(new)
+
+
+def _log_diff(old: str | None, new: str | None) -> tuple:
+    """(removed, added) going from one log file's `old` to its `new` (None:
+    absent): the folded non-blank lines the change removes, and the
+    (folded, raw) non-blank lines it adds, by a diff of the folded lines."""
+    a_raw = (_decode(old) or "").split("\n")
+    b_raw = (_decode(new) or "").split("\n")
+    a, b = [_fold(x) for x in a_raw], [_fold(x) for x in b_raw]
+    removed, added = [], []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag in ("delete", "replace"):
+            removed.extend(x for x in a[i1:i2] if x)
+        if tag in ("insert", "replace"):
+            added.extend((b[j], b_raw[j]) for j in range(j1, j2) if b[j])
+    return removed, added
+
+
+def _log_net(changes) -> list:
+    """The raw lines a commit adds to its log files, `changes` being every
+    (old, new) log-file pair it touches (None: absent). Compared folded, so a
+    whitespace reflow or a link rewrite adds nothing; and the lines the commit
+    removes from any of them are pooled first, so a line moved within a file
+    or between files (a rotation from log.md into log-archive/, by any commit
+    message) is not new."""
+    diffs = [_log_diff(old, new) for old, new in changes]
+    pool: dict = {}
+    for removed, _ in diffs:
+        for x in removed:
+            pool[x] = pool.get(x, 0) + 1
+    out = []
+    for _, added in diffs:
+        for folded, raw in added:
+            if pool.get(folded):
+                pool[folded] -= 1
+                continue
+            out.append(raw)
+    return out
+
+
+def _log_added(old: str | None, new: str | None) -> list:
+    """The non-blank lines `new` adds to one log file over `old` (`_log_net`
+    for a single file)."""
+    return _log_net([(old, new)])
+
+
+def _stem_index(paths) -> dict:
+    stems: dict = {}
+    for p in paths:
+        stems.setdefault(Path(p).stem, []).append(p)
+    return stems
+
+
+def _log_targets(line: str, pages, stems: dict | None = None) -> set:
+    """The page paths a log line names, resolved like the linter: a path form
+    must exist, a bare stem must name exactly one page (an ambiguous stem names
+    none). `[[x|label]]` and `[[x#heading]]` name x."""
+    if stems is None:
+        stems = _stem_index(pages)
+    out = set()
+    for m in WIKILINK_RE.finditer(line):
+        target = m.group(1).strip()
+        if "/" in target:
+            p = target.removesuffix(".md") + ".md"
+            if p in pages:
+                out.add(p)
+        else:
+            hits = stems.get(target, [])
+            if len(hits) == 1:
+                out.add(hits[0])
+    return out
+
+
+def _pair_renames(dels: list, adds: list, texts: dict) -> list:
+    """Pair a commit's deleted and added pages into renames, the same way for
+    plaintext and encrypted pages: equal blob ids first, then by the `difflib`
+    ratio of their lines (>= 0.5, git's default similarity), greedily from the
+    highest, ties by path. `dels` and `adds` are (path, blob id); `texts` maps
+    blob ids to text. Returns (old path, new path) pairs."""
+    dels, adds = sorted(dels), sorted(adds)
+    used_d, used_a, pairs = set(), set(), []
+    by_id: dict = {}
+    for path, oid in dels:
+        by_id.setdefault(oid, []).append(path)
+    for apath, aid in adds:
+        for dpath in by_id.get(aid, []):
+            if dpath not in used_d:
+                used_d.add(dpath)
+                used_a.add(apath)
+                pairs.append((dpath, apath))
+                break
+    rest_d = [(p, i) for p, i in dels if p not in used_d]
+    rest_a = [(p, i) for p, i in adds if p not in used_a]
+    if not rest_d or not rest_a:
+        return pairs
+    lines = {oid: (_decode(texts.get(oid)) or "").split("\n") for _, oid in rest_d + rest_a}
+    scored = []
+    for dpath, did in rest_d:
+        for apath, aid in rest_a:
+            sm = difflib.SequenceMatcher(None, lines[did], lines[aid], autojunk=False)
+            if sm.real_quick_ratio() < 0.5 or sm.quick_ratio() < 0.5:
+                continue
+            r = sm.ratio()
+            if r >= 0.5:
+                scored.append((-r, dpath, apath))
+    for _, dpath, apath in sorted(scored):
+        if dpath in used_d or apath in used_a:
+            continue
+        used_d.add(dpath)
+        used_a.add(apath)
+        pairs.append((dpath, apath))
+    return pairs
+
+
+def _remaining(deadline: float | None) -> float | None:
+    if deadline is None:
+        return None
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise _Overrun()
+    return left
+
+
+def _clock_git(args: list, deadline: float | None, *, binary: bool = False,
+               input_bytes: bytes | None = None) -> RunResult:
+    # The clock runs detached after every commit and in the day/session hooks,
+    # so none of its reads may take index.lock (a concurrent `git add` would
+    # fail): every read passes --no-optional-locks, and the working-tree read is
+    # the plumbing `diff-index`, never the `diff` porcelain, which refreshes a
+    # stat-dirty index under index.lock whatever that flag says.
+    r = _run(["git", "--no-optional-locks", "-C", str(brain_dir()), *args], _remaining(deadline),
+             binary=binary, input_bytes=input_bytes)
+    if r.state == "timeout":
+        raise _Overrun()
+    return r
+
+
+def _blobs(pairs, deadline: float | None = None) -> dict:
+    """{blob id: bytes} for (blob id, path) pairs, in first-seen order, from one
+    raw `git cat-file --batch`. The path rides along for the decrypting read the
+    encryption work adds. Fails closed: a missing object or a git error raises
+    GitReadError, never a short answer."""
+    ids = list(dict.fromkeys(oid for oid, _ in pairs))
+    if not ids:
+        return {}
+    r = _clock_git(["cat-file", "--batch"], deadline, binary=True,
+                   input_bytes=("\n".join(ids) + "\n").encode("ascii"))
+    if r.state != "ok":
+        raise GitReadError(f"git cat-file: {r.detail}")
+    data, pos, out = r.stdout, 0, {}
+    for oid in ids:
+        nl = data.find(b"\n", pos)
+        if nl == -1:
+            raise GitReadError(f"git cat-file: output ends before {oid}")
+        header = data[pos:nl].decode("ascii", "replace").split()
+        if len(header) != 3 or header[0] != oid or header[1] != "blob":
+            raise GitReadError(f"git cat-file: {oid}: {' '.join(header[1:]) or 'no answer'}")
+        size = int(header[2])
+        out[oid] = data[nl + 1:nl + 1 + size]
+        pos = nl + 1 + size + 1
+    return out
+
+
+class _Commit(NamedTuple):
+    sha: str
+    date: str
+    mechanical: bool
+    changes: list           # (status, old id, new id, path)
+
+
+def _parse_raw(chunk: bytes) -> list:
+    out = []
+    for m in _RAW_RE.finditer(chunk):
+        mode_old, mode_new = m.group(1), m.group(2)
+        # Regular files only: a symlink or a submodule is not a page.
+        if mode_old not in (b"000000", b"100644", b"100755") \
+                or mode_new not in (b"000000", b"100644", b"100755"):
+            continue
+        status = m.group(5).decode()
+        out.append(("M" if status == "T" else status, m.group(3).decode(), m.group(4).decode(),
+                    m.group(6).decode("utf-8", "surrogateescape")))
+    return out
+
+
+def _clock_log(since: str | None, deadline: float | None) -> list:
+    """The non-merge commits after `since` up to HEAD (all of them when None),
+    oldest first, each with its changes to pages and log files."""
+    rng = f"{since}..HEAD" if since else "HEAD"
+    r = _clock_git(["log", "--no-merges", "--full-history", "--raw", "-z", "--no-renames",
+                    "--abbrev=40", "--reverse", "--topo-order", f"--format={_LOG_FORMAT}", rng,
+                    "--", *_CLOCK_PATHS], deadline, binary=True)
+    if r.state != "ok":
+        raise GitReadError(f"git log: {r.detail}")
+    commits = []
+    for rec in r.stdout.split(b"\x01")[1:]:
+        parts = rec.split(b"\0", 4)
+        if len(parts) < 5:
+            raise GitReadError("git log: unreadable record")
+        sha, date, trailer, subject, rest = (x.decode("utf-8", "replace") if i < 4 else x
+                                             for i, x in enumerate(parts))
+        mech = _is_mechanical(subject, trailer)
+        commits.append(_Commit(sha, date, mech, _parse_raw(rest)))
+    return commits
+
+
+def _is_mechanical(subject: str, trailers: str) -> bool:
+    """A `brain sync:` subject, or a `Brain-Mechanical` trailer whose value is
+    exactly `true` (`trailers` being every such value, comma-separated)."""
+    return subject.startswith(MECHANICAL_SUBJECT) or any(
+        v.strip().lower() == "true" for v in trailers.split(","))
+
+
+def _bump(dates: dict, path: str, date: str, kind: str, sha: str, strict: bool = False) -> None:
+    cur = dates.get(path)
+    if cur is None or date > cur[0] or (not strict and date == cur[0]):
+        dates[path] = [date, kind, sha]
+
+
+def _clock_apply(commits: list, pages: dict, dates: dict, deadline: float | None) -> None:
+    """Fold commits (oldest first) into `pages` ({path: blob id}, the page set
+    after the last commit read) and `dates` ({path: [date, kind, commit]})."""
+    subst: dict = {}
+    raw: dict = {}
+
+    def sub(oid, blobs):
+        if oid is None:
+            return _substance(None)
+        if oid not in subst:
+            subst[oid] = _substance(blobs[oid])
+        return subst[oid]
+
+    def fm_only(old, new, blobs):
+        # Not substantive, and the body is byte for byte the same: the change
+        # was confined to the frontmatter (the status line is substance).
+        for oid in (old, new):
+            if oid not in raw:
+                raw[oid] = _raw_body(blobs[oid])
+        return sub(old, blobs) == sub(new, blobs) and raw[old] == raw[new]
+
+    for start in range(0, len(commits), _CLOCK_CHUNK):
+        chunk = commits[start:start + _CLOCK_CHUNK]
+        need = []
+        for c in chunk:
+            has_d = any(s == "D" and _is_page_path(p) for s, _, _, p in c.changes)
+            has_a = any(s == "A" and _is_page_path(p) for s, _, _, p in c.changes)
+            for s, old, new, p in c.changes:
+                if not (_is_page_path(p) or _is_log_path(p)):
+                    continue
+                # A deleted log file's lines count as removed (a move out of it).
+                if s != "A" and (s != "D" or _is_log_path(p) or (has_a and _is_page_path(p))):
+                    need.append((old, p))
+                if s != "D":
+                    need.append((new, p))
+        blobs = _blobs(need, deadline)
+        for c in chunk:
+            _remaining(deadline)
+            dels, adds, mods, logs = [], [], [], []
+            for s, old, new, p in c.changes:
+                if _is_log_path(p):
+                    logs.append((None if s == "A" else old, None if s == "D" else new))
+                elif _is_page_path(p):
+                    if s == "D":
+                        dels.append((p, old))
+                    elif s == "A":
+                        adds.append((p, new))
+                    else:
+                        mods.append((p, old, new))
+            texts = {oid: blobs.get(oid) for _, oid in dels + adds}
+            pairs = _pair_renames(dels, adds, texts) if dels and adds else []
+            paired_d = {d for d, _ in pairs}
+            touched = {}                 # page path -> substantive change in this commit?
+            fm_paths = set()             # pages whose change was frontmatter only
+            old_id = dict(dels)
+            for p, _ in dels:
+                pages.pop(p, None)
+                if p not in paired_d:
+                    dates.pop(p, None)
+            new_id = dict(adds)
+            for d, a in pairs:
+                if d in dates:
+                    dates[a] = dates.pop(d)
+                pages[a] = new_id[a]
+                touched[a] = sub(old_id[d], blobs) != sub(new_id[a], blobs)
+                if fm_only(old_id[d], new_id[a], blobs):
+                    fm_paths.add(a)
+            paired_a = {a for _, a in pairs}
+            for p, new in adds:
+                if p not in paired_a:
+                    pages[p] = new
+                    touched[p] = sub(None, blobs) != sub(new, blobs)
+            for p, old, new in mods:
+                pages[p] = new
+                touched[p] = sub(old, blobs) != sub(new, blobs)
+                if fm_only(old, new, blobs):
+                    fm_paths.add(p)
+            if c.mechanical:
+                continue
+            for p, changed in touched.items():
+                if changed:
+                    _bump(dates, p, c.date, "commit", c.sha)
+            if not logs:
+                continue
+            stems = _stem_index(pages)
+            texts = [(blobs[old] if old else None, blobs[new] if new else None) for old, new in logs]
+            for line in _log_net(texts):
+                for p in _log_targets(line, pages, stems):
+                    # Not when the commit changed only the page's frontmatter:
+                    # a review stamp with a "reviewed [[p]]" entry is no work.
+                    # A body link rewrite or a reflow with an entry still counts.
+                    if p in fm_paths:
+                        continue
+                    _bump(dates, p, c.date, "log", c.sha, strict=True)
+
+
+def _activity_cache_path(gitdir: Path) -> Path:
+    return gitdir / "brain" / f"activity-v{ACTIVITY_ALGO}.json"
+
+
+def _cache_read(gitdir: Path) -> dict | None:
+    import json  # noqa: PLC0415
+    try:
+        doc = json.loads(_activity_cache_path(gitdir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    ok = (isinstance(doc, dict) and doc.get("algo") == ACTIVITY_ALGO
+          and doc.get("paths") == list(_CLOCK_PATHS)
+          and isinstance(doc.get("head"), str) and isinstance(doc.get("pages"), dict)
+          and isinstance(doc.get("dates"), dict)
+          and all(isinstance(v, list) and len(v) == 3 and all(isinstance(x, str) for x in v)
+                  and DATE_RE.match(v[0]) for v in doc["dates"].values()))
+    return doc if ok else None
+
+
+def _cache_write(gitdir: Path, head: str, pages: dict, dates: dict) -> None:
+    """Paths, dates and object ids only — never page text (a test greps it).
+    A temp file then os.replace, so a reader never sees half a file. A store
+    that cannot be written (read-only, full disk) just goes without."""
+    import json  # noqa: PLC0415
+    path = _activity_cache_path(gitdir)
+    tmp = None
+    try:
+        path.parent.mkdir(exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".activity-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"algo": ACTIVITY_ALGO, "paths": list(_CLOCK_PATHS), "head": head,
+                       "pages": pages, "dates": dates}, f, sort_keys=True)
+        os.replace(tmp, path)
+    except OSError:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
+def _clock_history(deadline: float | None) -> tuple:
+    """(state, detail, {path: [date, kind, commit]} or None, head)."""
+    store = brain_dir()
+    if not (store / ".git").exists():
+        return "degraded", "not a git repository", None, None
+    r = _clock_git(["rev-parse", "--absolute-git-dir", "--is-shallow-repository"], deadline)
+    lines = r.stdout.split() if r.state == "ok" else []
+    if len(lines) != 2:
+        return "degraded", f"git failed: {r.detail or 'rev-parse'}", None, None
+    gitdir, shallow = Path(lines[0]), lines[1]
+    if shallow == "true":
+        return "degraded", "shallow clone: the history is incomplete", None, None
+    h = _clock_git(["rev-parse", "--verify", "-q", "HEAD"], deadline)
+    if h.state != "ok":
+        return "ok", None, {}, None                  # no commit yet: nothing but `created`
+    head = h.stdout.strip()
+    cache = _cache_read(gitdir)
+    if cache and cache["head"] == head:
+        return "ok", None, cache["dates"], head
+    since, pages, dates = None, {}, {}
+    if cache:
+        anc = _clock_git(["merge-base", "--is-ancestor", cache["head"], head], deadline)
+        if anc.returncode == 0:
+            since, pages, dates = cache["head"], cache["pages"], cache["dates"]
+    _clock_apply(_clock_log(since, deadline), pages, dates, deadline)
+    _cache_write(gitdir, head, pages, dates)
+    return "ok", None, dates, head
+
+
+def _clock_uncommitted(deadline: float | None) -> set:
+    """Pages whose working copy differs substantively from HEAD (activity today).
+    `diff-index` never writes the index: a stat-dirty entry is reported as
+    changed (a null new id) and its working file is read and compared here."""
+    r = _clock_git(["diff-index", "HEAD", "--raw", "-z", "--no-renames", "--abbrev=40", "--",
+                    *PAGE_BUCKETS], deadline, binary=True)
+    if r.state != "ok":
+        raise GitReadError(f"git diff-index: {r.detail}")
+    changed = [(s, old, p) for s, old, _, p in _parse_raw(r.stdout)
+               if s != "D" and _is_page_path(p)]
+    blobs = _blobs([(old, p) for s, old, p in changed if s != "A"], deadline)
+    out = set()
+    for s, old, p in changed:
+        try:
+            text = (brain_dir() / p).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if _substantive(None if s == "A" else blobs.get(old), text):
+            out.add(p)
+    return out
+
+
+def _clock_warning(act: Activity) -> str | None:
+    """The line a reader of quiet gets when the clock is degraded (None when it
+    is ok): `review` prints it above "Gone quiet", `q --stale` on stderr."""
+    if act.state == "ok":
+        return None
+    return (f"activity clock degraded ({act.detail}): quiet is judged on `created` only"
+            f" — {TOKEN_TABLE['clock'][1]}")
+
+
+def _evidence(entry) -> str:
+    date, kind, sha = entry
+    return f"commit {sha[:7]}" if kind == "commit" else f"log entry in commit {sha[:7]}"
+
+
+def _activity(pages: list, cfg: Config, as_of, *, budget: float | None = ACTIVITY_BUDGET) -> Activity:
+    """Each page's last activity (date, evidence), with the clock's state.
+    `budget` seconds (None: no limit, the full build) for the history read;
+    on overrun, a shallow clone, no git or a git failure the clock is
+    `degraded` and every page's date is its `created` alone."""
+    deadline = None if budget is None else time.monotonic() + budget
+    try:
+        state, detail, hist, head = _clock_history(deadline)
+        fresh = _clock_uncommitted(deadline) if head else set()
+    except _Overrun:
+        state, detail, hist, fresh = ("degraded", f"time budget exceeded ({budget:g} s)",
+                                      None, set())
+    except GitReadError as e:
+        state, detail, hist, fresh = "degraded", str(e), None, set()
+    today_s = as_of.isoformat()
+    dates = {}
+    for p in pages:
+        r = rel(p.path)
+        best = None
+        c = str(p.fields.get("created") or "")
+        if is_valid_date(c):
+            best = (c, "created")
+        h = (hist or {}).get(r)
+        if h and (best is None or h[0] >= best[0]):
+            best = (h[0], _evidence(h))
+        if r in fresh:
+            best = (today_s, "uncommitted change")
+        if best:
+            dates[r] = best
+    return Activity(state, detail, dates)
+
+
+def _activity_days(page: Page, act: Activity, as_of=None) -> int | None:
+    """Days since `page`'s own last activity (None when it has no date)."""
+    hit = act.dates.get(rel(page.path))
+    if not hit:
+        return None
+    return ((as_of or _today()) - datetime.date.fromisoformat(hit[0])).days
+
+
+def _effective_activity(page: Page, act: Activity, pages: list):
+    """(date, evidence): a page's own activity, or for an area the newest of
+    its own and every descendant's (area bodies rarely change; their work
+    happens below them)."""
+    best = act.dates.get(rel(page.path))
+    if page.fields.get("kind") != "area":
+        return best
+    for d in _descendants(page, pages):
+        h = act.dates.get(rel(d.path))
+        if h and (best is None or h[0] > best[0]):
+            best = (h[0], f"descendant {rel(d.path)}: {h[1]}")
+    return best
+
+
+class Quiet(NamedTuple):
+    days: int | None            # days since its (effective) activity
+    threshold: Resolved | None  # None for a goal
+    over: bool                  # quiet past its threshold (a goal: stalled)
+
+
+def _live_children(goal: Page, pages: list) -> list:
+    return [c for c in pages if c is not goal and c.fields.get("kind") in WORK_KINDS
+            and c.fields.get("status") in LIVE_STATUSES and _parent_match(c, goal)]
+
+
+def _quiet(page: Page, cfg: Config, as_of, ctx: dict) -> Quiet:
+    """The one quiet rule, per kind (design M6): a project or initiative by its
+    own activity, an area by the newest of its own and its descendants', each
+    against its resolved `quiet_days` (`ctx["flag"]` overrides); a blocked page
+    by `quiet.blocked` (0 = never); a goal is never quiet, it STALLS when it and
+    every live child have been quiet longer than `quiet.goal_stall` (or the
+    flag, given as `ctx["stall_flag"]`); planned, idea, done and archived pages
+    are never quiet. `ctx` holds `activity`, `pages` and `index`."""
+    if not is_live_work(page):
+        return Quiet(None, None, False)
+    act, pages = ctx["activity"], ctx["pages"]
+
+    def days_of(p):
+        eff = _effective_activity(p, act, pages)
+        return None if eff is None else (as_of - datetime.date.fromisoformat(eff[0])).days
+
+    days = days_of(page)
+    if page.fields.get("kind") == "goal":
+        stall = ctx.get("stall_flag")
+        stall = cfg["quiet.goal_stall"] if stall is None else stall
+        # A page without a usable date can't vouch for movement, so it counts
+        # as untouched rather than shielding the goal from the flag.
+        stalled = all((q := days_of(p)) is None or q > stall
+                      for p in [page, *_live_children(page, pages)])
+        return Quiet(days, None, stalled)
+    thr = _resolve_field(page, "quiet_days", cfg, ctx["index"], flag=ctx.get("flag"))
+    return Quiet(days, thr, days is not None and not thr.never and days > thr.value)
+
+
+# --------------------------------------------------------------------------
+# The state: one pass over pages, dates, limits, dstask and activity (design M4)
+#
+# `_state` is what `day`, `health` and the SessionStart hook read, so they cannot
+# disagree. It never writes, and it never fetches unless asked to.
+# --------------------------------------------------------------------------
 
 # token -> (class, remedy). The one table every consumer reads: Nix holds no token
 # knowledge. Its order is the order tokens are reported in. A new workload token
@@ -4166,7 +4790,7 @@ TOKEN_TABLE = {
     "limit": ("workload", "park one: brain set <page> status planned"),
     "dstask": ("store", "check dstask and DSTASK_GIT_REPO"),
     "dstask_unmatched": ("store", "add the person's tag: dstask <id> modify +<tag>"),
-    "clock": ("store", "build it: brain activity --warm"),
+    "clock": ("store", "run `brain activity --warm` (a shallow clone: git fetch --unshallow)"),
     "hooks": ("store", "run `brain hooks --install`"),
 }
 TOKEN_ORDER = {k: i for i, k in enumerate(TOKEN_TABLE)}
@@ -4228,7 +4852,7 @@ def _page_item(p: Page, ctx: dict, flags=(), **kw) -> dict:
     }
     if is_live_work(p) and f.get("kind") != "goal":
         thr = ctx["thresholds"].get(r)
-        fields["quiet_days"] = _activity_days(p, ctx["activity"])
+        fields["quiet_days"] = ctx["quiet_days"].get(r, _activity_days(p, ctx["activity"]))
         if thr is not None:
             fields["quiet_threshold"] = thr.value
             fields["threshold_source"] = _source_class(thr.source)
@@ -4377,7 +5001,7 @@ def _balance(ctx: dict, cfg: Config, counted: list, quiet_paths: set, owed_alert
         return empty
     deep, ages = [], []
     for p in counted:
-        d = _activity_days(p, act)
+        d = ctx["quiet_days"].get(rel(p.path), _activity_days(p, act))
         if d is not None and d <= window:
             deep.append(p)
             ages.append(d)
@@ -4492,7 +5116,8 @@ def _empty_state(cfg: Config) -> dict:
 
 
 def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = None,
-           no_dstask: bool = False, config_unavailable: str | None = None) -> dict:
+           no_dstask: bool = False, config_unavailable: str | None = None,
+           clock_budget: float | None = ACTIVITY_BUDGET) -> dict:
     """Everything `day`, `health` and the hook report, in one pass: the store
     tokens (as v19's `health` found them), the workload (dated items, owed and
     waiting tasks, quiet and stalled work, limits), the sources it read, and the
@@ -4518,13 +5143,14 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
         tokens.append(_token("config", len(errors),
                              f"{which} invalid ({len(errors)} error(s)) — run brain config --check"))
 
-    d = _collect(stale_flag, cfg)
+    d = _collect(stale_flag, cfg, clock_budget)
     pages, act = d["pages"], d["activity"]
     index = _RefIndex(pages)
     live = [p for p in pages if is_live_work(p)]
     groups = _limit_groups(pages, cfg)
     over_pages = {r for key, mx, items in groups if mx > 0 and len(items) > mx for r in items}
-    ctx = {"thresholds": d["thresholds"], "activity": act, "over_pages": over_pages}
+    ctx = {"thresholds": d["thresholds"], "activity": act, "over_pages": over_pages,
+           "quiet_days": d["quiet_days"]}
 
     # -- dstask: open tasks, owed and waiting ---------------------------------
     read = _dstask_read(cfg, skip=no_dstask)
@@ -4883,12 +5509,11 @@ def _now_health() -> str | None:
     return f"now.md is {behind}d behind the log (see brain review)"
 
 
-def _fmt(p: Page, width: int) -> str:
+def _fmt(p: Page, width: int, quiet: int | None = None) -> str:
+    """One page line of the briefing; `quiet` is the days since its activity."""
     f = p.fields
     bits = f"{page_ref(p):{width}} {f.get('status',''):8}"
-    q = _quiet_days(p)
-    seen = "verified" if f.get("verified") else "updated"
-    bits += f" {seen} {q}d" if q is not None else ""
+    bits += f" quiet {quiet}d" if quiet is not None else ""
     if f.get("due"):
         bits += f" · due {f['due']}"
     if f.get("progress"):
@@ -4913,7 +5538,7 @@ def _fmt_goal(g: dict, width: int) -> str:
         bits += f" · due {f['due']}"
     q = g["quiet"]
     if q is not None:
-        bits += f" · {'verified' if f.get('verified') else 'updated'} {q}d"
+        bits += f" · quiet {q}d"
     if g["milestones"]:
         done, total = g["milestones"]
         bits += f" · milestones {done}/{total}"
@@ -4924,11 +5549,9 @@ def _fmt_goal(g: dict, width: int) -> str:
     lines = [bits.rstrip()]
     if f.get("next"):
         lines.append(f"{' ' * 4}→ {f['next']}")
-    for c in g["children"]:
+    for c, cq in zip(g["children"], g["child_quiet"]):
         cf = c.fields
-        cq = _quiet_days(c)
-        cage = f" {'verified' if cf.get('verified') else 'updated'} {cq}d" \
-            if cq is not None else ""
+        cage = f" quiet {cq}d" if cq is not None else ""
         lines.append(f"    {page_ref(c):{width}} {cf.get('status',''):8}{cage}".rstrip())
     return "\n".join(lines)
 
@@ -4986,9 +5609,13 @@ def cmd_review(args) -> int:
     cfg = _config_or_defaults()
     # The same state `day` and `health` read (§D6): overdue covers pages, dated
     # milestones and task due dates, and dstask is read once with its state.
-    S = _state(cfg, _today(), fetch=False, stale_flag=args.stale)
-    d = S.get("collect") or _collect(args.stale, cfg)     # no store: an empty pass
+    # A briefing is asked for, not ambient: the clock gets the time it needs.
+    S = _state(cfg, _today(), fetch=False, stale_flag=args.stale, clock_budget=None)
+    d = S.get("collect") or _collect(args.stale, cfg, None)    # no store: an empty pass
     by_path = {rel(p.path): p for p in d["pages"]}
+
+    def qd(p):
+        return d["quiet_days"].get(rel(p.path), _activity_days(p, d["activity"]))
     horizon = [(by_path[i["path"]], i["next_milestone"]) for i in S["sections"]["horizon"]]
     overdue = S["sections"]["overdue"]
     dsrc = S["sources"]["dstask"]
@@ -5004,6 +5631,7 @@ def cmd_review(args) -> int:
                for k in ("focus", "working", "tracking", "blocked", "unverified")},
             "overdue": [_review_dated_json(i, by_path) for i in overdue],
             "quiet": [dict(page_json(p), quiet_days=n) for p, n in d["quiet"]],
+            "clock": {"state": d["activity"].state, "detail": d["activity"].detail},
             "oversized": [dict(page_json(p), lines=n) for p, n in d["oversized"]],
             "unreadable": d["unreadable"],
             "undigested": [{"path": r, "kib": k, "age_days": a}
@@ -5033,17 +5661,21 @@ def cmd_review(args) -> int:
                        ("Tracking", "tracking")):
         if d[key]:
             out += ["", f"{title} ({len(d[key])})"]
-            out += [f"  {_fmt(p, w)}" for p in d[key]]
+            out += [f"  {_fmt(p, w, qd(p))}" for p in d[key]]
 
     out += ["", f"Blocked ({len(d['blocked'])})"]
-    out += [f"  {_fmt(p, w)}" for p in d["blocked"]] or ["  (none)"]
+    out += [f"  {_fmt(p, w, qd(p))}" for p in d["blocked"]] or ["  (none)"]
     out += ["", f"Overdue ({len(overdue)})"]
-    out += [f"  {_fmt(by_path[i['path']], w)}" if i["type"] in ("page", "review")
+    out += [f"  {_fmt(by_path[i['path']], w, qd(by_path[i['path']]))}"
+            if i["type"] in ("page", "review")
             else f"  {_item_line(i)}" for i in overdue] or ["  (none)"]
 
     over = f" > {args.stale}d" if args.stale is not None else ""
+    clock_warning = _clock_warning(d["activity"])
+    if clock_warning:
+        out += ["", clock_warning]
     out += ["", f"Gone quiet{over} ({len(d['quiet'])})"]
-    out += [f"  {_fmt(p, w)}" for p, _ in d["quiet"]] or ["  (none)"]
+    out += [f"  {_fmt(p, w, q)}" for p, q in d["quiet"]] or ["  (none)"]
 
     if d["unverified"]:
         shown = [page_ref(p) for p in d["unverified"][:8]]
@@ -5456,8 +6088,11 @@ def cmd_health(args) -> int:
 
 def _health(args) -> int:
     cfg, unavailable = _state_config()
+    # The notification run is the full build; every other health run (the
+    # session hook included) gives the clock its budget.
     S = _state(cfg, _today(), fetch=not args.no_fetch, stale_flag=args.stale,
-               config_unavailable=unavailable)
+               config_unavailable=unavailable,
+               clock_budget=None if args.notify else ACTIVITY_BUDGET)
     if S["store"] is None:
         # no store on this machine — never nag, never fail
         if args.json:
@@ -5909,11 +6544,15 @@ def _config_page(args, cfg: Config) -> int:
         names.append("grace_days")
     resolved = {n: _resolve_field(page, n, cfg, index) for n in names}
     dates = {d: f[d] for d in ("created", "updated", "verified", "due") if f.get(d)}
+    act = _activity(pages, cfg, _today(), budget=None)
+    eff = _effective_activity(page, act, pages)
+    activity = {"date": eff[0] if eff else None, "evidence": eff[1] if eff else None,
+                "clock": act.state, "detail": act.detail}
     if args.json:
         import json  # noqa: PLC0415 — only the JSON paths pay the import
         print(json.dumps({
             "page": rel(page.path), "kind": f.get("kind"), "status": f.get("status"),
-            "attention": f.get("attention"), "dates": dates,
+            "attention": f.get("attention"), "dates": dates, "activity": activity,
             "settings": {n: {"value": _config_json_value(r.value), "source": r.source,
                              "chain": [{"layer": lb, "value": v, "applies": hit}
                                        for lb, v, hit in r.chain]}
@@ -5925,6 +6564,11 @@ def _config_page(args, cfg: Config) -> int:
         if f.get(k):
             out.append(f"{k:<16} {f[k]}")
     out += [f"{d:<16} {v}" for d, v in dates.items()]
+    shown = activity["date"] or "none"
+    why = activity["evidence"] or "no date"
+    if act.state != "ok":
+        why += f" (clock {act.state}: {act.detail})"
+    out.append(f"{'activity':<16} {shown:<12} {why}")
     for n, r in resolved.items():
         shown = "never" if r.never else _fmt_value(r.value)
         out.append(f"{n:<16} {shown:<12} {r.source}")
@@ -5934,6 +6578,50 @@ def _config_page(args, cfg: Config) -> int:
         out.append(f"{'dstask_tag':<16} {own or page.slug:<12} "
                    f"{'page' if own else 'filename stem'}")
     print("\n".join(out))
+    return 0
+
+
+def _all_pages_parsed(with_fm_only: bool = True) -> list:
+    out = []
+    for path in all_pages():
+        try:
+            pg = parse_page(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if pg.has_fm or not with_fm_only:
+            out.append(pg)
+    return out
+
+
+def _warm() -> Activity:
+    """The full build: every page, no time budget; writes the cache."""
+    return _activity(_all_pages_parsed(False), _config_or_defaults(), _today(), budget=None)
+
+
+def cmd_activity(args) -> int:
+    """The activity clock by hand: `--warm` builds the cache (what the
+    post-commit hook runs in the background), `--json` and the default print
+    each page's activity date and its evidence."""
+    if args.warm:
+        act = _warm()
+        if act.state != "ok":
+            print(f"brain activity: clock {act.state}: {act.detail}", file=sys.stderr)
+            return 1
+        print(f"activity: {len(act.dates)} page(s) dated")
+        return 0
+    pages = _all_pages_parsed(False)
+    act = _activity(pages, _config_or_defaults(), _today(), budget=None)
+    if args.json:
+        import json  # noqa: PLC0415
+        print(json.dumps({
+            "clock": {"state": act.state, "kind": "activity", "detail": act.detail},
+            "pages": {r: {"date": d, "evidence": e} for r, (d, e) in sorted(act.dates.items())},
+        }, indent=2))
+        return 0
+    if act.state != "ok":
+        print(f"clock {act.state}: {act.detail}", file=sys.stderr)
+    for r, (d, e) in sorted(act.dates.items()):
+        print(f"{d}  {r}  ({e})")
     return 0
 
 
@@ -6208,6 +6896,18 @@ def is_generated_message(text: str) -> bool:
     return any(rx.fullmatch(text) for rx in GENERATED_MESSAGES)
 
 
+# The forms that are mechanical by nature (they carry the trailer however they
+# are committed): sync's, and rotate-log's.
+_MECHANICAL_FORMS = [re.compile(_fmt_regex(MSG_STAMP, version=r"\d+") + r"\n*"),
+                     re.compile(_fmt_regex(MSG_REFRESH, old=r"\d+|\?", new=r"\d+") + r"\n*"),
+                     re.compile(re.escape(MSG_REINDEX) + r"\n*"),
+                     re.compile(_fmt_regex(MSG_ROTATE, n=r"\d+") + r"\n*")]
+
+
+def is_mechanical_message(text: str) -> bool:
+    return any(rx.fullmatch(text.strip()) for rx in _MECHANICAL_FORMS)
+
+
 def _covered(staged: str, paths: list) -> bool:
     """True when a staged path is one of `paths` or lies under a directory path."""
     return any(staged == p or staged.startswith(p + "/") for p in paths)
@@ -6248,6 +6948,10 @@ def cmd_commit(args) -> int:
     if _git_store("diff", "--cached", "--quiet").returncode == 0:
         die("nothing to commit — none of the given paths changed")
     message = args.message
+    if message and is_mechanical_message(message) and MECHANICAL_TRAILER not in message:
+        # `brain rotate-log` prints a `brain commit -m "brain rotate-log: …"`:
+        # a mechanical commit, which the activity clock must skip.
+        message = mechanical(message.strip())
     if not message:
         names = [ln for ln in _git_store("diff", "--cached", "--name-only", "--no-renames")
                  .stdout.splitlines() if ln]
@@ -6455,7 +7159,9 @@ def _hook_post_commit(rest: list) -> int:
     push. A rebase that hits real conflicts is aborted (the store is left as
     committed) with a reconcile hint. Non-fatal by design (the commit already
     happened), never force-pushes, and BatchMode keeps it off ssh prompts. The
-    push's own stderr is kept and shown when the push does not go through."""
+    push's own stderr is kept and shown when the push does not go through.
+    Then, whatever the push did, it starts `brain activity --warm` detached, so
+    the next `day` or session hook finds the activity cache current."""
     # git exports these to hooks, and they would break the nested pull
     for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         os.environ.pop(var, None)
@@ -6465,6 +7171,15 @@ def _hook_post_commit(rest: list) -> int:
     if os.environ.get("BRAIN_AUTOPUSH"):
         return 0
     os.environ["BRAIN_AUTOPUSH"] = "1"
+    try:
+        return _post_commit_push()
+    finally:
+        # Detached and silent: the commit is done, and a slow full build must
+        # not hold up whoever committed.
+        _run([*_self_command(), "activity", "--warm"], detach=True, env=dict(os.environ))
+
+
+def _post_commit_push() -> int:
     if not os.environ.get("GIT_SSH_COMMAND"):
         os.environ["GIT_SSH_COMMAND"] = "ssh -oBatchMode=yes"
     if _git_store("remote", "get-url", "origin").state != "ok":
@@ -7192,6 +7907,15 @@ def cmd_sync(args) -> int:
     pending = None if sv is None else {
         v: JUDGMENT_MIGRATIONS[v]
         for v in range(sv + 1, TEMPLATE_VERSION + 1) if v in JUDGMENT_MIGRATIONS}
+    code = _sync_stamp(sv, pending, git)
+    # The full activity build (no budget), so the first `day` after a sync
+    # reads a current cache. Its failure is the `clock` token's to report.
+    _warm()
+    return code
+
+
+def _sync_stamp(sv: int | None, pending: dict | None, git) -> int:
+    store = brain_dir()
     if pending == {}:
         if sv == TEMPLATE_VERSION:
             print(f"store already stamped v{TEMPLATE_VERSION}")
@@ -7273,8 +7997,9 @@ def main() -> int:
                    help="dated today through DAYS from now (a due date or an unticked "
                         "dated milestone), soonest first; overdue and done are left out")
     q.add_argument("--attention", choices=ATTENTIONS)
-    q.add_argument("--stale", type=int, metavar="DAYS",
-                   help="live work updated more than DAYS ago (add --all for every kind)")
+    q.add_argument("--stale", type=_days_arg, default=None, metavar="DAYS",
+                   help="live work with no activity for more than DAYS (the activity clock: "
+                        "body, status and log, not stamps; add --all for every kind)")
     q.add_argument("--unverified", type=int, nargs="?", const=0, metavar="DAYS",
                    help="live work not verified within DAYS (default: ever)")
     q.add_argument("--all", action="store_true",
@@ -7399,6 +8124,13 @@ def main() -> int:
     nt_mode.add_argument("--status", action="store_true",
                          help="the schedule, the last claimed slot and the next one")
     nt.set_defaults(func=cmd_notify)
+
+    ac = sub.add_parser("activity", help="each page's last activity (body, status or log; "
+                                         "never a stamp) and its evidence")
+    ac.add_argument("--warm", action="store_true",
+                    help="build the activity cache in full (no time budget)")
+    ac.add_argument("--json", action="store_true")
+    ac.set_defaults(func=cmd_activity)
 
     cg = sub.add_parser("config", help="the effective settings and where each comes from")
     cg.add_argument("--page", metavar="PAGE",

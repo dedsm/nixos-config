@@ -21,9 +21,9 @@
       "detail": null
     },
     "clock": {
-      "state": "degraded",
+      "state": "ok",
       "kind": "activity",
-      "detail": "activity clock not built"
+      "detail": null
     },
     "encryption": {
       "state": "off",
@@ -77,10 +77,13 @@
       "quiet": 0
     },
     "balance": {
-      "deep_on": [],
-      "others_quiet": 0,
-      "owed_alert": 0,
-      "line": null
+      "deep_on": [
+        "projects/o1.md",
+        "projects/s1.md"
+      ],
+      "others_quiet": 1,
+      "owed_alert": 1,
+      "line": "deep on o1, s1 (active 8d ago) · 1 other counted page quiet · 1 owed past 3d"
     },
     "line": "active 3/1 ⚠ · 1 overdue · 2 owed ⚠ · 1 due soon · 1 quiet · next: agree scope"
   },
@@ -646,13 +649,6 @@
       "count": 1,
       "detail": "1 open task(s) carry no person tag: follow up",
       "remedy": "add the person's tag: dstask <id> modify +<tag>"
-    },
-    {
-      "key": "clock",
-      "class": "store",
-      "count": 1,
-      "detail": "activity clock degraded (activity clock not built)",
-      "remedy": "build it: brain activity --warm"
     }
   ]
 }

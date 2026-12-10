@@ -141,9 +141,9 @@ in
     #   1. the skill + its canonical template (the mechanism and the latest conventions),
     #   2. the `brain` CLI (schema/gate/writers/hooks), and
     #   3. idempotent (re)installation of the commit hooks on every switch.
-    # The hooks (pre-commit gate, post-commit auto-push) are three-line shims
-    # `brain hooks --install` writes into ~/brain/.git/hooks; they exec this CLI's
-    # store path, so each switch re-points them at the current build. The store
+    # The hooks (pre-commit gate, post-commit auto-push and activity warm) are
+    # three-line shims `brain hooks --install` writes into ~/brain/.git/hooks;
+    # they exec this CLI's store path, so each switch re-points them at the current build. The store
     # itself is never seeded here: `brain init ~/brain` creates one and `brain clone`
     # fetches one, and each installs its own hooks. The store's living content
     # (pages, index, log) is mutable user data - never symlinked/managed here.

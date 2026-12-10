@@ -107,9 +107,7 @@ class Remote(WorkloadStore):
         remote = doc["sources"]["remote"]
         self.assertEqual((remote["state"], remote["fetched_at"]), ("stale", None))
         self.assertEqual(doc["sources"]["git"]["state"], "ok")
-        # TODO(WP6): a clean store is silent once the activity clock is built:
-        # expect [] (exit 0). Until then the seam's `clock` is the only token.
-        self.assertEqual(self.fetching_health(), ["clock"])     # health fetches
+        self.assertEqual(self.fetching_health(), [])            # health fetches; a clean store is silent
         self.assertTrue([ln for ln in self.logged() if " fetch" in f" {ln}"])
         doc = json.loads(self.ok("day", "--json").stdout)
         remote = doc["sources"]["remote"]

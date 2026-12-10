@@ -413,7 +413,7 @@ class Balance(WorkloadCase):
         self.assertEqual(doc["summary"]["balance"],
                          {"deep_on": [], "others_quiet": 0, "owed_alert": 0, "line": None})
         self.assertEqual(doc["sources"]["clock"]["state"], "degraded")
-        self.assertEqual(doc["sources"]["clock"]["detail"], "activity clock not built")
+        self.assertEqual(doc["sources"]["clock"]["detail"], "not a git repository")
         self.assertIn("clock", [t["key"] for t in doc["tokens"]])
 
 
@@ -663,7 +663,7 @@ class Hook(WorkloadCase):
     def test_the_degraded_clock_is_a_store_token_that_the_hook_shows(self):
         code, out, _ = self.inproc("health", "--no-fetch", "--hook")
         self.assertEqual(code, 1)
-        self.assertIn("activity clock not built", out)
+        self.assertIn("activity clock degraded (not a git repository)", out)
 
 
 class ReviewStillWorks(WorkloadCase):
