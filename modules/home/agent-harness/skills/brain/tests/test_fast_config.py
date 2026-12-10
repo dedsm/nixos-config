@@ -253,6 +253,25 @@ class MachineLayer(unittest.TestCase):
         c = cfg_of(self.b, None, self.local(".notify]\nbogus = 1\n", store="/other"))
         self.assertIn("unknown key", c.local_errors[0])
 
+    def test_another_stores_broken_table_does_not_discard_this_ones(self):
+        body = (self.local('.notify]\nenabled = false\n')
+                + '\n[stores."/other".notify]\nat = "9:30"\n')
+        c = cfg_of(self.b, None, body)
+        self.assertEqual((c["notify.enabled"], c.source("notify.enabled")), (False, "local.toml"))
+        self.assertFalse(c.ok)                       # still reported
+        self.assertIn('stores."/other": notify.at:', c.local_errors[0])
+        c = cfg_of(self.b, None, self.local('.notify]\nenabled = false\n') + "\n[stuff]\nx = 1\n")
+        self.assertEqual(c["notify.enabled"], False)
+
+    def test_a_problem_in_this_stores_table_discards_the_whole_table(self):
+        c = cfg_of(self.b, None, self.local('.notify]\nenabled = false\nat = "9:30"\n'))
+        self.assertEqual((c["notify.enabled"], c.source("notify.enabled")), (True, "default"))
+
+    def test_a_bad_brain_toml_does_not_discard_local_toml(self):
+        c = cfg_of(self.b, "[notify]\nbogus = 1\n", self.local('.notify]\nenabled = false\n'))
+        self.assertEqual((c["notify.enabled"], c.source("notify.enabled")), (False, "local.toml"))
+        self.assertTrue(c.errors)
+
     def test_a_store_path_must_be_absolute(self):
         for path in ("~/brain", "relative/path"):
             c = cfg_of(self.b, None, self.local(".tasks]\nenabled = false\n", store=path))

@@ -17,7 +17,7 @@
   rtk-posthook = [ "claude-code" ];
   # The personal `brain` skill and its SessionStart health line. The store
   # machinery it relies on (the CLI on PATH, the commit-hook refresh, the
-  # weekly health timer) comes with it in either harness.
+  # health timer) comes with it in either harness.
   brain = [
     "claude-code"
     "antigravity"

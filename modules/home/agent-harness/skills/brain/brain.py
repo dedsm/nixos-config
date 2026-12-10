@@ -33,6 +33,8 @@ Subcommands:
   rotate-log  move log.md's older tail into log-archive/YYYY.md (mechanical)
   health    store vitals and workload tokens; exits non-zero when something needs attention
             (--json: brain.health/1; --hook: the SessionStart text; --notify; --class)
+  notify    store-driven notification schedule: --claim (exit 0 due and claimed, 3 not
+            due or disabled, 1 error), --status; the timer only asks, the store decides
   sync      mechanical template refresh + stamp (stops before stamping when a
             registered judgment migration is pending — finish via /brain --sync)
   version   print CLI/store template version; --stamp writes .brain-version
@@ -930,7 +932,12 @@ def _config_from_texts(brain_text: str | None, local_text: str | None = None,
             here = _store_key(store) if store else None
             # Every table is validated, not only this store's: a mistyped
             # path or value must be reported on every machine that reads the
-            # file, never silently dropped.
+            # file, never silently dropped. Only a problem in this store's own
+            # table (or a second table naming it) discards that table, though:
+            # a typo under another store's path must not switch this one's
+            # machine settings (notify.enabled = false above all) back to the
+            # defaults.
+            own_errs = False
             for path, tbl in stores.items():
                 ttag = f'{tag}stores."{path}": '
                 if not isinstance(tbl, dict):
@@ -944,20 +951,23 @@ def _config_from_texts(brain_text: str | None, local_text: str | None = None,
                     key = _store_key(path)
                     if key in seen:
                         errs.append(f'{ttag}names the same store as stores."{seen[key]}"')
+                        own_errs = own_errs or key == here
                         continue
                     seen[key] = path
                 if key is not None and key == here:
                     ttag = tag             # this store's own table: the short form
+                before = len(errs)
                 flat = _flatten_config(tbl, "", ttag, errs)
                 good = _validate_config_values(flat, ttag, errs, allowed=MACHINE_KEYS)
                 if key == here:
                     mine = good
+                    own_errs = own_errs or len(errs) > before
             if mine is None and here is not None:
                 named = f" (it names {', '.join(sorted(map(str, stores)))})" if stores else ""
                 cfg.notes.append(
                     f'local.toml: no [stores."{store}"] table matches this store, so its '
                     f"machine keys keep their defaults{named}")
-            if mine is not None and not errs:
+            if mine is not None and not own_errs:
                 for key, val in mine.items():
                     cfg.values[key], cfg.sources[key] = val, "local.toml"
         cfg.local_errors += errs
@@ -5468,8 +5478,11 @@ def _health(args) -> int:
         }, indent=2))
     elif args.notify:
         ordered = sorted(toks, key=lambda t: t["class"] != "workload")
-        if ordered:
-            print("\n".join(t["detail"] for t in ordered))
+        lines = _notify_text(ordered, cfg["notify.repeat"])
+        if lines:
+            print("\n".join(lines))
+            return 1
+        return 0
     elif args.hook:
         if hook:
             print(hook)
@@ -5478,6 +5491,242 @@ def _health(args) -> int:
         if text:
             print(text)
     return 1 if toks else 0  # clean: print nothing, so ambient consumers stay silent
+
+
+# --------------------------------------------------------------------------
+# notify — store-driven notifications (design M7)
+#
+# The timer fires every 15 minutes and only asks; this decides. A slot is each
+# day in `notify.days` at `notify.at`, in local wall-clock time. A run is due
+# when the latest slot not after now is later than the last one claimed, so a
+# missed slot fires once; on a store's first run only a slot from today fires.
+# A slot that a DST change skips (02:30 on a spring-forward night) is simply
+# earlier than the first wall-clock reading after it, so it fires then. The
+# state is one JSON file outside the store, keyed by the store's path, changed
+# under an flock and replaced atomically; the claim is written before health
+# runs, so a crashed health run cannot fire the same slot twice.
+# --------------------------------------------------------------------------
+
+NOTIFY_SCHEMA = 1
+
+
+class NotifyStateError(Exception):
+    """notify.json exists and cannot be used. Never repaired silently: a
+    notification that stops arriving must say why."""
+
+
+def _notify_state_path() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) / "brain" / "notify.json"
+
+
+def _notify_read() -> dict:
+    path = _notify_state_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {"schema": NOTIFY_SCHEMA, "stores": {}}
+    except (OSError, UnicodeDecodeError) as e:
+        raise NotifyStateError(f"{path}: cannot be read: {e}") from e
+    import json  # noqa: PLC0415
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise NotifyStateError(f"{path}: not valid JSON ({e}) — delete it to start over") from e
+    stores = data.get("stores") if isinstance(data, dict) else None
+    ok = isinstance(stores, dict) and all(
+        isinstance(v, dict) and isinstance(v.get("claimed_slot", ""), str)
+        and isinstance(v.get("sent", []), list)
+        and all(isinstance(s, str) for s in v.get("sent", [])) for v in stores.values())
+    if ok:
+        for v in stores.values():
+            slot = v.get("claimed_slot")
+            if slot is not None:
+                try:
+                    datetime.datetime.fromisoformat(slot)
+                except ValueError:
+                    ok = False
+    if not ok:
+        raise NotifyStateError(f"{path}: not a brain notify state file — delete it to start over")
+    return data
+
+
+def _notify_write(data: dict) -> None:
+    import json  # noqa: PLC0415
+    path = _notify_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="notify.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+@contextlib.contextmanager
+def _notify_locked():
+    """Exclusive lock on a sibling lock file (the state file itself is
+    replaced, so it cannot carry the lock)."""
+    import fcntl  # noqa: PLC0415 — POSIX only, and only notify needs it
+    path = _notify_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name("notify.lock"), "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _notify_slot_on(day: datetime.date, at: str) -> datetime.datetime:
+    hh, mm = at.split(":")
+    return datetime.datetime.combine(day, datetime.time(int(hh), int(mm)))
+
+
+def _notify_latest_slot(days, at: str, now: datetime.datetime) -> datetime.datetime:
+    """The newest slot not after `now` (days non-empty, so one lies within a week)."""
+    for back in range(8):
+        day = now.date() - datetime.timedelta(days=back)
+        if _DAYS[day.weekday()] in days:
+            slot = _notify_slot_on(day, at)
+            if slot <= now:
+                return slot
+    raise ValueError("notify.days is empty")
+
+
+def _notify_next_slot(days, at: str, now: datetime.datetime) -> datetime.datetime:
+    for ahead in range(8):
+        day = now.date() + datetime.timedelta(days=ahead)
+        if _DAYS[day.weekday()] in days:
+            slot = _notify_slot_on(day, at)
+            if slot > now:
+                return slot
+    raise ValueError("notify.days is empty")
+
+
+def _notify_decide(last: str | None, now: datetime.datetime, days, at: str) -> tuple:
+    """(due, the latest slot). `last` is the last claimed slot, None on a first run."""
+    slot = _notify_latest_slot(days, at, now)
+    if last is None:
+        return slot.date() == now.date(), slot
+    return slot > datetime.datetime.fromisoformat(last), slot
+
+
+def _notify_config() -> tuple:
+    """(config in force, the first config problem or None): the layered config
+    `brain config` shows and `health --notify` reads (`_state_config`), so the
+    claim, `--status` and the repeat policy never disagree. An invalid file
+    contributes nothing there, so its keys keep the built-in values while a
+    valid file's still apply; the claim is made either way, and the `config`
+    health token tells the owner instead of the notification going quiet."""
+    cfg, unavailable = _state_config()
+    problems = [unavailable] if unavailable else cfg.errors + cfg.local_errors
+    return cfg, (problems[0] if problems else None)
+
+
+def _notify_store_key() -> str:
+    return _store_key(str(brain_dir()))
+
+
+def _slot_str(slot: datetime.datetime) -> str:
+    return slot.isoformat(timespec="minutes")
+
+
+def _notify_claim() -> int:
+    cfg, _why = _notify_config()
+    if not cfg["notify.enabled"]:
+        return 3
+    now = _now()
+    key = _notify_store_key()
+    with _notify_locked():
+        data = _notify_read()
+        entry = data["stores"].get(key)
+        last = entry.get("claimed_slot") if entry else None
+        due, slot = _notify_decide(last, now, cfg["notify.days"], cfg["notify.at"])
+        if due or entry is None:
+            entry = dict(entry or {})
+            entry["claimed_slot"] = _slot_str(slot)
+            entry["claimed_at"] = now.isoformat(timespec="seconds")
+            data["stores"][key] = entry
+            _notify_write(data)
+    return 0 if due else 3
+
+
+def _notify_status() -> int:
+    cfg, why = _notify_config()
+    now = _now()
+    data = _notify_read()
+    entry = data["stores"].get(_notify_store_key()) or {}
+    last = entry.get("claimed_slot")
+    days, at = cfg["notify.days"], cfg["notify.at"]
+    print(f"store:         {brain_dir()}")
+    print(f"notifications: {'enabled' if cfg['notify.enabled'] else 'disabled'}")
+    print(f"schedule:      {' '.join(days)} at {at} (local time), repeat {cfg['notify.repeat']}")
+    if why:
+        print(f"config:        {why} — see `brain config --check`")
+    print(f"last claimed:  {last or 'never'}"
+          + (f" (claimed {entry['claimed_at']})" if entry.get("claimed_at") else ""))
+    if cfg["notify.enabled"]:
+        due, _slot = _notify_decide(last, now, days, at)
+        print(f"due now:       {'yes' if due else 'no'}")
+        print(f"next slot:     {_slot_str(_notify_next_slot(days, at, now))}")
+    print(f"state file:    {_notify_state_path()}")
+    return 0
+
+
+def cmd_notify(args) -> int:
+    try:
+        return _notify_claim() if args.claim else _notify_status()
+    except NotifyStateError as e:
+        print(f"brain notify: {e}", file=sys.stderr)
+        return 1
+    except Exception as e:  # noqa: BLE001 — the contract: 1 is "error", the wrapper says so
+        print(f"brain notify: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+
+
+def _notify_token_id(tok: dict) -> str:
+    """What makes a token the same token across runs: its key and its count
+    (design M5), never its text, which may carry an age ("oldest 22d") that
+    moves every day without anything changing. Hashed, so the state file
+    holds no store content."""
+    import hashlib  # noqa: PLC0415
+    return hashlib.sha256(f"{tok['key']}\0{tok['count']}".encode()).hexdigest()[:16]
+
+
+def _notify_lines(tokens: list, seen: list, repeat: str) -> tuple:
+    """(lines, worth sending). `always` sends every token every slot, unmarked.
+    `change` sends when the set differs from the last notification's in either
+    direction (a token added, one cleared, a count changed), marking each token
+    that was not in it `new:`; an empty set is a clean store, never sent."""
+    if repeat != "change":
+        return [t["detail"] for t in tokens], bool(tokens)
+    known = set(seen)
+    ids = [_notify_token_id(t) for t in tokens]
+    lines = [("new: " if i not in known else "") + t["detail"] for t, i in zip(tokens, ids)]
+    return lines, bool(tokens) and set(ids) != known
+
+
+def _notify_text(tokens: list, repeat: str) -> list:
+    """The lines `health --notify` prints. Under `change` the set just
+    computed is remembered (ids only), so what clears and returns is new again."""
+    if repeat != "change":
+        return _notify_lines(tokens, [], repeat)[0]
+    key = _notify_store_key()
+    try:
+        with _notify_locked():
+            data = _notify_read()
+            entry = dict(data["stores"].get(key) or {})
+            lines, send = _notify_lines(tokens, entry.get("sent", []), repeat)
+            entry["sent"] = sorted(_notify_token_id(t) for t in tokens)
+            data["stores"][key] = entry
+            _notify_write(data)
+    except NotifyStateError as e:
+        raise RuntimeError(str(e)) from e
+    return lines if send else []
 
 
 # --------------------------------------------------------------------------
@@ -7136,8 +7385,20 @@ def main() -> int:
                           help="the SessionStart text: store lines, one Workload line, the "
                                "PERSONAL.md pointer")
     out_mode.add_argument("--notify", action="store_true",
-                          help="every token, workload first, for a notification")
+                          help="every token, workload first, for a notification (with "
+                               "notify.repeat = change: only when a token or a count "
+                               "changed, new ones marked `new:`)")
     h.set_defaults(func=cmd_health)
+
+    nt = sub.add_parser("notify",
+                        help="the notification schedule: --claim says whether a slot is due "
+                             "(exit 0 and claims it, 3 not due or disabled, 1 error)")
+    nt_mode = nt.add_mutually_exclusive_group(required=True)
+    nt_mode.add_argument("--claim", action="store_true",
+                         help="exit 0 and claim the slot when one is due, 3 when none is")
+    nt_mode.add_argument("--status", action="store_true",
+                         help="the schedule, the last claimed slot and the next one")
+    nt.set_defaults(func=cmd_notify)
 
     cg = sub.add_parser("config", help="the effective settings and where each comes from")
     cg.add_argument("--page", metavar="PAGE",

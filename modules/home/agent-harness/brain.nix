@@ -1,5 +1,5 @@
 # The `brain` plugin's build products: the CLI, the per-harness SessionStart
-# health hooks and the weekly notifier. Imported by ./default.nix, which installs
+# health hooks and the notifier. Imported by ./default.nix, which installs
 # them. The ~/brain commit hooks are not products of this file: `brain hooks
 # --install` writes them (shims into the CLI). See docs/brain-skill.md.
 { pkgs }:
@@ -146,6 +146,82 @@ let
       touch $out
     '';
 
+  # The wrapper the notification timer runs. It holds no logic: `brain notify
+  # --claim` decides whether a slot is due (the store's days and time; see
+  # `brain notify --status`), `brain health --notify` says what there is (and
+  # applies the repeat policy), and every failure is said, never silent. `send`
+  # is a command taking the message as its one argument, so a test can pass a
+  # recorder. Health's exit-code contract: 0 clean, 1 with text = tokens to
+  # send, anything else (2, or 1 with no text) = health itself broke.
+  mkHealthNotify =
+    { brain, send }:
+    pkgs.writeShellScript "brain-health-notify" ''
+      ${brain} notify --claim; rc=$?
+      [ "$rc" = 3 ] && exit 0
+      if [ "$rc" != 0 ]; then
+        ${send} "brain notify failed — run: brain notify --status"
+        exit 0
+      fi
+      out=$(${brain} health --notify 2>&1); hrc=$?
+      [ "$hrc" = 0 ] && exit 0
+      if [ "$hrc" = 1 ] && [ -n "$out" ]; then
+        ${send} "$out"
+      else
+        ${send} "brain health failed — run: brain health"
+      fi
+      exit 0
+    '';
+
+  # The platform's sender; the notification's title is "brain".
+  notifySend = pkgs.writeShellScript "brain-notify-send" (
+    if isDarwin then
+      ''"$HOME/Applications/CLINotify.app/Contents/MacOS/cli-notify" --title brain --message "$1"''
+    else
+      ''${pkgs.libnotify}/bin/notify-send -a brain brain "$1"''
+  );
+
+  # The notify wrapper against a fake `brain` (claim and health exit codes
+  # chosen per case) and a sender that records its message: each failure path
+  # must reach the sender, a quiet one must not. Part of `tests`.
+  notifyTests =
+    let
+      fake =
+        name: claim: health:
+        pkgs.writeShellScript "fake-brain-${name}" ''
+          case "$1" in
+            notify) exit ${toString claim} ;;
+            health) ${health} ;;
+          esac
+        '';
+      recorder = pkgs.writeShellScript "record" ''printf '%s\n' "$1" >> "$SENT"'';
+      wrapper =
+        name: claim: health:
+        mkHealthNotify {
+          brain = fake name claim health;
+          send = recorder;
+        };
+    in
+    pkgs.runCommandLocal "brain-notify-tests" { } ''
+      export SENT=$TMPDIR/sent
+      # case_ NAME WRAPPER WANT: the wrapper exits 0 and sent exactly WANT (empty = nothing).
+      case_() {
+        : > "$SENT"
+        "$2" || { echo "$1: wrapper exited non-zero"; exit 1; }
+        got=$(cat "$SENT")
+        [ "$got" = "$3" ] || { echo "$1: sent '$got', wanted '$3'"; exit 1; }
+      }
+      case_ not-due ${wrapper "notdue" 3 "echo unused; exit 1"} ""
+      case_ claim-error ${wrapper "claimerr" 1 "exit 0"} "brain notify failed — run: brain notify --status"
+      case_ claim-unexpected ${wrapper "claimodd" 2 "exit 0"} "brain notify failed — run: brain notify --status"
+      case_ clean ${wrapper "clean" 0 "exit 0"} ""
+      case_ tokens ${wrapper "tokens" 0 "echo '1 overdue'; exit 1"} "1 overdue"
+      case_ health-crash ${
+        wrapper "crash" 0 "echo boom >&2; exit 2"
+      } "brain health failed — run: brain health"
+      case_ health-tokenless ${wrapper "tokenless" 0 "exit 1"} "brain health failed — run: brain health"
+      touch $out
+    '';
+
   # Every test, fast and slow: `nix build .#checks.<system>.brain` (flake.nix).
   # The slow tier drives real git history, the real dstask against a temp
   # DSTASK_GIT_REPO, and (from the encryption work on) git-crypt and gnupg. All
@@ -181,8 +257,10 @@ let
         export BRAIN_DOCS_DIR=$PWD/docs
         cd src
         python3 -m unittest discover -s tests -p 'test_*.py' -v
-        # The SessionStart hooks' own test (built above; a failure fails this check).
+        # The SessionStart hooks' and the notify wrapper's own tests (built above;
+        # a failure fails this check).
         test -e ${hookTests}
+        test -e ${notifyTests}
         touch $out
       '';
 in
@@ -192,6 +270,7 @@ in
     cli
     tests
     hookTests
+    notifyTests
     ;
 
   # Claude Code SessionStart hook: surface `brain health --hook` — deterministic
@@ -228,18 +307,10 @@ in
   # working directory (UNVERIFIED — see docs/agent-harness.md).
   antigravityHealthHook = mkAntigravityHealthHook "${cli}/bin/brain";
 
-  # The weekly ambient check: health's whole reason to exist is that pull-only
-  # signals were never seen when no session happened. Exit-code contract:
-  # `brain health --notify` is silent+0 when clean, prints every token (workload
-  # first, counts only for anything sensitive) and exits 1 on any breach.
-  healthNotify = pkgs.writeShellScript "brain-health-notify" ''
-    out=$(${cli}/bin/brain health --notify 2>/dev/null) && exit 0
-    [ -n "$out" ] || exit 0
-    ${
-      if isDarwin then
-        ''"$HOME/Applications/CLINotify.app/Contents/MacOS/cli-notify" --title "brain health" --message "$out"''
-      else
-        ''${pkgs.libnotify}/bin/notify-send -a brain "brain health" "$out"''
-    }
-  '';
+  # The notifier: the timer fires every 15 minutes and the store decides
+  # (`brain notify --claim`, see mkHealthNotify), so the schedule needs no rebuild.
+  healthNotify = mkHealthNotify {
+    brain = "${cli}/bin/brain";
+    send = notifySend;
+  };
 }

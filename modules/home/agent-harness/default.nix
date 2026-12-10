@@ -164,9 +164,11 @@ in
       '';
     })
 
-    # Weekly `brain health` notification — the ambient half of the surfacing
+    # The `brain health` notification — the ambient half of the surfacing
     # story: the SessionStart hooks cover sessions, this covers the days when
-    # none happen. mkIf on the platform, not optionalAttrs: in a module, `pkgs`
+    # none happen. The timer fires every 15 minutes; the store decides whether
+    # a slot is due (`brain notify --claim`, schedule from brain.toml and
+    # local.toml), so changing the days or time needs no rebuild. mkIf on the platform, not optionalAttrs: in a module, `pkgs`
     # comes from config, so attribute names must not depend on it. Home Manager
     # declares both systemd.user and launchd.agents on every platform.
     (lib.mkIf brainAnywhere {
@@ -179,9 +181,9 @@ in
           };
         };
         timers.brain-health = {
-          Unit.Description = "weekly brain store health notification";
+          Unit.Description = "brain store health notification (every 15 minutes; the store decides)";
           Timer = {
-            OnCalendar = "Mon 10:00";
+            OnCalendar = "*:0/15";
             Persistent = true; # laptop: fire on next wake if the slot was missed
           };
           Install.WantedBy = [ "timers.target" ];
@@ -191,12 +193,11 @@ in
         enable = true;
         config = {
           ProgramArguments = [ "${brain.healthNotify}" ];
-          StartCalendarInterval = [
-            {
-              Weekday = 1;
-              Hour = 10;
-              Minute = 0;
-            }
+          StartCalendarInterval = map (m: { Minute = m; }) [
+            0
+            15
+            30
+            45
           ];
         };
       };
