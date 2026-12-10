@@ -1,0 +1,107 @@
+# brain.toml — this store's settings, read by every brain command.
+# Every line below is commented out: a key left alone keeps the default shown, so
+# a store with no brain.toml behaves exactly like this one. Uncomment and edit a
+# line to change it. `brain config` shows each value in force and where it came
+# from; `brain check` validates this file (the pre-commit gate included).
+
+# [limits.focus]
+# most pages this group may hold at once; 0 = no limit (0–50)
+# max = 0
+# which kinds of page count toward it (any of goal, initiative, project, area)
+# kinds = ["goal", "initiative", "project"]
+# which statuses count (any of active, blocked)
+# statuses = ["active", "blocked"]
+# which `attention` values count (`none` = no attention set) (any of focus, tracking, none)
+# attentions = ["focus"]
+# whose pages count: any, me, or other (one of any, me, other)
+# owner = "any"
+
+# [limits.active]
+# most pages this group may hold at once; 0 = no limit (0–50)
+# max = 0
+# which kinds of page count toward it (any of goal, initiative, project, area)
+# kinds = ["initiative", "project"]
+# which statuses count (any of active, blocked)
+# statuses = ["active"]
+# which `attention` values count (`none` = no attention set) (any of focus, tracking, none)
+# attentions = ["focus", "none"]
+# whose pages count: any, me, or other (one of any, me, other)
+# owner = "any"
+
+# [limits.tracking]
+# most pages this group may hold at once; 0 = no limit (0–50)
+# max = 0
+# which kinds of page count toward it (any of goal, initiative, project, area)
+# kinds = ["goal", "initiative", "project"]
+# which statuses count (any of active, blocked)
+# statuses = ["active", "blocked"]
+# which `attention` values count (`none` = no attention set) (any of focus, tracking, none)
+# attentions = ["tracking"]
+# whose pages count: any, me, or other (one of any, me, other)
+# owner = "any"
+
+# [quiet]
+# days without activity before `focus` work is quiet; 0 = never (0–365)
+# focus = 21
+# the same for work with no `attention`; 0 = never (0–365)
+# ordinary = 21
+# the same for `tracking` work; 0 = never (0–365)
+# tracking = 21
+# the same for blocked pages; 0 = blocked pages are never quiet (0–365)
+# blocked = 0
+# days a goal and all its live children may sit still before the goal is stalled (1–365)
+# goal_stall = 14
+
+# [due]
+# how far ahead the dated-items window looks (0–365)
+# window_days = 14
+# days before a due date that a page counts as due soon; 0 = off (0–180)
+# lead_days = 0
+
+# [tasks]
+# dstask tag marking a task you owe someone; empty = off (letters, digits, _ . -)
+# owed_tag = ""
+# days an owed task may age before it alerts; 0 = never alert (0–90)
+# owed_alert_days = 3
+# dstask tag marking a task you wait on; empty = off (letters, digits, _ . -)
+# waiting_tag = ""
+# how long a dstask call may take (1–10)
+# timeout_seconds = 3
+
+# [verify]
+# days after `created` before live work never verified is flagged; 0 = at once (0–90)
+# grace_days = 0
+
+# [notify]
+# send the periodic desktop notification (true or false)
+# enabled = true
+# weekdays the notification may fire (any of mon, tue, wed, thu, fri, sat, sun)
+# days = ["mon"]
+# time of day it fires (HH:MM, local time) (HH:MM)
+# at = "10:00"
+# `always` sends every slot with something to say; `change` only when it changed (one of always, change)
+# repeat = "always"
+
+# [meetings]
+# days a series may run past its next meeting before it is overdue (0–30)
+# grace_days = 0
+# days before a planned meeting that it shows as upcoming (0–30)
+# lead_days = 1
+
+# [reviews]
+# days before a review that preparing it is flagged (0–90)
+# lead_days = 14
+# how often each person is reviewed (Nd, Nw, Nm); empty = off (Nd, Nw or Nm)
+# cycle = ""
+# the date review cycles count from (set with `cycle`) (a TOML date)
+# anchor = (unset)
+
+# [schema]
+# frontmatter keys this store adds to the built-in fields (lowercase names, not built-in fields)
+# extra_fields = []
+
+# [day]
+# most items in the day view's pick list (1–20)
+# pick_max = 7
+# pick-list places kept for `focus` work (at most `pick_max`) (0–5)
+# focus_reserve = 2

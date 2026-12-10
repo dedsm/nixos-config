@@ -6,9 +6,10 @@ at test time, unset in the Nix check) holds the user's real names, so the list
 itself never enters the repository; without it that half is skipped with a
 notice. The fixed list of generic leaks is always checked.
 
-Both lists cover brain.py, the tests, docs/brain-skill.md (when the repo is
-there, i.e. not in the Nix build, which copies the skill directory only),
-SKILL.md and the templates. The deny-word scan is split in two: code, docs and
+Both lists cover brain.py, the tests, docs/brain-skill.md (when it can be
+found: BRAIN_DOCS_DIR in the Nix test build, the repo in a checkout; the CLI's
+own build copies the skill directory only and scans without it), SKILL.md and
+the templates. The deny-word scan is split in two: code, docs and
 fixtures must be clean now; SKILL.md and the templates (the manual) are only
 rewritten in v20's manual package (WP10), so `test_deny_words_manual` is
 expected red with BRAIN_DENY_WORDS set until then.
@@ -20,17 +21,24 @@ import os
 import re
 import sys
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from fixture import BRAIN_PY, HERE, SKILL, TEMPLATES
+from fixture import BRAIN_PY, HERE, SKILL, TEMPLATES, docs_dir
 
-DOC = SKILL.parents[3] / "docs" / "brain-skill.md"
+# docs/ sits at the repo root, five levels above this file's skill directory; the
+# Nix test build copies the document in and names it with BRAIN_DOCS_DIR. None
+# where neither applies (the CLI build's shallow /build/src), and then the scan
+# runs without the doc.
+_DOCS = docs_dir()
+DOC = _DOCS / "brain-skill.md" if _DOCS is not None else None
 
 # Spelled in pieces so this file does not trip its own scan.
 FIXED = ["Yubi" + "Key", "day" + "-30", "day" + " 30"]
 
 
 def _code_docs_fixtures() -> list:
-    files = [BRAIN_PY] + ([DOC] if DOC.is_file() else [])
+    files = [BRAIN_PY] + ([DOC] if DOC is not None and DOC.is_file() else [])
     files += [p for p in HERE.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
     return sorted(files)
 
@@ -40,7 +48,7 @@ def _manual() -> list:
 
 
 def _label(path) -> str:
-    for base in (SKILL, DOC.parents[1]):
+    for base in (SKILL,) + ((DOC.parents[1],) if DOC is not None else ()):
         try:
             return str(path.relative_to(base))
         except ValueError:
@@ -81,6 +89,22 @@ class Placeholders(unittest.TestCase):
 
     def test_deny_words_manual(self):
         self.assertEqual(_hits(_deny_words(self), _manual()), [])
+
+
+class DocsLookup(unittest.TestCase):
+    """The doc's location is computed at import, so it must never raise: the
+    CLI build runs this file from a shallow sandbox path without BRAIN_DOCS_DIR."""
+
+    def test_a_shallow_skill_directory_means_no_doc(self):
+        env = {k: v for k, v in os.environ.items() if k != "BRAIN_DOCS_DIR"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            for shallow in ("/build/src", "/src", "/a/b/c/d"):
+                self.assertIsNone(docs_dir(Path(shallow)))
+            self.assertEqual(docs_dir(Path("/a/b/c/d/e/f")), Path("/a/docs"))
+
+    def test_brain_docs_dir_wins(self):
+        with mock.patch.dict(os.environ, {"BRAIN_DOCS_DIR": "/x/docs"}):
+            self.assertEqual(docs_dir(Path("/build/src")), Path("/x/docs"))
 
 
 if __name__ == "__main__":

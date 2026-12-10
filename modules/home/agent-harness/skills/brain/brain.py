@@ -7,8 +7,8 @@ nixos-config alongside the brain skill; do NOT edit the deployed copy. See the
 governance note in ~/brain/AGENTS.md before changing any rule here.
 
 Subcommands:
-  check     validate frontmatter + internal links + state readings (exits
-            non-zero on errors; --staged gates only the lines a commit adds)
+  check     validate frontmatter + internal links + state readings + brain.toml
+            + PERSONAL.md (exits non-zero on errors; --staged gates what a commit adds)
   reindex   regenerate index.md's generated region and the people/orgs
             directories' generated "Where they appear" column from the pages
   q         structured query over frontmatter (status/overdue/stale/tag/kind,
@@ -21,6 +21,9 @@ Subcommands:
   new       create a schema-perfect page in the right bucket
   set       set one frontmatter field (validated), stamping dates
   unset     remove one optional frontmatter field (never a required one)
+  tag       add and remove tags: brain tag PAGE +a -b
+  config    the effective settings (brain.toml, local.toml) and where each comes
+            from; --page for one page's resolution chain, --check to validate
   done      mark a page done (status=done, finished=today)
   normalize repair-on-drift: canonicalise status/kind/tags in place
   capture   append a timestamped entry to raw/inbox.md (or a raw file from stdin)
@@ -62,6 +65,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import difflib
 import io
 import os
 import re
@@ -72,6 +76,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 # --------------------------------------------------------------------------
 # Schema — the machine-readable source of truth (Layer 1).
@@ -95,13 +100,6 @@ ATTENTIONS = ["focus", "tracking"]
 REQUIRED = ["title", "kind", "status", "created", "updated"]
 DATE_FIELDS = ["created", "updated", "started", "finished", "due", "verified"]
 LIST_FIELDS = ["tags", "links", "repos"]
-# Canonical serialisation order. Unknown keys are preserved and emitted after.
-FIELD_ORDER = [
-    "title", "kind", "status", "attention", "progress", "next", "owner",
-    "created", "updated", "verified", "started", "finished", "due",
-    "summary", "parent", "source", "sha256", "repos", "tags", "links",
-]
-
 # Kinds with a timeline: only these warn about missing started/finished. An
 # `area`/`moc`/`resource` is active without ever having "started".
 TIMELINE_KINDS = {"goal", "initiative", "project"}
@@ -127,6 +125,18 @@ ORG_TAG = "org"
 EVENT_TAG = "event"
 DIGEST_TAG = "digest"
 CATALOGUED_ELSEWHERE = {PERSON_TAG, ORG_TAG, EVENT_TAG, DIGEST_TAG}
+# v20: three more shapes, again a `kind: resource` with a tag. A series is a
+# recurring one-to-one or group meeting (it names who it is with); a perf-review
+# and its evidence pages are about one person (or `me`). Their fields are only
+# legal on the matching tag (FIELDS below); the pages themselves arrive with the
+# verbs that create them.
+SERIES_TAG = "series"
+PERF_REVIEW_TAG = "perf-review"
+EVIDENCE_TAG = "evidence"
+SHAPE_TAGS = (PERSON_TAG, ORG_TAG, EVENT_TAG, DIGEST_TAG, SERIES_TAG, PERF_REVIEW_TAG,
+              EVIDENCE_TAG)
+# A tag, as `brain tag` writes it.
+TAG_RE = re.compile(r"[a-z][a-z0-9-]*")
 # A raw/ markdown file at least this big wants a digest page: below it, reading
 # the source is cheaper than maintaining a second copy of its meaning.
 DIGEST_MIN_BYTES = 16 * 1024
@@ -137,6 +147,91 @@ SUMMARY_MAX = 200
 # `normalize` restamps it, and `brain init` runs normalize right after copying
 # the template.
 SCAFFOLD_DATE = "1970-01-01"
+
+
+
+# --------------------------------------------------------------------------
+# Page fields — the one registry (v20, design M3)
+#
+# Every frontmatter field the CLI knows, in canonical serialisation order. It
+# drives validate_page (type, range, shapes, references), `set` (typed
+# branches), `unset`, the unknown-key check, `serialize` and the reference
+# fields' share of _page_wiki_targets. `core` rows are the schema every store
+# has had since v8: validate_page checks those by hand; the others are checked
+# from their row. A key in neither this list nor `schema.extra_fields` is
+# unknown (a warning; an error in the gate when a commit adds it).
+#
+# `shapes`/`kinds`: where the field may appear (a page tag from `shapes`, OR a
+# `kind` from `kinds`; neither set = anywhere). `inherits`: a page without the
+# field takes the nearest ancestor's (see _resolve_field for the one exception).
+# --------------------------------------------------------------------------
+
+class Field(NamedTuple):
+    name: str
+    type: str = "text"      # text|enum|int|date|list|ref|refs|pattern
+    core: bool = False
+    shapes: tuple = ()
+    kinds: tuple = ()
+    inherits: bool = False
+    settable: bool = False
+    lo: int = 0
+    hi: int = 0
+    choices: tuple = ()
+    pattern: str = ""
+    ref: str = ""           # tag a referenced page must carry
+    doc: str = ""
+
+
+FIELDS = (
+    Field("title", core=True, settable=True),
+    Field("kind", "enum", core=True),
+    Field("status", "enum", core=True, settable=True),
+    Field("attention", "enum", core=True, settable=True),
+    Field("progress", core=True, settable=True),
+    Field("next", core=True, settable=True),
+    Field("owner", core=True, settable=True),
+    Field("created", "date", core=True),
+    Field("updated", "date", core=True),
+    Field("verified", "date", core=True, settable=True),
+    Field("started", "date", core=True, settable=True),
+    Field("finished", "date", core=True, settable=True),
+    Field("due", "date", core=True, settable=True),
+    Field("lead_days", "int", inherits=True, settable=True, lo=0, hi=180,
+          doc="days before `due` (or a dated milestone) that the page counts as due soon"),
+    Field("horizon", "enum", kinds=("goal",), settable=True,
+          choices=("quarter", "half", "year"), doc="how far ahead a goal reaches"),
+    Field("quiet_days", "int", kinds=("project", "initiative", "area"), inherits=True,
+          settable=True, lo=0, hi=365,
+          doc="days without activity before the page counts as quiet; 0 = never quiet"),
+    Field("owed_alert_days", "int", shapes=(PERSON_TAG,), settable=True, lo=0, hi=90,
+          doc="days an open task owed to this person may age before it alerts; 0 = never"),
+    Field("with", "refs", shapes=(SERIES_TAG,), settable=True, ref=PERSON_TAG,
+          doc="the people a series is with (person pages, at least one)"),
+    Field("cadence", "pattern", shapes=(SERIES_TAG,), settable=True, pattern=r"\d+[dwm]",
+          doc="how often a series meets: Nd, Nw or Nm; absent = ad hoc"),
+    Field("grace_days", "int", shapes=(SERIES_TAG,), settable=True, lo=0, hi=30,
+          doc="days a series may run past its next meeting before it is overdue"),
+    Field("subject", "ref", shapes=(PERF_REVIEW_TAG, EVIDENCE_TAG), settable=True,
+          ref=PERSON_TAG, doc="who a review or its evidence is about: `me` or a person page"),
+    Field("dstask_tag", "pattern", shapes=(PERSON_TAG, SERIES_TAG), settable=True,
+          pattern=r"[A-Za-z0-9_.-]+", doc="the dstask tag whose tasks belong to this page"),
+    Field("review_cycle", "pattern", shapes=(PERSON_TAG,), settable=True, pattern=r"\d+[dwm]",
+          doc="how often this person is reviewed: Nd, Nw or Nm"),
+    Field("review_anchor", "date", shapes=(PERSON_TAG,), settable=True,
+          doc="the date a review cycle counts from"),
+    Field("summary", core=True, settable=True),
+    Field("parent", "ref", core=True, settable=True),
+    Field("source", core=True),
+    Field("sha256", core=True),
+    Field("repos", "list", core=True),
+    Field("tags", "list", core=True),
+    Field("links", "list", core=True),
+)
+FIELDS_BY_NAME = {f.name: f for f in FIELDS}
+# Canonical serialisation order. Unknown keys are preserved and emitted after.
+FIELD_ORDER = [f.name for f in FIELDS]
+# Fields beyond the v8 schema: checked from their registry row.
+SHAPE_FIELDS = tuple(f for f in FIELDS if not f.core)
 
 # kind -> bucket directory used by `new` and for scope.
 KIND_BUCKET = {
@@ -385,18 +480,567 @@ def rel(path: Path) -> str:
 
 
 # --------------------------------------------------------------------------
+# Store config — brain.toml, local.toml and the one registry behind both
+#
+# CONFIG_KEYS is the single source of every tunable value: its defaults, its
+# validation, `brain config`, `brain config --defaults` (which is byte-for-byte
+# templates/brain.toml) and the docs test all come from it, and no other code
+# holds a literal for these values. Precedence, lowest to highest: the built-in
+# default < brain.toml < local.toml (machine keys only) < the nearest ancestor's
+# page field < the page's own field < a command-line flag (one run).
+#
+# brain.toml is tracked and plaintext and is read with `tomllib`, imported
+# lazily so `brain version` still runs on a Python without it. A file that
+# cannot be read is a loud error, never a silent fall back to defaults; a file
+# that parses but is invalid contributes nothing (the run then uses the
+# built-in values and `brain health` says so with the `config` token).
+# --------------------------------------------------------------------------
+
+class ConfigKey(NamedTuple):
+    key: str
+    type: str                 # int | bool | str | list | date
+    default: object
+    valid: dict               # lo/hi, choices, pattern, subset, nonempty, item_pattern
+    overridable_by: str       # "" or what overrides it below the flag
+    doc: str
+
+
+def _ck(key: str, type_: str, default, doc: str, over: str = "", **valid) -> ConfigKey:
+    return ConfigKey(key, type_, default, valid, over, doc)
+
+
+_WORK_KINDS_LIST = ["goal", "initiative", "project", "area"]
+_LIMIT_DOC = {
+    "max": "most pages this group may hold at once; 0 = no limit",
+    "kinds": "which kinds of page count toward it",
+    "statuses": "which statuses count",
+    "attentions": "which `attention` values count (`none` = no attention set)",
+    "owner": "whose pages count: any, me, or other",
+}
+
+
+def _limit_keys(group: str, kinds: list, statuses: list, attentions: list) -> list:
+    return [
+        _ck(f"limits.{group}.max", "int", 0, _LIMIT_DOC["max"], lo=0, hi=50),
+        _ck(f"limits.{group}.kinds", "list", kinds, _LIMIT_DOC["kinds"],
+            subset=_WORK_KINDS_LIST, nonempty=True),
+        _ck(f"limits.{group}.statuses", "list", statuses, _LIMIT_DOC["statuses"],
+            subset=["active", "blocked"], nonempty=True),
+        _ck(f"limits.{group}.attentions", "list", attentions, _LIMIT_DOC["attentions"],
+            subset=["focus", "tracking", "none"], nonempty=True),
+        _ck(f"limits.{group}.owner", "str", "any", _LIMIT_DOC["owner"],
+            choices=["any", "me", "other"]),
+    ]
+
+
+_QUIET_OVER = "page or ancestor `quiet_days`"
+_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+_TAG_PAT = r"[A-Za-z0-9_.-]+"
+_CADENCE_PAT = r"\d+[dwm]"
+
+CONFIG_KEYS = tuple(
+    _limit_keys("focus", ["goal", "initiative", "project"], ["active", "blocked"], ["focus"])
+    + _limit_keys("active", ["initiative", "project"], ["active"], ["focus", "none"])
+    + _limit_keys("tracking", ["goal", "initiative", "project"], ["active", "blocked"],
+                  ["tracking"])
+    + [
+        _ck("quiet.focus", "int", 21, "days without activity before `focus` work is quiet; 0 = never",
+            _QUIET_OVER, lo=0, hi=365),
+        _ck("quiet.ordinary", "int", 21, "the same for work with no `attention`; 0 = never",
+            _QUIET_OVER, lo=0, hi=365),
+        _ck("quiet.tracking", "int", 21, "the same for `tracking` work; 0 = never",
+            _QUIET_OVER, lo=0, hi=365),
+        _ck("quiet.blocked", "int", 0, "the same for blocked pages; 0 = blocked pages are never quiet",
+            lo=0, hi=365),
+        _ck("quiet.goal_stall", "int", 14,
+            "days a goal and all its live children may sit still before the goal is stalled",
+            lo=1, hi=365),
+        _ck("due.window_days", "int", 14, "how far ahead the dated-items window looks",
+            lo=0, hi=365),
+        _ck("due.lead_days", "int", 0, "days before a due date that a page counts as due soon; 0 = off",
+            "page or ancestor `lead_days`", lo=0, hi=180),
+        _ck("tasks.owed_tag", "str", "", "dstask tag marking a task you owe someone; empty = off",
+            pattern=_TAG_PAT, allow_empty=True, note="letters, digits, _ . -"),
+        _ck("tasks.owed_alert_days", "int", 3,
+            "days an owed task may age before it alerts; 0 = never alert",
+            "person `owed_alert_days`", lo=0, hi=90),
+        _ck("tasks.waiting_tag", "str", "", "dstask tag marking a task you wait on; empty = off",
+            pattern=_TAG_PAT, allow_empty=True, note="letters, digits, _ . -"),
+        _ck("tasks.timeout_seconds", "int", 3, "how long a dstask call may take", lo=1, hi=10),
+        _ck("verify.grace_days", "int", 0,
+            "days after `created` before live work never verified is flagged; 0 = at once",
+            lo=0, hi=90),
+        _ck("notify.enabled", "bool", True, "send the periodic desktop notification",
+            "local.toml"),
+        _ck("notify.days", "list", ["mon"], "weekdays the notification may fire", "local.toml",
+            subset=_DAYS, nonempty=True),
+        _ck("notify.at", "str", "10:00", "time of day it fires (HH:MM, local time)", "local.toml",
+            pattern=r"(?:[01]\d|2[0-3]):[0-5]\d", note="HH:MM"),
+        _ck("notify.repeat", "str", "always",
+            "`always` sends every slot with something to say; `change` only when it changed",
+            "local.toml", choices=["always", "change"]),
+        _ck("meetings.grace_days", "int", 0,
+            "days a series may run past its next meeting before it is overdue",
+            "series `grace_days`", lo=0, hi=30),
+        _ck("meetings.lead_days", "int", 1, "days before a planned meeting that it shows as upcoming",
+            lo=0, hi=30),
+        _ck("reviews.lead_days", "int", 14, "days before a review that preparing it is flagged",
+            lo=0, hi=90),
+        _ck("reviews.cycle", "str", "", "how often each person is reviewed (Nd, Nw, Nm); empty = off",
+            "person `review_cycle`", pattern=_CADENCE_PAT, allow_empty=True, note="Nd, Nw or Nm"),
+        _ck("reviews.anchor", "date", None, "the date review cycles count from (set with `cycle`)",
+            "person `review_anchor`"),
+        _ck("schema.extra_fields", "list", [],
+            "frontmatter keys this store adds to the built-in fields",
+            item_pattern=r"[a-z][a-z0-9_]*", note="lowercase names, not built-in fields"),
+        _ck("day.pick_max", "int", 7, "most items in the day view's pick list", lo=1, hi=20),
+        _ck("day.focus_reserve", "int", 2,
+            "pick-list places kept for `focus` work (at most `pick_max`)", lo=0, hi=5),
+    ]
+)
+# Per-machine only: valid in local.toml, refused in brain.toml.
+LOCAL_ONLY_KEYS = ("tasks.enabled",)
+_TASKS_ENABLED = _ck("tasks.enabled", "bool", True,
+                     "read dstask on this machine (false = the task source is off here)",
+                     "local.toml only")
+ALL_CONFIG_KEYS = CONFIG_KEYS + (_TASKS_ENABLED,)
+CONFIG_BY_KEY = {k.key: k for k in ALL_CONFIG_KEYS}
+# The keys a store's table in local.toml may hold.
+MACHINE_KEYS = frozenset(k.key for k in CONFIG_KEYS if k.key.startswith("notify.")) \
+    | frozenset(LOCAL_ONLY_KEYS)
+BRAIN_TOML = "brain.toml"
+PERSONAL_FILE = "PERSONAL.md"
+PERSONAL_MAX_BYTES = 8 * 1024
+# The default quiet threshold for the one place that must not depend on the
+# store's config: index.md is committed and generated, so it is identical on
+# every machine whatever brain.toml says.
+STALE_DAYS = CONFIG_BY_KEY["quiet.ordinary"].default
+
+
+def _toml_type(v) -> str:
+    return {bool: "boolean", int: "integer", float: "float", str: "string", list: "array",
+            dict: "table", datetime.date: "date", datetime.datetime: "datetime",
+            datetime.time: "time"}.get(type(v), type(v).__name__)
+
+
+def _fmt_default(v) -> str:
+    """A value as TOML source (and as `brain config` prints a list)."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(v, list):
+        return "[" + ", ".join(_fmt_default(x) for x in v) + "]"
+    if isinstance(v, datetime.date):
+        return v.isoformat()
+    return str(v)
+
+
+def _fmt_value(v) -> str:
+    """A value as `brain config` shows it: strings bare, the rest as TOML."""
+    if v is None:
+        return "(unset)"
+    return v if isinstance(v, str) and v else _fmt_default(v)
+
+
+def _describe_valid(ck: ConfigKey) -> str:
+    v = ck.valid
+    if "note" in v:
+        return v["note"]
+    if "lo" in v:
+        return f"{v['lo']}–{v['hi']}"
+    if "choices" in v:
+        return "one of " + ", ".join(v["choices"])
+    if "subset" in v:
+        return "any of " + ", ".join(v["subset"])
+    if ck.type == "date":
+        return "a TOML date"
+    if ck.type == "bool":
+        return "true or false"
+    if "pattern" in v:
+        return "matching " + v["pattern"]
+    if "item_pattern" in v:
+        return "each matching " + v["item_pattern"]
+    return ""
+
+
+def _check_value(ck: ConfigKey, v) -> str | None:
+    """Why `v` is not a valid value for `ck`, or None. `type(v) is int`, so a
+    boolean never passes for a number."""
+    spec = ck.valid
+    if ck.type == "int":
+        if type(v) is not int:
+            return f"expected integer, got {_toml_type(v)}"
+        if not spec["lo"] <= v <= spec["hi"]:
+            return f"must be between {spec['lo']} and {spec['hi']}, got {v}"
+    elif ck.type == "bool":
+        if type(v) is not bool:
+            return f"expected boolean, got {_toml_type(v)}"
+    elif ck.type == "str":
+        if type(v) is not str:
+            return f"expected string, got {_toml_type(v)}"
+        if "choices" in spec and v not in spec["choices"]:
+            return "must be one of " + ", ".join(f'"{c}"' for c in spec["choices"]) \
+                + f', got "{v}"'
+        if "pattern" in spec and not (spec.get("allow_empty") and v == "") \
+                and not re.fullmatch(spec["pattern"], v):
+            return f'"{v}" does not match {spec["pattern"]}'
+    elif ck.type == "date":
+        if v is not None and type(v) is not datetime.date:
+            return f"expected a TOML date (YYYY-MM-DD, not quoted), got {_toml_type(v)}"
+    elif ck.type == "list":
+        if type(v) is not list:
+            return f"expected array, got {_toml_type(v)}"
+        if spec.get("nonempty") and not v:
+            return "must not be empty"
+        for i, item in enumerate(v):
+            if type(item) is not str:
+                return f"item {i + 1}: expected string, got {_toml_type(item)}"
+            if "subset" in spec and item not in spec["subset"]:
+                return f'item "{item}" is not one of ' + ", ".join(spec["subset"])
+            if "item_pattern" in spec and not re.fullmatch(spec["item_pattern"], item):
+                return f'item "{item}" does not match {spec["item_pattern"]}'
+            if ck.key == "schema.extra_fields" and item in FIELDS_BY_NAME:
+                return f'"{item}" is already a built-in field'
+    return None
+
+
+class ConfigUnavailable(Exception):
+    """brain.toml or local.toml exists but cannot be read at all (no tomllib):
+    never a reason to fall back to defaults."""
+
+
+class Config:
+    """The effective values and where each came from, plus what was wrong with
+    the files. `errors` are brain.toml's; `local_errors` are the machine
+    file's, which never block a commit (a machine's own file must not stop
+    every other machine's commits, or its own, from landing)."""
+
+    def __init__(self):
+        self.values = {k.key: k.default for k in ALL_CONFIG_KEYS}
+        self.sources = {k.key: "default" for k in ALL_CONFIG_KEYS}
+        self.errors: list = []
+        self.local_errors: list = []
+        self.warnings: list = []
+        # Shown by `brain config` only: a machine may hold a local.toml for
+        # one store and not another, which is no reason to warn on every check.
+        self.notes: list = []
+
+    def __getitem__(self, key: str):
+        return self.values[key]
+
+    def source(self, key: str) -> str:
+        return self.sources[key]
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors and not self.local_errors
+
+
+def _default_config() -> Config:
+    return Config()
+
+
+def _import_tomllib():
+    try:
+        import tomllib  # noqa: PLC0415 — lazy: only a store with a config file needs it
+    except ImportError as e:
+        raise ConfigUnavailable(
+            f"{BRAIN_TOML}: cannot be read: tomllib is not importable (it needs Python 3.11 "
+            f"or newer; this is {sys.version.split()[0]}) — run the brain CLI the nix build "
+            f"installs, not a system python") from e
+    return tomllib
+
+
+def _toml_error_position(text: str, e: Exception) -> tuple:
+    """(line, column, message) of a TOML parse error. An error at the end of
+    the document is reported at the end of the last line that has content, which
+    is where the text stopped making sense."""
+    msg = str(e)
+    m = re.search(r"\s*\(at (?:line (\d+), column (\d+)|end of document)\)$", msg)
+    line = col = None
+    if m:
+        msg = msg[:m.start()]
+        if m.group(1):
+            line, col = int(m.group(1)), int(m.group(2))
+    lines = text.split("\n")
+    last = max((i for i, ln in enumerate(lines) if ln.strip()), default=0)
+    if line is None or line > last + 1 or (line == last + 1 and col == 1):
+        line, col = last + 1, len(lines[last]) + 1
+    return line, col, msg
+
+
+def _config_children(prefix: str) -> set:
+    cut = len(prefix) + 1 if prefix else 0
+    return {k.key[cut:].split(".")[0] for k in ALL_CONFIG_KEYS
+            if not prefix or k.key.startswith(prefix + ".")}
+
+
+def _flatten_config(tbl: dict, prefix: str, tag: str, errors: list) -> dict:
+    """The leaf keys of a parsed TOML table as {dotted key: value}, with an
+    error (and a suggestion) for every table or key the registry lacks."""
+    out = {}
+    children = _config_children(prefix)
+    for name, val in tbl.items():
+        path = f"{prefix}.{name}" if prefix else name
+        if name not in children:
+            kind = "table" if isinstance(val, dict) else "key"
+            near = difflib.get_close_matches(name, sorted(children), n=1, cutoff=0.6)
+            hint = ""
+            if near:
+                hint = f" — did you mean '{(prefix + '.' if prefix else '') + near[0]}'?"
+            errors.append(f"{tag}{path}: unknown {kind}{hint}")
+        elif path in CONFIG_BY_KEY:
+            out[path] = val
+        elif isinstance(val, dict):
+            out.update(_flatten_config(val, path, tag, errors))
+        else:
+            errors.append(f"{tag}{path}: expected a table, got {_toml_type(val)}")
+    return out
+
+
+def _validate_config_values(flat: dict, tag: str, errors: list, allowed=None) -> dict:
+    good = {}
+    for key, val in flat.items():
+        if allowed is not None and key not in allowed:
+            errors.append(f"{tag}{key}: not a machine key — a store's table in local.toml "
+                          f"holds only tasks.enabled and notify.*")
+            continue
+        why = _check_value(CONFIG_BY_KEY[key], val)
+        if why:
+            errors.append(f"{tag}{key}: {why}")
+        else:
+            good[key] = val
+    return good
+
+
+def _cross_key_errors(values: dict, tag: str) -> list:
+    errs = []
+    owed, waiting = values["tasks.owed_tag"], values["tasks.waiting_tag"]
+    if owed and owed == waiting:
+        errs.append(f"{tag}tasks.owed_tag: must differ from tasks.waiting_tag (both are "
+                    f'"{owed}")')
+    if (values["reviews.anchor"] is None) != (values["reviews.cycle"] == ""):
+        errs.append(f"{tag}reviews.anchor: set it if and only if reviews.cycle is set")
+    if values["day.focus_reserve"] > values["day.pick_max"]:
+        errs.append(f"{tag}day.focus_reserve: must not exceed day.pick_max "
+                    f"({values['day.focus_reserve']} > {values['day.pick_max']})")
+    return errs
+
+
+def _parse_toml(text: str, label: str, errors: list):
+    """The parsed table, or None after appending `label:line:col: message`."""
+    tomllib = _import_tomllib()
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        line, col, msg = _toml_error_position(text, e)
+        errors.append(f"{label}:{line}:{col}: {msg}")
+        return None
+
+
+def _config_from_texts(brain_text: str | None, local_text: str | None = None,
+                       store: str = "") -> Config:
+    """The effective config from the two files' text (None = no such file).
+    Pure but for the lazy tomllib import: the file readers sit around it."""
+    cfg = Config()
+    if brain_text is not None:
+        data = _parse_toml(brain_text, BRAIN_TOML, cfg.errors)
+        if data is not None:
+            errs: list = []
+            flat = _flatten_config(data, "", f"{BRAIN_TOML}: ", errs)
+            for key in LOCAL_ONLY_KEYS:
+                if key in flat:
+                    del flat[key]
+                    errs.append(f"{BRAIN_TOML}: {key}: not a store key — it is per machine: "
+                                f'set it under [stores."<path>".tasks] in local.toml')
+            good = _validate_config_values(flat, f"{BRAIN_TOML}: ", errs)
+            merged = {**{k.key: k.default for k in ALL_CONFIG_KEYS}, **good}
+            if not errs:
+                errs += _cross_key_errors(merged, f"{BRAIN_TOML}: ")
+            cfg.errors += errs
+            if not errs:
+                for key, val in good.items():
+                    cfg.values[key], cfg.sources[key] = val, BRAIN_TOML
+    if local_text is not None:
+        errs = []
+        data = _parse_toml(local_text, "local.toml", errs)
+        if data is not None:
+            tag = "local.toml: "
+            for name in data:
+                if name != "stores":
+                    errs.append(f"{tag}{name}: unknown table — local.toml holds "
+                                f'[stores."<absolute store path>"] tables')
+            stores = data.get("stores", {})
+            mine, seen = None, {}
+            if not isinstance(stores, dict):
+                errs.append(f"{tag}stores: expected a table, got {_toml_type(stores)}")
+                stores = {}
+            here = _store_key(store) if store else None
+            # Every table is validated, not only this store's: a mistyped
+            # path or value must be reported on every machine that reads the
+            # file, never silently dropped.
+            for path, tbl in stores.items():
+                ttag = f'{tag}stores."{path}": '
+                if not isinstance(tbl, dict):
+                    errs.append(f"{ttag}expected a table, got {_toml_type(tbl)}")
+                    continue
+                key = None
+                if not path.startswith("/"):
+                    errs.append(f"{ttag}not an absolute path — name the store by its "
+                                f"absolute path (no ~, no relative path)")
+                else:
+                    key = _store_key(path)
+                    if key in seen:
+                        errs.append(f'{ttag}names the same store as stores."{seen[key]}"')
+                        continue
+                    seen[key] = path
+                if key is not None and key == here:
+                    ttag = tag             # this store's own table: the short form
+                flat = _flatten_config(tbl, "", ttag, errs)
+                good = _validate_config_values(flat, ttag, errs, allowed=MACHINE_KEYS)
+                if key == here:
+                    mine = good
+            if mine is None and here is not None:
+                named = f" (it names {', '.join(sorted(map(str, stores)))})" if stores else ""
+                cfg.notes.append(
+                    f'local.toml: no [stores."{store}"] table matches this store, so its '
+                    f"machine keys keep their defaults{named}")
+            if mine is not None and not errs:
+                for key, val in mine.items():
+                    cfg.values[key], cfg.sources[key] = val, "local.toml"
+        cfg.local_errors += errs
+    return cfg
+
+
+def _store_key(path: str) -> str:
+    """A store path as local.toml matches it: trailing slashes dropped and
+    symlinks resolved, so `/a/brain/` and a symlinked `/a/brain` both match."""
+    trimmed = path.rstrip("/") or "/"
+    try:
+        return str(Path(trimmed).resolve())
+    except (OSError, RuntimeError):
+        return trimmed
+
+
+def _local_config_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "brain" / "local.toml"
+
+
+def _read_text_or_none(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigUnavailable(f"{path.name}: cannot be read: {e}") from e
+
+
+def _staged_blob_strict(relp: str) -> str | None:
+    """The index's copy of `relp`, None when the index has no such path (a
+    staged deletion included). Any other git trouble raises StagedTreeError:
+    "no config" must never be what a failed read looks like."""
+    r = _git_store("ls-files", "--stage", "--", relp)
+    if r.state != "ok":
+        raise StagedTreeError(_git_failure("ls-files", r))
+    if not r.stdout.strip():
+        return None
+    r = _git_store("show", f":{relp}")
+    if r.state != "ok":
+        raise StagedTreeError(_git_failure("show", r))
+    return r.stdout
+
+
+def _load_config(source: str = "worktree") -> Config:
+    """The effective config of the store at `brain_dir()`: brain.toml from the
+    working tree, or (`source="index"`) the blob a commit would record, plus the
+    machine's local.toml. Raises ConfigUnavailable when a file exists that
+    cannot be parsed at all (no tomllib), and StagedTreeError when the index
+    cannot be read."""
+    if source == "index":
+        brain_text = _staged_blob_strict(BRAIN_TOML)
+    elif source == "worktree":
+        brain_text = _read_text_or_none(brain_dir() / BRAIN_TOML)
+    else:
+        raise ValueError(f"unknown config source: {source}")
+    local_text = _read_text_or_none(_local_config_path())
+    return _config_from_texts(brain_text, local_text, str(brain_dir()))
+
+
+def _config_or_defaults(source: str = "worktree") -> Config:
+    """For commands that merely consume thresholds: an unreadable file stops
+    them (never defaults); an invalid one is reported and contributes nothing,
+    so the built-in values apply, as `brain health` does."""
+    try:
+        cfg = _load_config(source)
+    except ConfigUnavailable as e:
+        die(str(e))
+    except StagedTreeError as e:
+        die(f"cannot read the staged tree: {e}")
+    for err in cfg.errors + cfg.local_errors:
+        print(f"warning: {err} — that file is ignored (see `brain config --check`)",
+              file=sys.stderr)
+    return cfg
+
+
+def _scaffold_text() -> str:
+    """templates/brain.toml, generated: every key, its default and one line of
+    doc, all commented out so a fresh store behaves exactly as no file would."""
+    out = [
+        "# brain.toml — this store's settings, read by every brain command.",
+        "# Every line below is commented out: a key left alone keeps the default shown, so",
+        "# a store with no brain.toml behaves exactly like this one. Uncomment and edit a",
+        "# line to change it. `brain config` shows each value in force and where it came",
+        "# from; `brain check` validates this file (the pre-commit gate included).",
+    ]
+    table = None
+    for ck in CONFIG_KEYS:
+        tbl, _, name = ck.key.rpartition(".")
+        if tbl != table:
+            out += ["", f"# [{tbl}]"]
+            table = tbl
+        valid = _describe_valid(ck)
+        out.append(f"# {ck.doc}" + (f" ({valid})" if valid else ""))
+        out.append(f"# {name} = " + ("(unset)" if ck.default is None else _fmt_default(ck.default)))
+    return "\n".join(out) + "\n"
+
+
+# Rules compiled into the CLI that `brain config` lists but no file can change.
+def _builtin_rules() -> list:
+    return [
+        ("log.max_lines / log.keep_entries", f"{LOG_MAX_LINES} / {LOG_KEEP_ENTRIES}"),
+        ("inbox.age_days", str(HEALTH_INBOX_AGE_DAYS)),
+        ("log.quiet_days", str(HEALTH_LOG_QUIET_DAYS)),
+        ("digest.age_days / digest.min_size", f"{HEALTH_DIGEST_AGE_DAYS} / "
+                                              f"{DIGEST_MIN_BYTES // 1024} KiB"),
+        ("page.oversize_lines", str(OVERSIZE_LINES)),
+        ("now.max_lines / now.stale_days", f"{NOW_MAX_LINES} / {NOW_STALE_DAYS}"),
+        ("snooze.days", str(SNOOZE_DAYS)),
+        ("shape tags", ", ".join(SHAPE_TAGS)),
+    ]
+
+
+def _chain_text(chain: list) -> str:
+    return "; ".join(f"{label} {val}" + (" ←" if hit else "") for label, val, hit in chain)
+
+
+# --------------------------------------------------------------------------
 # Frontmatter parse / serialise
 # --------------------------------------------------------------------------
 
 class Page:
     """A markdown page: ordered frontmatter fields + the body after it."""
 
-    def __init__(self, path: Path, fields: dict, order: list, body: str, has_fm: bool):
+    def __init__(self, path: Path, fields: dict, order: list, body: str, has_fm: bool,
+                 key_lines: dict | None = None, rejects: list | None = None):
         self.path = path
         self.fields = fields      # key -> str | list[str]
         self.order = order        # original key order (for unknown-key stability)
         self.body = body          # everything after the closing ---
         self.has_fm = has_fm
+        self.key_lines = key_lines or {}   # key -> 1-based line of its `key:` in the file
+        self.rejects = rejects or []       # (line, text) of frontmatter lines nothing parsed
 
     @property
     def slug(self) -> str:
@@ -420,6 +1064,8 @@ def parse_page(path: Path, text: str | None = None) -> Page:
 
     fields: dict = {}
     order: list = []
+    key_lines: dict = {}
+    rejects: list = []
     lines = fm.split("\n")
     i = 0
     while i < len(lines):
@@ -427,11 +1073,13 @@ def parse_page(path: Path, text: str | None = None) -> Page:
         if not line.strip() or line.lstrip().startswith("#"):
             i += 1
             continue
-        m = re.match(r"^([A-Za-z0-9_]+):\s?(.*)$", line)
+        m = re.match(r"^([A-Za-z0-9_-]+):\s?(.*)$", line)
         if not m:
+            rejects.append((i + 2, line))   # line 1 is the opening ---
             i += 1
             continue
         key, val = m.group(1), m.group(2)
+        key_lines.setdefault(key, i + 2)
         if val == "" and i + 1 < len(lines) and re.match(r"^\s*-\s+", lines[i + 1]):
             # block list
             items = []
@@ -450,7 +1098,15 @@ def parse_page(path: Path, text: str | None = None) -> Page:
             fields[key] = _unquote(val.strip())
         order.append(key)
         i += 1
-    return Page(path, fields, order, rest, has_fm=True)
+    return Page(path, fields, order, rest, has_fm=True, key_lines=key_lines, rejects=rejects)
+
+
+def _frontmatter_rejects(text: str) -> list:
+    """(line, text) of every frontmatter line parse_page could not read — a
+    line that is neither `key: value`, a comment, nor an item of the block list
+    above it. parse_page drops these silently, so without this a typo'd line
+    (or a value continued onto a second line) vanishes on the next write."""
+    return parse_page(Path("<text>"), text).rejects
 
 
 def _unquote(s: str) -> str:
@@ -763,12 +1419,24 @@ def _sub_outside_verbatim(pat, repl: str, text: str) -> tuple:
     return "".join(out), n
 
 
+def _ref_values(v) -> list:
+    """The strings of a reference field's value, whether it is a list or a
+    single value (a hand-written scalar `with: [[x]]` still counts as a link)."""
+    if isinstance(v, list):
+        return [str(x) for x in v]
+    return [str(v)] if v else []
+
+
 def _page_wiki_targets(page: Page) -> set:
     """Every wikilink target a page carries: `parent`, `source`, `links`
     items, body."""
     parent = str(page.fields.get("parent") or "").strip()
     text = parent + "\n" + str(page.fields.get("source") or "") + "\n"
     text += "\n".join(str(x) for x in (page.fields.get("links") or []))
+    # v20 reference fields: a series' `with` and a review's `subject` are links
+    # like `parent`, so they are linted, counted as backlinks and rewritten by mv.
+    text += "\n" + "\n".join(_ref_values(page.fields.get("with")))
+    text += "\n" + "\n".join(_ref_values(page.fields.get("subject")))
     text += "\n" + _lintable(page.body)
     targets = {t for m in WIKILINK_RE.finditer(text) if (t := m.group(1).strip())}
     # A hand-written bare `parent: hub` (no brackets) is still a reference —
@@ -791,22 +1459,27 @@ def _store_md_files() -> list:
 
 
 def _lint_sources(source: str = "worktree") -> list:
-    """The pages whose outgoing links are linted: all pages, plus index.md,
-    parsed from the working tree or (`source="index"`) from the git index —
-    what a commit will record, so an uncommitted page linking to another
-    uncommitted page cannot fail a commit that contains neither."""
+    """The pages whose outgoing links are linted: all pages, plus index.md and
+    PERSONAL.md (the owner's instructions link to fact pages), parsed from the
+    working tree or (`source="index"`) from the git index — what a commit will
+    record, so an uncommitted page linking to another uncommitted page cannot
+    fail a commit that contains neither."""
     sources = _pages_at(source)
     if source == "index":
-        text = _staged_blob("index.md")
-        if text is not None:
-            sources.append(parse_page(brain_dir() / "index.md", text))
+        # Strict: a failed read raises StagedTreeError (an error in cmd_check),
+        # never "no such file", which would skip the file's links unseen.
+        for name in ("index.md", PERSONAL_FILE):
+            text = _staged_blob_strict(name)
+            if text is not None:
+                sources.append(parse_page(brain_dir() / name, text))
         return sources
-    index = brain_dir() / "index.md"
-    if index.exists():
-        try:
-            sources.append(parse_page(index))
-        except (OSError, UnicodeDecodeError):
-            pass
+    for name in ("index.md", PERSONAL_FILE):
+        extra = brain_dir() / name
+        if extra.exists():
+            try:
+                sources.append(parse_page(extra))
+            except (OSError, UnicodeDecodeError):
+                pass
     return sources
 
 
@@ -1024,12 +1697,9 @@ def _state_lint_page(path: Path, staged: bool) -> list:
             for n, rule, ev, why in hits]
 
 
-def _link_lint(universe: list | None = None, source: str = "worktree") -> tuple:
-    """(errors, warnings) across the store. Deterministic and whole-store:
-    inbound links break when a *different* file is deleted or renamed, so
-    linting a subset can never vouch for anything. `universe` overrides what
-    counts as existing (store-relative paths) — the gate passes the git index,
-    and `source="index"` to lint the links of the pages the index holds."""
+def _link_universe(universe: list | None = None) -> tuple:
+    """(stems, path_refs) of the files a link may name: `universe` (store-
+    relative paths) or the store's markdown files."""
     if universe is None:
         universe = [rel(p) for p in _store_md_files()]
     stems: dict = {}
@@ -1039,23 +1709,40 @@ def _link_lint(universe: list | None = None, source: str = "worktree") -> tuple:
             continue
         path_refs.add(r[: -len(".md")])
         stems.setdefault(Path(r).stem, []).append(r)
+    return stems, path_refs
 
+
+def _link_problem(target: str, stems: dict, path_refs: set) -> str | None:
+    """Why `[[target]]` does not resolve (broken, or ambiguous by stem), or None."""
+    if "/" in target:
+        if target not in path_refs:
+            return f"broken link [[{target}]] — no such page"
+        return None
+    hits = stems.get(target, [])
+    if not hits:
+        return f"broken link [[{target}]] — no such page"
+    if len(hits) > 1:
+        return (f"ambiguous link [[{target}]] — matches {', '.join(sorted(hits))}; "
+                f"use the path form")
+    return None
+
+
+def _link_lint(universe: list | None = None, source: str = "worktree") -> tuple:
+    """(errors, warnings) across the store. Deterministic and whole-store:
+    inbound links break when a *different* file is deleted or renamed, so
+    linting a subset can never vouch for anything. `universe` overrides what
+    counts as existing (store-relative paths) — the gate passes the git index,
+    and `source="index"` to lint the links of the pages the index holds."""
+    stems, path_refs = _link_universe(universe)
     errors, warnings = [], []
     for page in _lint_sources(source):
         r = rel(page.path)
         if r in _LINT_EXEMPT_FILES or r.startswith(tuple(d + "/" for d in _LINT_EXEMPT_DIRS)):
             continue
         for target in sorted(_page_wiki_targets(page)):
-            if "/" in target:
-                if target not in path_refs:
-                    errors.append(f"{r}: broken link [[{target}]] — no such page")
-            else:
-                hits = stems.get(target, [])
-                if not hits:
-                    errors.append(f"{r}: broken link [[{target}]] — no such page")
-                elif len(hits) > 1:
-                    errors.append(f"{r}: ambiguous link [[{target}]] — matches "
-                                  f"{', '.join(sorted(hits))}; use the path form")
+            problem = _link_problem(target, stems, path_refs)
+            if problem:
+                errors.append(f"{r}: {problem}")
         for m in MD_LINK_RE.finditer(_lintable(page.body)):
             target = m.group(1)
             if SCHEME_RE.match(target) or target.startswith("#"):
@@ -1104,11 +1791,294 @@ def cmd_links(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# References between pages: ancestors, cycles and the resolved value of a
+# field that has a store-wide default (design M3)
+# --------------------------------------------------------------------------
+
+class _RefIndex:
+    """Resolves a reference to a page the way the link linter does: a bare
+    slug by its (unique) stem, a path form by the path. Ambiguous or missing
+    resolves to None, so an ancestor walk stops where a link would be an error."""
+
+    def __init__(self, pages: list):
+        self.by_path: dict = {}
+        self.by_stem: dict = {}
+        for pg in pages:
+            self.by_path[rel(pg.path)[: -len(".md")]] = pg
+            self.by_stem.setdefault(pg.slug, []).append(pg)
+
+    def resolve(self, ref) -> "Page | None":
+        t = _ref_target(str(ref or "")).removesuffix(".md")
+        if not t:
+            return None
+        if "/" in t:
+            return self.by_path.get(t)
+        hits = self.by_stem.get(t, [])
+        return hits[0] if len(hits) == 1 else None
+
+    def parent_of(self, page: "Page") -> "Page | None":
+        return self.resolve(page.fields.get("parent"))
+
+
+def _ancestors(page: "Page", index: _RefIndex) -> list:
+    """The pages above `page` through `parent`, nearest first. Cycle-safe: the
+    walk stops where it would revisit a page, where `parent` names no page, and
+    where its name is ambiguous."""
+    chain, seen, cur = [], {page.path}, page
+    while True:
+        up = index.parent_of(cur)
+        if up is None or up.path in seen:
+            return chain
+        chain.append(up)
+        seen.add(up.path)
+        cur = up
+
+
+def _parent_cycles(pages: list) -> list:
+    """Every loop in the `parent` graph, each once, as a list of pages starting
+    at the loop's smallest path."""
+    index = _RefIndex(pages)
+    found, reported = [], set()
+    for pg in pages:
+        pos: dict = {}
+        path: list = []
+        cur = pg
+        while cur is not None and cur.path not in pos:
+            pos[cur.path] = len(path)
+            path.append(cur)
+            cur = index.parent_of(cur)
+        if cur is None:
+            continue
+        loop = path[pos[cur.path]:]
+        key = frozenset(p.path for p in loop)
+        if key in reported:
+            continue
+        reported.add(key)
+        start = min(range(len(loop)), key=lambda i: rel(loop[i].path))
+        found.append(loop[start:] + loop[:start])
+    return sorted(found, key=lambda lp: rel(lp[0].path))
+
+
+def _cycle_errors(pages: list) -> list:
+    out = []
+    for loop in _parent_cycles(pages):
+        names = " → ".join(page_ref(p) for p in loop + [loop[0]])
+        out.append(f"{rel(loop[0].path)}: parent cycle: {names} — break it with "
+                   f"`brain unset <page> parent`")
+    return out
+
+
+class Resolved(NamedTuple):
+    value: object
+    source: str         # "default <key>", "brain.toml <key>", "local.toml <key>",
+                        # "ancestor <path>", "page" or "flag"
+    chain: list         # (label, value text, applies) from the lowest layer up
+
+    @property
+    def never(self) -> bool:
+        """A 0 from config or a page means "never"; only a flag's 0 is literal."""
+        return self.value == 0 and self.source != "flag"
+
+
+# field -> the config key its default comes from (quiet_days chooses per page)
+_FIELD_CONFIG_KEY = {"lead_days": "due.lead_days", "owed_alert_days": "tasks.owed_alert_days",
+                     "grace_days": "meetings.grace_days", "review_cycle": "reviews.cycle",
+                     "review_anchor": "reviews.anchor"}
+
+
+def _quiet_config_key(page: "Page") -> str:
+    """Which `quiet.*` key governs this page: its status first (blocked pages
+    have their own, and nothing overrides it), then its attention."""
+    if page.fields.get("status") == "blocked":
+        return "quiet.blocked"
+    return {"focus": "quiet.focus", "tracking": "quiet.tracking"}.get(
+        str(page.fields.get("attention") or ""), "quiet.ordinary")
+
+
+def _own_field(page: "Page", name: str):
+    """The page's own value of a registry field, typed, or None when it is
+    absent or malformed (validate_page reports a malformed one)."""
+    f = FIELDS_BY_NAME[name]
+    v = page.fields.get(name)
+    if v is None or isinstance(v, list) or _bad_value(f, v):
+        return None
+    return int(v) if f.type == "int" else v
+
+
+def _resolve_field(page: "Page", name: str, cfg: Config, index: _RefIndex,
+                   flag=None) -> Resolved:
+    """The value in force for `name` on `page` and where it comes from: the
+    built-in default, brain.toml, local.toml, the nearest ancestor, the page,
+    then a flag, each overriding the one before. The worked cases are in the
+    design (M3): an ancestor's `quiet_days` reaches only pages with no
+    `attention`, and a blocked page answers to `quiet.blocked` alone."""
+    spec = FIELDS_BY_NAME[name]
+    chain: list = []
+    if name == "quiet_days":
+        key = _quiet_config_key(page)
+        overridable = key != "quiet.blocked"
+        inherit = overridable and not page.fields.get("attention")
+    else:
+        key = _FIELD_CONFIG_KEY[name]
+        overridable, inherit = True, spec.inherits
+    layers = [(f"{cfg.source(key)} {key}", cfg[key], cfg.source(key) + " " + key)]
+    if inherit:
+        for anc in reversed(_ancestors(page, index)):       # farthest first, nearest wins
+            v = _own_field(anc, name)
+            if v is not None:
+                layers.append((f"ancestor {rel(anc.path)}", v, f"ancestor {rel(anc.path)}"))
+    if overridable:
+        v = _own_field(page, name)
+        if v is not None and _field_allowed(spec, page):
+            layers.append(("page", v, "page"))
+    if flag is not None:
+        layers.append(("flag", flag, "flag"))
+    win = len(layers) - 1
+    for i, (label, val, _) in enumerate(layers):
+        chain.append((label, _fmt_value(val), i == win))
+    return Resolved(layers[win][1], layers[win][2], chain)
+
+
+def _label(names: tuple) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+
+
+def _field_allowed(f: Field, page: "Page") -> bool:
+    """Whether `f` may appear on `page`: its shape tag or its kind."""
+    if not f.shapes and not f.kinds:
+        return True
+    tags = page.fields.get("tags")
+    return bool(set(tags if isinstance(tags, list) else []) & set(f.shapes)) \
+        or page.fields.get("kind") in f.kinds
+
+
+def _bad_value(f: Field, v) -> str | None:
+    """Why `v` (a parsed frontmatter value) is no good for registry field `f`,
+    or None. `me` is the one non-link a reference field accepts, on `subject`."""
+    if f.type == "refs":
+        if not isinstance(v, list):
+            return "must be a list of [[page]] links"
+        bad = [x for x in v if not re.fullmatch(r"\[\[[^\]]+\]\]", str(x).strip())]
+        return f"item '{bad[0]}' is not a [[wikilink]]" if bad else None
+    if isinstance(v, list):
+        return "must be a single value, not a list"
+    v = str(v)
+    if f.type == "int":
+        if not re.fullmatch(r"\d+", v) or not f.lo <= int(v) <= f.hi:
+            return f"'{v}' is not an integer {f.lo}–{f.hi}"
+    elif f.type == "enum":
+        if v not in f.choices:
+            return f"'{v}' is not one of {list(f.choices)}"
+    elif f.type == "pattern":
+        if not re.fullmatch(f.pattern, v):
+            return f"'{v}' does not match {f.pattern}"
+    elif f.type == "date":
+        if not is_valid_date(v):
+            return f"'{v}' is not an ISO YYYY-MM-DD date"
+    elif f.type == "ref":
+        if v != "me" and not re.fullmatch(r"\[\[[^\]]+\]\]", v.strip()):
+            return f"'{v}' is neither `me` nor a [[wikilink]]"
+    return None
+
+
+def _near_miss(key: str) -> str | None:
+    """The registered field a key is probably a typo of: its hyphen form, or a
+    close spelling."""
+    if "-" in key and key.replace("-", "_") in FIELDS_BY_NAME:
+        return key.replace("-", "_")
+    near = difflib.get_close_matches(key, list(FIELDS_BY_NAME), n=1, cutoff=0.8)
+    return near[0] if near else None
+
+
+def _field_findings(page: "Page", extra: frozenset, added: set | None,
+                    incomplete_ok: bool) -> tuple:
+    """(errors, warnings) from the field registry for one page: shape fields on
+    the wrong shape or malformed, a series without `with`, near-miss and
+    unknown keys, and frontmatter lines nothing could read. `added` is the set
+    of new-side line numbers a staged commit adds (None outside the gate): an
+    unknown key or an unreadable line is an error only on those lines."""
+    errors, warnings = [], []
+    r = rel(page.path)
+    f = page.fields
+    for spec in SHAPE_FIELDS:
+        if spec.name not in f:
+            continue
+        if not _field_allowed(spec, page):
+            where = _label(spec.shapes) if spec.shapes else _label(spec.kinds)
+            if spec.shapes and spec.kinds:
+                where = _label(spec.shapes + spec.kinds)
+            errors.append(f"{r}: '{spec.name}' is allowed only on {where} pages")
+            continue
+        why = _bad_value(spec, f[spec.name])
+        if why:
+            errors.append(f"{r}: {spec.name} {why}")
+    tags = f.get("tags") if isinstance(f.get("tags"), list) else []
+    if SERIES_TAG in tags and not incomplete_ok and not f.get("with"):
+        errors.append(f"{r}: series without 'with' — a series names the people it is with "
+                      f"(brain set {page.slug} with <person>)")
+    for key in page.order:
+        if key in FIELDS_BY_NAME or key in extra:
+            continue
+        near = _near_miss(key)
+        if near:
+            errors.append(f"{r}: key '{key}' looks like the field '{near}' — did you mean "
+                          f"'{near}'? (rename it; a genuinely different field is declared "
+                          f"under schema.extra_fields in brain.toml)")
+        elif added is not None and page.key_lines.get(key) in added:
+            errors.append(f"{r}: unknown key '{key}' — declare it under [schema] "
+                          f"extra_fields in brain.toml, or remove it")
+        else:
+            warnings.append(f"{r}: unknown key '{key}' — declare it under [schema] "
+                            f"extra_fields in brain.toml, or remove it")
+    for n, text in page.rejects:
+        msg = f"{r}:{n}: frontmatter line not understood: {text.strip()!r} (a `key: value` " \
+              f"pair, a `- item` under a list key, or a comment)"
+        (errors if added is not None and n in added else warnings).append(msg)
+    return errors, warnings
+
+
+def _ref_findings(pages: list, only: str | None = None) -> list:
+    """Errors for `with`/`subject` references that resolve to a page that is
+    not a person (a missing or ambiguous target is the link lint's error).
+    `only`: judge just the page at that store-relative path."""
+    index = _RefIndex(pages)
+    out = []
+    for pg in pages:
+        if only is not None and rel(pg.path) != only:
+            continue
+        for name in ("with", "subject"):
+            spec = FIELDS_BY_NAME[name]
+            for ref in _ref_values(pg.fields.get(name)):
+                if ref.strip() == "me":
+                    continue
+                target = index.resolve(ref)
+                if target is not None and spec.ref not in (target.fields.get("tags") or []):
+                    out.append(f"{rel(pg.path)}: '{name}' names [[{_ref_target(ref)}]], "
+                               f"which is not a {spec.ref} page (tag {spec.ref})")
+    return out
+
+
+def _extra_fields(cfg: Config | None = None) -> frozenset:
+    """The store's `schema.extra_fields`. Writers pass no config: it is read
+    from the working tree, quietly (an invalid file means no extras)."""
+    if cfg is None:
+        try:
+            cfg = _load_config()
+        except (ConfigUnavailable, StagedTreeError):
+            return frozenset()
+    return frozenset(cfg["schema.extra_fields"])
+
+
+# --------------------------------------------------------------------------
 # check (Layer 2 — the gate)
 # --------------------------------------------------------------------------
 
-def validate_page(page: Page, required_fm: bool) -> tuple:
-    """Return (errors, warnings) for one page."""
+def validate_page(page: Page, required_fm: bool, extra: frozenset | None = None,
+                  added: set | None = None, incomplete_ok: bool = False) -> tuple:
+    """Return (errors, warnings) for one page. `extra` is the store's declared
+    extra fields (default: read from brain.toml); `added` the new-side lines a
+    staged commit adds, which make unknown keys and unreadable lines errors;
+    `incomplete_ok` lets `brain tag` write a series before it has its `with`."""
     errors, warnings = [], []
     r = rel(page.path)
     if not page.has_fm:
@@ -1117,6 +2087,10 @@ def validate_page(page: Page, required_fm: bool) -> tuple:
         return errors, warnings
 
     f = page.fields
+    fe, fw = _field_findings(page, _extra_fields() if extra is None else extra, added,
+                             incomplete_ok)
+    errors += fe
+    warnings += fw
     for req in REQUIRED:
         if not f.get(req):
             errors.append(f"{r}: missing required field '{req}'")
@@ -1198,6 +2172,47 @@ def validate_page(page: Page, required_fm: bool) -> tuple:
     return errors, warnings
 
 
+def _personal_findings(source: str, pages: list) -> tuple:
+    """(errors, warnings) for PERSONAL.md, the owner's standing instructions:
+    present, small (it is always loaded), no frontmatter. Its links are checked
+    with every other page's (_lint_sources). `source` is the tree judged."""
+    if source == "index":
+        # Strict: a git failure must not pass for "missing" (raises
+        # StagedTreeError, which cmd_check reports as an error).
+        text = _staged_blob_strict(PERSONAL_FILE)
+    else:
+        try:
+            text = (brain_dir() / PERSONAL_FILE).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = None
+        except (OSError, UnicodeDecodeError) as e:
+            return [f"{PERSONAL_FILE}: cannot be read: {e}"], []
+    if text is None:
+        return [], [f"{PERSONAL_FILE}: missing — `brain sync` creates it from the template; "
+                    f"it holds your own standing instructions to agents"]
+    errors, warnings = [], []
+    size = len(text.encode("utf-8"))
+    if size > PERSONAL_MAX_BYTES:
+        warnings.append(f"{PERSONAL_FILE}: {size} bytes (> {PERSONAL_MAX_BYTES}) — it is "
+                        f"loaded in every session; keep the instructions short and link "
+                        f"to pages for facts")
+    if text.startswith("---\n"):
+        errors.append(f"{PERSONAL_FILE}: has YAML frontmatter — it is instructions, not a "
+                      f"page: remove the block")
+    return errors, warnings
+
+
+def _config_tracking_warning() -> str | None:
+    """A brain.toml that exists but git would not carry to other machines."""
+    if not (brain_dir() / BRAIN_TOML).is_file() or not (brain_dir() / ".git").exists():
+        return None
+    if _git_store("ls-files", "--error-unmatch", "--", BRAIN_TOML).returncode == 0:
+        return None
+    ignored = _git_store("check-ignore", "-q", "--", BRAIN_TOML).returncode == 0
+    return (f"{BRAIN_TOML}: {'ignored by .gitignore' if ignored else 'untracked'} — commit it "
+            f"(brain commit {BRAIN_TOML}), or other machines keep the defaults")
+
+
 def cmd_check(args) -> int:
     if args.staged:
         _refuse_test_clock()
@@ -1210,6 +2225,25 @@ def cmd_check(args) -> int:
     required_buckets = set(REQUIRED_BUCKETS)
     synced = store_version() == TEMPLATE_VERSION
     all_errors, all_warnings = [], []
+    # The config is judged first and on every run, explicit paths included:
+    # what it declares (extra fields) decides how the pages are read. Under
+    # --staged it is the blob the commit records, a staged deletion meaning "no
+    # config". An unreadable file is an error, never silently the defaults.
+    source = "index" if args.staged else "worktree"
+    cfg = _default_config()
+    try:
+        cfg = _load_config(source)
+        all_errors += cfg.errors
+        all_warnings += cfg.local_errors + cfg.warnings
+        if not args.staged:
+            tracking = _config_tracking_warning()
+            if tracking:
+                all_warnings.append(tracking)
+    except ConfigUnavailable as e:
+        all_errors.append(str(e))
+    except StagedTreeError as e:
+        all_errors.append(f"cannot read the staged tree: {e}")
+    extra = frozenset(cfg["schema.extra_fields"])
     # A CLI older than the store it gates fails closed: judged by the highest
     # stamp in sight (HEAD, the index, the working file), so deleting or
     # garbling the stamp in the same commit cannot hide a newer store.
@@ -1239,7 +2273,8 @@ def cmd_check(args) -> int:
         blob = _staged_blob(str(relp)) if args.staged else None
         page = parse_page(path, blob)
         errs, warns = validate_page(
-            page, required_fm=(bucket in required_buckets and not nested))
+            page, required_fm=(bucket in required_buckets and not nested), extra=extra,
+            added=_staged_added_lines(str(relp)) if args.staged else None)
         # Errors a pending migration is *about* demote to warnings until the
         # store is stamped current — otherwise sync's own mechanical commit
         # could never pass the gate (normalize rewrites the frontmatter block,
@@ -1301,8 +2336,13 @@ def cmd_check(args) -> int:
             # to guess which page a session belongs to. Under --staged the
             # claims are those the commit records: another session's unsaved
             # `repos:` edit is not this commit's conflict.
-            claimed = _claims([pg for pg in _pages_at("index" if args.staged else "worktree")
-                               if pg.has_fm])
+            pages_here = [pg for pg in _pages_at(source) if pg.has_fm]
+            all_errors += _cycle_errors(pages_here)
+            all_errors += _ref_findings(pages_here)
+            perrs, pwarns = _personal_findings(source, pages_here)
+            all_errors += perrs
+            all_warnings += pwarns
+            claimed = _claims(pages_here)
             for key, owners in sorted(claimed.items()):
                 if len(owners) > 1:
                     all_errors.append(
@@ -1424,10 +2464,6 @@ def _staged_pages() -> list:
 # reindex
 # --------------------------------------------------------------------------
 
-STALE_DAYS = 21           # default "gone quiet" threshold for live work
-# Two weeks of no movement across a goal AND every live child stalls it — the
-# week-plan threshold: one touched page anywhere in the tree clears the flag.
-GOAL_STALL_DAYS = 14
 
 SECTIONS = [
     ("Goals (this quarter)", ["goals"], ["idea", "planned", "active", "blocked"]),
@@ -2094,15 +3130,54 @@ def cmd_new(args) -> int:
     return 0
 
 
-SETTABLE = {"title", "status", "attention", "progress", "next",
-            "summary", "due", "parent", "owner", "verified"}
+SETTABLE = {f.name for f in FIELDS if f.settable}
+
+
+def _coerce_field(spec: Field, value: str):
+    """The frontmatter value `brain set` writes for a registry field, from the
+    command-line text (a list field takes a comma list; references are wrapped
+    in [[ ]] like `parent`), or a refusal naming what was wrong."""
+    value = value.strip()
+    if spec.type == "refs":
+        cand = [x.strip() if "[[" in x else f"[[{x.strip()}]]"
+                for x in value.split(",") if x.strip()]
+    elif spec.type == "ref":
+        cand = value if value == "me" or "[[" in value else f"[[{value}]]"
+    elif spec.type == "date" and value == "today":
+        cand = today()
+    else:
+        cand = value
+    why = _bad_value(spec, cand)
+    if why:
+        die(f"{spec.name} {why}")
+    return cand
+
+
+def _store_findings(page: Page) -> list:
+    """What only the whole store can say about one page a writer is about to
+    save: its `with`/`subject` references resolve, to person pages, and its
+    `parent` closes no loop. The page replaces its own copy on disk."""
+    me = rel(page.path)
+    out = []
+    stems, path_refs = _link_universe()
+    for name in ("with", "subject"):
+        for ref in _ref_values(page.fields.get(name)):
+            if ref.strip() == "me":
+                continue
+            problem = _link_problem(_ref_target(ref), stems, path_refs)
+            if problem:
+                out.append(f"{me}: {problem}")
+    pages = [pg for pg in _pages_at("worktree") if rel(pg.path) != me] + [page]
+    out += _ref_findings(pages, only=me)
+    out += [e for e, loop in zip(_cycle_errors(pages), _parent_cycles(pages))
+            if any(rel(p.path) == me for p in loop)]
+    return out
 
 
 def cmd_set(args) -> int:
     field, value = args.field, args.value
-    if field not in SETTABLE and field not in ("started", "finished"):
-        die(f"field '{field}' is not settable via `set` "
-            f"(settable: {sorted(SETTABLE | {'started', 'finished'})})")
+    if field not in SETTABLE:
+        die(f"field '{field}' is not settable via `set` (settable: {sorted(SETTABLE)})")
     # An empty value is never a valid field — it would write `next: ` and exit 0,
     # leaving a key that reads as set to every query. Removal is `unset`'s job.
     if value.strip() == "":
@@ -2139,6 +3214,8 @@ def cmd_set(args) -> int:
         if not is_valid_date(value):
             die(f"{field} must be an ISO YYYY-MM-DD date (or 'today')")
         page.fields[field] = value
+    elif not FIELDS_BY_NAME[field].core:
+        page.fields[field] = value = _coerce_field(FIELDS_BY_NAME[field], value)
     else:
         if field == "parent" and value and "[[" not in value:
             value = f"[[{value}]]"  # a parent is a reference — gate-visible
@@ -2146,10 +3223,74 @@ def cmd_set(args) -> int:
 
     page.fields["updated"] = today()
     errs, _ = validate_page(page, required_fm=True)
+    if field in ("with", "subject", "parent"):
+        errs += _store_findings(page)
     if errs:
         die("refusing to write invalid page:\n  " + "\n  ".join(errs))
     write_page(page)
-    print(f"{rel(path)}: {field} = {value}")
+    shown = ", ".join(value) if isinstance(value, list) else value
+    print(f"{rel(path)}: {field} = {shown}")
+    return 0
+
+
+def _inbound_ref_breaks(page: Page, removed: set) -> list:
+    """The `with`/`subject` findings that removing `removed` from `page`'s tags
+    would add elsewhere: a page naming it as a person once it no longer is one.
+    Only new findings count, so an already-broken store does not block."""
+    if not removed & {FIELDS_BY_NAME[n].ref for n in ("with", "subject")}:
+        return []
+    me = rel(page.path)
+    on_disk = _pages_at("worktree")
+    before = set(_ref_findings(on_disk))
+    after = _ref_findings([pg for pg in on_disk if rel(pg.path) != me] + [page])
+    return [e for e in after if e not in before]
+
+
+def cmd_tag(args) -> int:
+    """`brain tag <page> +a -b`: add and remove tags (the one field `set`'s
+    single value cannot edit). A series may be tagged before it has its `with`."""
+    path = resolve_page(args.page)
+    page = parse_page(path)
+    if not page.has_fm:
+        die(f"{path} has no frontmatter")
+    if not args.changes:
+        die("name the changes: +tag to add, -tag to remove")
+    old_tags = list(page.fields.get("tags") or [])
+    tags = list(old_tags)
+    for change in args.changes:
+        sign, tag = change[:1], change[1:]
+        if sign not in "+-" or not tag:
+            die(f"'{change}': write +tag to add a tag or -tag to remove one")
+        if sign == "+":
+            if not TAG_RE.fullmatch(tag):
+                die(f"'{tag}' is not a tag: lowercase letters, digits and hyphens, "
+                    f"starting with a letter")
+            if tag not in tags:
+                tags.append(tag)
+        elif tag in tags:
+            tags.remove(tag)
+    tags = sorted(dict.fromkeys(tags))
+    if tags == list(page.fields.get("tags") or []):
+        print(f"{rel(path)}: tags unchanged")
+        return 0
+    if tags:
+        page.fields["tags"] = tags
+        if "tags" not in page.order:
+            page.order.append("tags")
+    else:
+        page.fields.pop("tags", None)
+        if "tags" in page.order:
+            page.order.remove("tags")
+    page.fields["updated"] = today()
+    errs, _ = validate_page(page, required_fm=True, incomplete_ok=True)
+    if errs:
+        die("refusing to write invalid page:\n  " + "\n  ".join(errs))
+    broken = _inbound_ref_breaks(page, set(old_tags) - set(tags))
+    if broken:
+        die("refusing: other pages name this one as a person — repoint or clear their "
+            "field first:\n  " + "\n  ".join(broken))
+    write_page(page)
+    print(f"{rel(path)}: tags = [{', '.join(tags)}]")
     return 0
 
 
@@ -2222,6 +3363,16 @@ def _normalize_paths(paths: list) -> list:
         pv = str(page.fields.get("parent") or "").strip()
         if pv and "[[" not in pv:
             page.fields["parent"] = f"[[{pv}]]"
+        # The same for a reference field written bare: `with` (a list of
+        # people) and `subject` (`me` stays as it is).
+        w = page.fields.get("with")
+        if isinstance(w, str) and w.strip():
+            w = [w.strip()]
+        if isinstance(w, list):
+            page.fields["with"] = [x if "[[" in x else f"[[{x}]]" for x in w]
+        sv = page.fields.get("subject")
+        if isinstance(sv, str) and sv.strip() not in ("", "me") and "[[" not in sv:
+            page.fields["subject"] = f"[[{sv.strip()}]]"
         # Freshly-seeded scaffold pages carry the sentinel date; stamp them for real.
         for df in ("created", "updated"):
             if page.fields.get(df) == SCAFFOLD_DATE:
@@ -2520,12 +3671,12 @@ def _descendants(root, pages: list) -> list:
     return out
 
 
-def _goal_rollup(pages: list) -> list:
+def _goal_rollup(pages: list, stall_days: int) -> list:
     """The goals layer, derived entirely at read time. Per live goal: its live
     children (WORK_KINDS pages whose `parent` names it), milestone counts and
     the two week-plan flags — ORPHANED (no live child to move it) and STALLED
-    (the goal and every live child quiet beyond GOAL_STALL_DAYS; one touched
-    page anywhere in the tree clears it)."""
+    (the goal and every live child quiet beyond `quiet.goal_stall` days; one
+    touched page anywhere in the tree clears it)."""
     live = [p for p in pages if p.fields.get("status") in LIVE_STATUSES]
     out = []
     for g in (p for p in live if p.fields.get("kind") == "goal"):
@@ -2534,7 +3685,7 @@ def _goal_rollup(pages: list) -> list:
                     and _parent_match(c, g)]
         # A page without a usable date can't vouch for movement, so it counts
         # as untouched rather than shielding the goal from the flag.
-        stalled = all((q := _quiet_days(p)) is None or q > GOAL_STALL_DAYS
+        stalled = all((q := _quiet_days(p)) is None or q > stall_days
                       for p in [g, *children])
         out.append({
             "page": g, "children": children, "quiet": _quiet_days(g),
@@ -2582,7 +3733,7 @@ def _raw_digests(pages: list) -> tuple:
     return undigested, drifted
 
 
-def _collect(stale_days: int) -> dict:
+def _collect(stale_flag: int | None, cfg: Config) -> dict:
     # One unreadable file (a non-UTF-8 export dropped into resources/, say)
     # must not take review/health down with a traceback: health runs
     # unattended, and a crash there silently blanks ALL vitals. The gate
@@ -2599,12 +3750,22 @@ def _collect(stale_days: int) -> dict:
     live = [p for p in pages if is_live_work(p)]
     now = today()
     undigested, drifted = _raw_digests(pages)
+    index = _RefIndex(pages)
+    quiet = []
+    for p in live:
+        q = _quiet_days(p)
+        if q is None:
+            continue
+        thr = _resolve_field(p, "quiet_days", cfg, index, flag=stale_flag)
+        if not thr.never and q > thr.value:
+            quiet.append((p, q))
+    grace = cfg["verify.grace_days"]
 
     return {
         "undigested": undigested,
         "digest_drift": drifted,
         "focus_pointer": _read_focus(),
-        "goals": _goal_rollup(pages),
+        "goals": _goal_rollup(pages, cfg["quiet.goal_stall"]),
         "focus": [p for p in live if p.fields.get("attention") == "focus"],
         "working": [p for p in live if not p.fields.get("attention")],
         "tracking": [p for p in live if p.fields.get("attention") == "tracking"],
@@ -2612,9 +3773,11 @@ def _collect(stale_days: int) -> dict:
         "overdue": [p for p in pages
                     if (d := p.fields.get("due")) and is_valid_date(str(d))
                     and d < now and p.fields.get("status") not in ("done", "archived")],
-        "quiet": sorted(((p, q) for p in live if (q := _quiet_days(p)) is not None
-                         and q > stale_days), key=lambda t: -t[1]),
-        "unverified": [p for p in live if not p.fields.get("verified")],
+        "quiet": sorted(quiet, key=lambda t: -t[1]),
+        # Never verified, and at least `verify.grace_days` old (0 = at once).
+        "unverified": [p for p in live if not p.fields.get("verified")
+                       and ((age := days_since(p.fields.get("created") or "")) is None
+                            or age >= grace)],
         "oversized": sorted(((p, n) for p in pages
                              if (n := _page_lines(p)) > OVERSIZE_LINES),
                             key=lambda t: -t[1]),
@@ -2773,7 +3936,7 @@ def _fmt_goal(g: dict, width: int) -> str:
 def cmd_review(args) -> int:
     if args.since is not None:
         return _review_window(args)
-    d = _collect(args.stale)
+    d = _collect(args.stale, _config_or_defaults())
     if args.json:
         import json
         print(json.dumps({
@@ -2814,7 +3977,8 @@ def cmd_review(args) -> int:
         out += ["", f"{title} ({len(d[key])})"]
         out += [f"  {_fmt(p, w)}" for p in d[key]] or ["  (none)"]
 
-    out += ["", f"Gone quiet > {args.stale}d ({len(d['quiet'])})"]
+    over = f" > {args.stale}d" if args.stale is not None else ""
+    out += ["", f"Gone quiet{over} ({len(d['quiet'])})"]
     out += [f"  {_fmt(p, w)}" for p, _ in d["quiet"]] or ["  (none)"]
 
     if d["unverified"]:
@@ -3175,11 +4339,24 @@ def cmd_health(args) -> int:
     if (brain_dir() / ".git").is_dir() and _hooks_problems():
         issues.append(("hooks", "commit gate not installed — run brain hooks --install"))
 
-    d = _collect(args.stale)
+    # An invalid or unreadable config is itself a finding, and the run goes on
+    # with the built-in values: health never fails on the store's own mistakes.
+    try:
+        cfg = _load_config()
+    except ConfigUnavailable as e:
+        cfg = _default_config()
+        issues.append(("config", f"{e} — run brain check"))
+    else:
+        if cfg.errors or cfg.local_errors:
+            which = BRAIN_TOML if cfg.errors else "local.toml"
+            issues.append(("config", f"{which} invalid ({len(cfg.errors + cfg.local_errors)} "
+                                     f"error(s)) — run brain config --check"))
+    d = _collect(args.stale, cfg)
     if d["overdue"]:
         issues.append(("overdue", f"{len(d['overdue'])} overdue"))
     if d["quiet"]:
-        issues.append(("quiet", f"{len(d['quiet'])} gone quiet >{args.stale}d"))
+        over = f" >{args.stale}d" if args.stale is not None else ""
+        issues.append(("quiet", f"{len(d['quiet'])} gone quiet{over}"))
     if d["unverified"]:
         issues.append(("unverified", f"{len(d['unverified'])} never verified"))
 
@@ -3263,6 +4440,114 @@ def cmd_health(args) -> int:
         print(" | ".join(s for _, s in issues))
         return 1
     return 0  # clean: print nothing, so ambient consumers stay silent
+
+
+# --------------------------------------------------------------------------
+# config — what every threshold is, and why
+# --------------------------------------------------------------------------
+
+def _config_json_value(v):
+    return v.isoformat() if isinstance(v, datetime.date) else v
+
+
+def _config_page(args, cfg: Config) -> int:
+    """The resolution chain of every per-page setting for one page: each layer
+    that could set it, and which one wins."""
+    path = resolve_page(args.page)
+    pages = [pg for pg in _pages_at("worktree") if pg.has_fm]
+    page = next((pg for pg in pages if pg.path.resolve() == path.resolve()), None)
+    if page is None:
+        die(f"{rel(path)} is not a page with frontmatter")
+    index = _RefIndex(pages)
+    f = page.fields
+    names = []
+    if f.get("kind") in WORK_KINDS:
+        names += ["quiet_days", "lead_days"]
+    elif f.get("due"):
+        names.append("lead_days")
+    tags = f.get("tags") or []
+    if PERSON_TAG in tags:
+        names += ["owed_alert_days", "review_cycle", "review_anchor"]
+    if SERIES_TAG in tags:
+        names.append("grace_days")
+    resolved = {n: _resolve_field(page, n, cfg, index) for n in names}
+    dates = {d: f[d] for d in ("created", "updated", "verified", "due") if f.get(d)}
+    if args.json:
+        import json  # noqa: PLC0415 — only the JSON paths pay the import
+        print(json.dumps({
+            "page": rel(page.path), "kind": f.get("kind"), "status": f.get("status"),
+            "attention": f.get("attention"), "dates": dates,
+            "settings": {n: {"value": _config_json_value(r.value), "source": r.source,
+                             "chain": [{"layer": lb, "value": v, "applies": hit}
+                                       for lb, v, hit in r.chain]}
+                         for n, r in resolved.items()},
+        }, indent=2))
+        return 0
+    out = [f"{'page':<16} {rel(page.path)}"]
+    for k in ("kind", "status", "attention"):
+        if f.get(k):
+            out.append(f"{k:<16} {f[k]}")
+    out += [f"{d:<16} {v}" for d, v in dates.items()]
+    for n, r in resolved.items():
+        shown = "never" if r.never else _fmt_value(r.value)
+        out.append(f"{n:<16} {shown:<12} {r.source}")
+        out += [f"    {lb} = {v}" + ("   ← applies" if hit else "") for lb, v, hit in r.chain]
+    if PERSON_TAG in tags or SERIES_TAG in tags:
+        own = f.get("dstask_tag")
+        out.append(f"{'dstask_tag':<16} {own or page.slug:<12} "
+                   f"{'page' if own else 'filename stem'}")
+    print("\n".join(out))
+    return 0
+
+
+def cmd_config(args) -> int:
+    if args.defaults:
+        sys.stdout.write(_scaffold_text())
+        return 0
+    try:
+        cfg = _load_config()
+    except ConfigUnavailable as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except StagedTreeError as e:
+        print(f"error: cannot read the staged tree: {e}", file=sys.stderr)
+        return 1
+    problems = cfg.errors + cfg.local_errors
+    if args.check:
+        for w in cfg.warnings + cfg.notes:
+            print(f"warning: {w}", file=sys.stderr)
+        for e in problems:
+            print(f"error: {e}", file=sys.stderr)
+        if problems:
+            print(f"brain config: {len(problems)} error(s)", file=sys.stderr)
+            return 1
+        print("config ok")
+        return 0
+    for w in cfg.warnings + cfg.notes:
+        print(f"warning: {w}", file=sys.stderr)
+    for e in problems:
+        print(f"error: {e} (that file is ignored)", file=sys.stderr)
+    if args.page:
+        return _config_page(args, cfg)
+    rows = [(ck.key, _fmt_value(cfg[ck.key]), cfg.source(ck.key)) for ck in ALL_CONFIG_KEYS]
+    builtin = _builtin_rules()
+    if args.json:
+        import json  # noqa: PLC0415
+        print(json.dumps({
+            "keys": [{"key": ck.key, "value": _config_json_value(cfg[ck.key]),
+                      "source": cfg.source(ck.key), "default": _config_json_value(ck.default),
+                      "overridable_by": ck.overridable_by, "doc": ck.doc}
+                     for ck in ALL_CONFIG_KEYS],
+            "builtin": [{"name": n, "value": v} for n, v in builtin],
+            "errors": problems,
+        }, indent=2))
+        return 1 if problems else 0
+    w1 = max(len(r[0]) for r in rows + [(n, v, "") for n, v in builtin])
+    w2 = max(len(r[1]) for r in rows + [(n, v, "") for n, v in builtin])
+    out = [f"{k:<{w1}}  {v:<{w2}}  {src}" for k, v, src in rows]
+    out += [f"{n:<{w1}}  {v:<{w2}}  built-in (not configurable)" for n, v in builtin]
+    print("\n".join(out))
+    return 1 if problems else 0
 
 
 # --------------------------------------------------------------------------
@@ -4331,6 +5616,16 @@ def template_dir() -> Path | None:
     return fallback if fallback.is_dir() else None
 
 
+def _head_holds_template(relp: str, template: Path) -> bool:
+    """Whether HEAD's copy of `relp` is exactly what the template would write.
+    Hashed through git's own filters for that path (`hash-object --path`), so
+    the answer still holds once the path is encrypted. Any doubt is "no"."""
+    head = _git_store("rev-parse", "--verify", "-q", f"HEAD:{relp}")
+    tpl = _git_store("hash-object", f"--path={relp}", "--", str(template))
+    return (head.state == "ok" and tpl.state == "ok"
+            and head.stdout.strip() != "" and head.stdout.strip() == tpl.stdout.strip())
+
+
 def cmd_sync(args) -> int:
     store = brain_dir()
     if not (store / ".git").is_dir():
@@ -4385,8 +5680,19 @@ def cmd_sync(args) -> int:
 
     # Tight, revertible commits need a clean start (untracked files are fine —
     # they are never staged here and stay untouched).
-    dirty = [ln for ln in git("status", "--porcelain").stdout.splitlines()
-             if ln and not ln.startswith("??")]
+    # The one exemption: brain.toml or PERSONAL.md deleted while HEAD still
+    # holds the untouched template stub. Putting the stub back loses nothing.
+    # Any other deleted file (log.md, index.md, a customised PERSONAL.md...)
+    # is a real change, and sync refuses rather than commit a stub over it.
+    status = git("status", "--porcelain")
+    if status.state != "ok":
+        die(f"cannot read the store's status: {_git_failure('status', status)}")
+    recreated = {relp for action, relp in plan
+                 if action == "create" and relp in (BRAIN_TOML, PERSONAL_FILE)
+                 and _head_holds_template(relp, tpl / relp)}
+    dirty = [ln for ln in status.stdout.splitlines()
+             if ln and not ln.startswith("??")
+             and not (ln[:2] in (" D", "D ") and ln[3:] in recreated)]
     if dirty:
         die("store has uncommitted changes — commit yours first (brain commit) so the "
             "sync commits stay tight and revertible; if they belong to another session, "
@@ -4530,8 +5836,9 @@ def main() -> int:
     rv = sub.add_parser("review", help="read-only briefing (writes nothing)")
     rv.add_argument("--since", type=int, metavar="DAYS",
                     help="window mode: what moved in the last DAYS")
-    rv.add_argument("--stale", type=int, default=STALE_DAYS, metavar="DAYS",
-                    help=f"gone-quiet threshold (default {STALE_DAYS})")
+    rv.add_argument("--stale", type=int, default=None, metavar="DAYS",
+                    help="gone-quiet threshold for every page, overriding brain.toml and "
+                         "the pages' own `quiet_days` (default: each page's own)")
     rv.add_argument("--log", type=int, default=5, metavar="N",
                     help="how many log entries to show (default 5)")
     rv.add_argument("--json", action="store_true")
@@ -4603,12 +5910,28 @@ def main() -> int:
 
     h = sub.add_parser("health",
                        help="one-line store vitals; exit 1 when something needs attention")
-    h.add_argument("--stale", type=int, default=STALE_DAYS, metavar="DAYS",
-                   help=f"gone-quiet threshold (default {STALE_DAYS})")
+    h.add_argument("--stale", type=int, default=None, metavar="DAYS",
+                   help="gone-quiet threshold for every page, overriding brain.toml and "
+                        "the pages' own `quiet_days` (default: each page's own)")
     h.add_argument("--no-fetch", action="store_true",
                    help="skip the remote ahead/behind check's fetch")
     h.add_argument("--json", action="store_true")
     h.set_defaults(func=cmd_health)
+
+    cg = sub.add_parser("config", help="the effective settings and where each comes from")
+    cg.add_argument("--page", metavar="PAGE",
+                    help="the resolution chain of one page's settings")
+    cg.add_argument("--json", action="store_true")
+    cg.add_argument("--defaults", action="store_true",
+                    help="print the commented scaffold templates/brain.toml is made from")
+    cg.add_argument("--check", action="store_true",
+                    help="validate brain.toml and local.toml: exit 1 on any error")
+    cg.set_defaults(func=cmd_config)
+
+    tg = sub.add_parser("tag", help="add and remove tags: brain tag PAGE +a -b")
+    tg.add_argument("page")
+    tg.add_argument("changes", nargs=argparse.REMAINDER, help="+tag to add, -tag to remove")
+    tg.set_defaults(func=cmd_tag)
 
     sy = sub.add_parser("sync",
                         help="mechanical template refresh; stamps unless a "

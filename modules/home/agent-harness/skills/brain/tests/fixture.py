@@ -27,6 +27,17 @@ HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent
 BRAIN_PY = SKILL / "brain.py"
 TEMPLATES = SKILL / "templates"
+
+
+def docs_dir(skill: Path = SKILL) -> Path | None:
+    """The repo's docs/: BRAIN_DOCS_DIR when set (the Nix test build copies the
+    document in), else five levels above the skill directory in a checkout.
+    None when the skill sits too shallow for that (a sandbox's /build/src), so
+    a caller sees "no docs" rather than an IndexError at import."""
+    env = os.environ.get("BRAIN_DOCS_DIR")
+    if env:
+        return Path(env)
+    return skill.parents[4] / "docs" if len(skill.parents) > 4 else None
 PYTHON = sys.executable
 
 # Tools the fast tier must not reach: shadowed on PATH by failing stubs.
