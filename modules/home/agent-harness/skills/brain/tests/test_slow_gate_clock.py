@@ -32,7 +32,7 @@ class Fixture(SandboxCase):
     def test_global_config_isolated(self):
         r = self.sb.git(self.store, "config", "--get", "commit.gpgsign", check=False)
         self.assertEqual(r.stdout, "")
-        r = self.sb.git(self.store, "config", "--get", "core.hooksPath", check=False)
+        r = self.sb.git(self.store, "config", "--global", "--get", "core.hooksPath", check=False)
         self.assertEqual(r.stdout, "")
 
 

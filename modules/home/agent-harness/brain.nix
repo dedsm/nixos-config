@@ -1,11 +1,11 @@
-# The `brain` plugin's build products: the CLI, the ~/brain commit hooks, the
-# per-harness SessionStart health hooks and the weekly notifier. Imported by
-# ./default.nix, which installs them. See docs/brain-skill.md.
+# The `brain` plugin's build products: the CLI, the per-harness SessionStart
+# health hooks and the weekly notifier. Imported by ./default.nix, which installs
+# them. The ~/brain commit hooks are not products of this file: `brain hooks
+# --install` writes them (shims into the CLI). See docs/brain-skill.md.
 { pkgs }:
 let
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   jq = "${pkgs.jq}/bin/jq";
-  git = "${pkgs.git}/bin/git";
 
   # The skill's source: SKILL.md (the mechanism), brain.py (the CLI) and
   # templates/ (the canonical manual + store scaffold).
@@ -15,7 +15,8 @@ let
   # (schema/check/reindex/query + the constrained writers new/set/done). Stdlib
   # Python only, so no dependency wiring; patchShebangs points it at the Nix
   # python3. This binary is the single source of truth for the store schema and
-  # the pre-commit gate below; it must only ever change via this repo.
+  # the commit gate (`brain hook pre-commit`); it must only ever change via this
+  # repo.
   #
   # The fast tests (tests/test_fast_*.py: no git, no dstask, no git-crypt, which
   # the fixture also stubs out on a dev machine) run first, so a red fast test
@@ -30,6 +31,9 @@ let
     # where this build's template lives (BRAIN_TEMPLATE_DIR still overrides).
     substituteInPlace $out/bin/brain \
       --replace-fail '@brainTemplateDir@' '${skillDir}/templates'
+    # The commit-hook shims `brain hooks --install` writes exec this very
+    # binary, so they always name the build that installed them.
+    substituteInPlace $out/bin/brain --replace-fail '@self@' "$out/bin/brain"
     patchShebangs $out/bin/brain
   '';
 
@@ -76,63 +80,6 @@ let
 in
 {
   inherit skillDir cli tests;
-
-  # The commit hooks installed into ~/brain/.git/hooks by the activation script.
-  # Nix is the single installer (the CLI has no `install-hooks` verb), so there is
-  # exactly one definition of each hook and no way for it to drift. All real logic
-  # lives in the CLI, so the hook files themselves never need to change.
-  #
-  # pre-commit gate: regenerate index.md + the directories' generated column
-  # (mocs/people.md, mocs/orgs.md — brain.py's DIRECTORIES) from the STAGED
-  # tree and stage them (none can drift in a commit), then validate what is
-  # staged. Since v17 the regeneration is `brain reindex --staged`: several
-  # agent sessions may be writing the store at once, and regenerating from the
-  # working tree pulled another session's unsaved pages into this commit's
-  # catalog (where the link gate then rejected them). It updates a working
-  # copy only where that copy had no unstaged edits, so an in-progress hand
-  # edit is never overwritten either.
-  preCommitHook = pkgs.writeShellScript "brain-pre-commit" ''
-    ${cli}/bin/brain reindex --staged >/dev/null 2>&1 || true
-    exec ${cli}/bin/brain check --staged
-  '';
-
-  # post-commit auto-push: back the store up to its remote when one is configured,
-  # so a commit is also a backup + multi-machine sync (no reliance on anyone
-  # remembering `git push`). If the remote has moved — the normal multi-machine
-  # case: another machine pushed first — it reconciles automatically: fetch +
-  # rebase our commits on top, push again. A rebase that hits real conflicts is
-  # aborted (the store is left exactly as committed) with a reconcile hint.
-  # Non-fatal by design (the commit already happened), it NEVER force-pushes,
-  # and BatchMode keeps it from hanging on an SSH prompt. GIT_DIR is unset
-  # because git exports it to hooks, which would break the nested pull.
-  postCommitHook = pkgs.writeShellScript "brain-post-commit" ''
-    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-    # Recursion stop: git runs post-commit again for commits the pull --rebase
-    # below replays. During a rebase HEAD is detached, so the symbolic-ref
-    # check already exits those inner runs; the env guard is belt and braces.
-    [ -n "$BRAIN_AUTOPUSH" ] && exit 0
-    export BRAIN_AUTOPUSH=1
-    export GIT_SSH_COMMAND="''${GIT_SSH_COMMAND:-ssh -oBatchMode=yes}"
-    git=${git}
-    $git remote get-url origin >/dev/null 2>&1 || exit 0
-    branch=$($git symbolic-ref --short HEAD 2>/dev/null) || exit 0
-    $git push --quiet origin "$branch" 2>/dev/null && exit 0
-    # Push rejected: the remote likely moved. Rebasing needs a clean tree, and
-    # uncommitted changes here are usually ANOTHER session's work in progress
-    # (v17): never stash or touch them — leave the commit for a later push.
-    if ! { $git diff --quiet && $git diff --cached --quiet; }; then
-      echo 'brain: not pushed — the remote moved, and the store has other uncommitted changes (another session?). The next commit made with a clean tree pushes it; `brain health` shows it as unpushed meanwhile.' >&2
-      exit 0
-    fi
-    if $git pull --rebase --quiet origin "$branch" >/dev/null 2>&1 \
-        && $git push --quiet origin "$branch" 2>/dev/null; then
-      echo 'brain: remote had moved — rebased local commit(s) on top and pushed.' >&2
-      exit 0
-    fi
-    $git rebase --abort >/dev/null 2>&1 || true
-    echo 'brain: auto-push failed (real conflicts, or remote unreachable). Reconcile with `git -C ~/brain pull --rebase`, resolve, then push — never force.' >&2
-    exit 0
-  '';
 
   # Claude Code SessionStart hook: surface `brain health` — one deterministic
   # line of store vitals (version drift, overdue, gone-quiet, aged inbox, quiet

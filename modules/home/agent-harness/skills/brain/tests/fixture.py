@@ -202,6 +202,11 @@ class SandboxCase(unittest.TestCase):
         self.addCleanup(self.sb.close)
 
 
+def quiet(stderr: str) -> str:
+    """stderr without the test clock's once-per-run "clock overridden" line."""
+    return "".join(ln for ln in stderr.splitlines(keepends=True) if "clock overridden" not in ln)
+
+
 def calls_by_function(path: Path, predicate) -> list:
     """(innermost enclosing function name, line) of every call in `path` for
     which `predicate(ast.Call)` is true; "<module>" outside any function."""

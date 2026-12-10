@@ -139,37 +139,27 @@ in
     # Personal "brain" tracking store. Whichever harness has the skill, we manage
     # exactly three things:
     #   1. the skill + its canonical template (the mechanism and the latest conventions),
-    #   2. the `brain` CLI (schema/gate/writers), and
-    #   3. a one-time bootstrap that seeds ~/brain from the template if it is missing,
-    #      plus idempotent (re)installation of the commit hooks (pre-commit gate +
-    #      post-commit auto-push) on every switch — Nix is their sole installer.
-    # The store's living content (pages, index, log) is mutable user data — never
-    # symlinked/managed here. The bootstrap is create-if-missing: it never touches an
-    # existing store's content. Existing stores catch up to template changes via
-    # `/brain --sync`. The hooks are refreshed unconditionally so their store paths
-    # always point at the current CLI.
+    #   2. the `brain` CLI (schema/gate/writers/hooks), and
+    #   3. idempotent (re)installation of the commit hooks on every switch.
+    # The hooks (pre-commit gate, post-commit auto-push) are three-line shims
+    # `brain hooks --install` writes into ~/brain/.git/hooks; they exec this CLI's
+    # store path, so each switch re-points them at the current build. The store
+    # itself is never seeded here: `brain init ~/brain` creates one and `brain clone`
+    # fetches one, and each installs its own hooks. The store's living content
+    # (pages, index, log) is mutable user data - never symlinked/managed here.
+    # Existing stores catch up to template changes via `/brain --sync`.
     (lib.mkIf brainAnywhere {
       home.packages = [ brain.cli ];
 
       home.activation.bootstrapBrain = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         brain="$HOME/brain"
-        if [ ! -d "$brain" ]; then
-          $DRY_RUN_CMD ${pkgs.coreutils}/bin/mkdir -p "$brain"
-          $DRY_RUN_CMD ${pkgs.coreutils}/bin/cp -R ${brain.skillDir}/templates/. "$brain"/
-          $DRY_RUN_CMD ${pkgs.coreutils}/bin/chmod -R u+w "$brain"
-          $DRY_RUN_CMD ${pkgs.git}/bin/git -C "$brain" init -q
-          # Scaffold pages ship with a sentinel date (a static template cannot know
-          # the seeding date); normalize restamps them, then record the version so
-          # a fresh store isn't reported as behind.
-          $DRY_RUN_CMD env BRAIN_DIR="$brain" ${brain.cli}/bin/brain normalize >/dev/null || true
-          $DRY_RUN_CMD env BRAIN_DIR="$brain" ${brain.cli}/bin/brain version --stamp >/dev/null || true
-        fi
-        # Install/refresh the Nix-managed commit hooks: the pre-commit gate
-        # (reindex + validate) and the post-commit auto-push (backup + sync).
         if [ -d "$brain/.git" ]; then
-          $DRY_RUN_CMD ${pkgs.coreutils}/bin/mkdir -p "$brain/.git/hooks"
-          $DRY_RUN_CMD ${pkgs.coreutils}/bin/install -m755 ${brain.preCommitHook} "$brain/.git/hooks/pre-commit"
-          $DRY_RUN_CMD ${pkgs.coreutils}/bin/install -m755 ${brain.postCommitHook} "$brain/.git/hooks/post-commit"
+          # git on PATH: the CLI shells out to it, and the activation's PATH has none.
+          $DRY_RUN_CMD env PATH="${pkgs.git}/bin:$PATH" BRAIN_DIR="$brain" \
+            ${brain.cli}/bin/brain hooks --install >/dev/null \
+            || echo "brain: could not install the commit hooks in $brain; run \`brain hooks --install\`" >&2
+        elif [ ! -d "$brain" ]; then
+          echo "no store at ~/brain: run \`brain init ~/brain\`, or \`brain clone <url> ~/brain\`" >&2
         fi
       '';
     })

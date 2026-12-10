@@ -16,8 +16,8 @@
   # It extends rtk's PreToolUse rewrite, so it is inert where `rtk` is off.
   rtk-posthook = [ "claude-code" ];
   # The personal `brain` skill and its SessionStart health line. The store
-  # machinery it relies on (the CLI on PATH, the ~/brain bootstrap and
-  # commit hooks, the weekly health timer) comes with it in either harness.
+  # machinery it relies on (the CLI on PATH, the commit-hook refresh, the
+  # weekly health timer) comes with it in either harness.
   brain = [
     "claude-code"
     "antigravity"

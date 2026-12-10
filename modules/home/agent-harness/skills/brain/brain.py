@@ -37,10 +37,16 @@ Subcommands:
   ignore    never ask about this repo/directory again (workspaces.md)
   snooze    ask again about this repo/directory in N days (workspaces.md)
   commit    commit ONLY the given paths (+ this session's log entry) — several
-            agent sessions may be editing the store at once
+            agent sessions may be editing the store at once; the message is
+            generated from the staged paths unless -m is given
+  hooks     install (--install) or verify (--check) the store's commit hooks
+  hook      what git's hooks run: `brain hook pre-commit | post-commit`
+  init      scaffold a store from the template (never commits)
 
-The commit hooks (pre-commit gate + post-commit auto-push) are Nix-managed: the
-nixos-config activation installs them into ~/brain/.git/hooks on every rebuild.
+The commit hooks (pre-commit gate + post-commit auto-push) are shims written by
+`brain hooks --install`, each calling `brain hook <name>`: the logic lives here, and
+the nixos-config activation re-installs the shims on every rebuild so they name the
+current CLI.
 
 All dates come from the system clock, never from page/log content: the writers stamp
 created/updated/started/finished automatically, `log` dates entries, and `today` is the
@@ -59,7 +65,9 @@ import datetime
 import io
 import os
 import re
+import shlex
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -126,7 +134,8 @@ DIGEST_MIN_BYTES = 16 * 1024
 SUMMARY_MAX = 200
 # Scaffold pages ship from the Nix template with this sentinel where a real date
 # belongs (the template is a static copy — it can't know the seeding date).
-# `normalize` restamps it, and the bootstrap runs normalize right after seeding.
+# `normalize` restamps it, and `brain init` runs normalize right after copying
+# the template.
 SCAFFOLD_DATE = "1970-01-01"
 
 # kind -> bucket directory used by `new` and for scope.
@@ -508,6 +517,71 @@ def all_pages(require_only: bool = False) -> list:
     return out
 
 
+class StagedTreeError(Exception):
+    """The git index could not be read. Whatever reads it to gate or rewrite
+    the store fails closed on this: an empty list would lint nothing and pass."""
+
+
+def _git_failure(verb: str, r: RunResult) -> str:
+    """One line naming a failed git call: its last stderr line (git puts the
+    `fatal:` summary last), else the run's own detail."""
+    last = next((ln.strip() for ln in reversed(r.stderr.splitlines()) if ln.strip()), "")
+    return f"git {verb}: {last or r.detail}"
+
+
+def _tracked_files(*buckets: str) -> list:
+    """Store-relative `.md` paths the git index holds under the given
+    directories (the page buckets by default). Raises StagedTreeError on git
+    trouble: [] would look like an empty store."""
+    r = _git_store("ls-files", "--cached", "-z", "--",
+                   *(buckets or REQUIRED_BUCKETS + OPTIONAL_BUCKETS))
+    if r.state != "ok":
+        raise StagedTreeError(_git_failure("ls-files", r))
+    return sorted(x for x in r.stdout.split("\0") if x.endswith(".md"))
+
+
+def _pages_at(source: str = "worktree") -> list:
+    """Every page in the buckets, parsed, from the working tree or from the git
+    index (`source="index"`: what a commit would record; untracked drafts are
+    out, unstaged edits are not seen). Each Page's `path` is its place in the
+    store either way, so `rel(page.path)` is the store-relative path.
+
+    Working tree: an unreadable file is skipped, as health/check report it.
+    Index: the gate reads it, so any failure (git, a smudge filter, a page that
+    cannot be read or decoded) raises StagedTreeError rather than dropping
+    pages from the lint. WP8: this is the second `checkout-index` writer next
+    to _reindex_staged; both put smudged plaintext under .git/, and both must
+    move to the in-memory staged blobs before encryption lands."""
+    out = []
+    if source == "worktree":
+        for path in all_pages():
+            try:
+                out.append(parse_page(path))
+            except (OSError, UnicodeDecodeError):
+                continue
+        return out
+    if source != "index":
+        raise ValueError(f"unknown page source: {source}")
+    relps = _tracked_files()
+    if not relps:
+        return out
+    store = brain_dir()
+    tmp = Path(tempfile.mkdtemp(prefix="brain-pages-", dir=store / ".git"))
+    try:
+        r = _git_store("checkout-index", "-z", "--stdin", f"--prefix={tmp}/",
+                       input_text="\0".join(relps) + "\0")
+        if r.state != "ok":
+            raise StagedTreeError(_git_failure("checkout-index", r))
+        for relp in relps:
+            try:
+                out.append(parse_page(store / relp, (tmp / relp).read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError) as e:
+                raise StagedTreeError(f"{relp}: {e}") from e
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
 def page_ref(page: "Page", ambiguous: frozenset = frozenset()) -> str:
     """Wikilink target: bare slug for a top-level page, path for a nested one.
     `ambiguous` (duplicated stems, see _dup_stems) forces the path form — a
@@ -716,11 +790,24 @@ def _store_md_files() -> list:
                         for part in p.relative_to(root).parts[:-1])]
 
 
-def _lint_sources() -> list:
-    """The files whose outgoing links are linted: all pages, plus index.md."""
-    sources = all_pages()
+def _lint_sources(source: str = "worktree") -> list:
+    """The pages whose outgoing links are linted: all pages, plus index.md,
+    parsed from the working tree or (`source="index"`) from the git index —
+    what a commit will record, so an uncommitted page linking to another
+    uncommitted page cannot fail a commit that contains neither."""
+    sources = _pages_at(source)
+    if source == "index":
+        text = _staged_blob("index.md")
+        if text is not None:
+            sources.append(parse_page(brain_dir() / "index.md", text))
+        return sources
     index = brain_dir() / "index.md"
-    return sources + [index] if index.exists() else sources
+    if index.exists():
+        try:
+            sources.append(parse_page(index))
+        except (OSError, UnicodeDecodeError):
+            pass
+    return sources
 
 
 def _staged_universe() -> list | None:
@@ -937,11 +1024,12 @@ def _state_lint_page(path: Path, staged: bool) -> list:
             for n, rule, ev, why in hits]
 
 
-def _link_lint(universe: list | None = None) -> tuple:
+def _link_lint(universe: list | None = None, source: str = "worktree") -> tuple:
     """(errors, warnings) across the store. Deterministic and whole-store:
     inbound links break when a *different* file is deleted or renamed, so
     linting a subset can never vouch for anything. `universe` overrides what
-    counts as existing (store-relative paths) — the gate passes the git index."""
+    counts as existing (store-relative paths) — the gate passes the git index,
+    and `source="index"` to lint the links of the pages the index holds."""
     if universe is None:
         universe = [rel(p) for p in _store_md_files()]
     stems: dict = {}
@@ -953,14 +1041,10 @@ def _link_lint(universe: list | None = None) -> tuple:
         stems.setdefault(Path(r).stem, []).append(r)
 
     errors, warnings = [], []
-    for path in _lint_sources():
-        r = rel(path)
+    for page in _lint_sources(source):
+        r = rel(page.path)
         if r in _LINT_EXEMPT_FILES or r.startswith(tuple(d + "/" for d in _LINT_EXEMPT_DIRS)):
             continue
-        try:
-            page = parse_page(path)
-        except (OSError, UnicodeDecodeError):
-            continue  # health/check already surface unreadable pages
         for target in sorted(_page_wiki_targets(page)):
             if "/" in target:
                 if target not in path_refs:
@@ -1126,6 +1210,16 @@ def cmd_check(args) -> int:
     required_buckets = set(REQUIRED_BUCKETS)
     synced = store_version() == TEMPLATE_VERSION
     all_errors, all_warnings = [], []
+    # A CLI older than the store it gates fails closed: judged by the highest
+    # stamp in sight (HEAD, the index, the working file), so deleting or
+    # garbling the stamp in the same commit cannot hide a newer store.
+    if args.staged:
+        skew = _skew_error(_visible_store_version())
+        if skew:
+            all_errors.append(skew)
+        dropped = _stamp_drop_error()
+        if dropped:
+            all_errors.append(dropped)
     for path in paths:
         if not path.exists():
             continue
@@ -1191,19 +1285,32 @@ def cmd_check(args) -> int:
     # Under --staged, links must resolve against the git index, not the
     # worktree: an untracked draft satisfying a link would commit a broken
     # store and auto-push it to every other machine.
+    # A staged tree that cannot be read is an error, never an empty lint.
     if not args.paths:
-        lerrs, lwarns = _link_lint(_staged_universe() if args.staged else None)
-        all_errors += lerrs
-        all_warnings += lwarns
-        # v17: one workspace, one page — otherwise `brain where` would have to
-        # guess which page a session belongs to.
-        claimed = _claims([pg for pg in (parse_page(x) for x in all_pages()) if pg.has_fm])
-        for key, owners in sorted(claimed.items()):
-            if len(owners) > 1:
-                all_errors.append(
-                    f"repos: '{key}' is claimed by {', '.join(page_ref(o) for o in owners)} — "
-                    f"one live page per workspace (an area can claim a repo several "
-                    f"projects share; a project can claim a subfolder with //path)")
+        try:
+            universe = None
+            if args.staged:
+                universe = _staged_universe()
+                if universe is None:
+                    raise StagedTreeError("git ls-files failed")
+            lerrs, lwarns = _link_lint(universe,
+                                       source="index" if args.staged else "worktree")
+            all_errors += lerrs
+            all_warnings += lwarns
+            # v17: one workspace, one page — otherwise `brain where` would have
+            # to guess which page a session belongs to. Under --staged the
+            # claims are those the commit records: another session's unsaved
+            # `repos:` edit is not this commit's conflict.
+            claimed = _claims([pg for pg in _pages_at("index" if args.staged else "worktree")
+                               if pg.has_fm])
+            for key, owners in sorted(claimed.items()):
+                if len(owners) > 1:
+                    all_errors.append(
+                        f"repos: '{key}' is claimed by {', '.join(page_ref(o) for o in owners)} — "
+                        f"one live page per workspace (an area can claim a repo several "
+                        f"projects share; a project can claim a subfolder with //path)")
+        except StagedTreeError as e:
+            all_errors.append(f"cannot read the staged tree: {e}")
 
     for w in all_warnings:
         print(f"warning: {w}", file=sys.stderr)
@@ -1212,11 +1319,13 @@ def cmd_check(args) -> int:
 
     # Version drift is a note, never an error: a rebuild ships a new CLI before
     # `brain sync` runs, and the pre-commit gate must not block in that window.
-    sv = store_version()
+    sv = store_version(staged=bool(args.staged))
     if sv != TEMPLATE_VERSION:
         seen = "unstamped" if sv is None else f"v{sv}"
-        print(f"note: store is {seen}, CLI expects v{TEMPLATE_VERSION} — "
-              f"run `brain sync`", file=sys.stderr)
+        remedy = ("rebuild this machine" if sv is not None and sv > TEMPLATE_VERSION
+                  else "run `brain sync`")
+        print(f"note: store is {seen}, CLI expects v{TEMPLATE_VERSION} — {remedy}",
+              file=sys.stderr)
 
     if args.strict and all_warnings:
         all_errors = all_errors + all_warnings
@@ -1226,15 +1335,61 @@ def cmd_check(args) -> int:
     return 0
 
 
-def store_version() -> int | None:
-    """The store's template version, or None if never stamped."""
-    f = brain_dir() / VERSION_FILE
-    if not f.exists():
+def _parse_version(text: str | None) -> int | None:
+    if text is None:
         return None
     try:
-        return int(f.read_text(encoding="utf-8").strip())
+        return int(text.strip())
     except ValueError:
         return None
+
+
+def store_version(staged: bool = False) -> int | None:
+    """The store's template version, or None if never stamped. `staged` reads
+    the blob in the git index instead of the working file."""
+    if staged:
+        text = _staged_blob(VERSION_FILE)
+    else:
+        f = brain_dir() / VERSION_FILE
+        try:
+            text = f.read_text(encoding="utf-8") if f.exists() else None
+        except (OSError, UnicodeDecodeError):
+            text = None
+    return _parse_version(text)
+
+
+def _head_store_version() -> int | None:
+    """The stamp HEAD records (None before the first commit or when unstamped)."""
+    r = _git_store("show", f"HEAD:{VERSION_FILE}")
+    return _parse_version(r.stdout if r.state == "ok" else None)
+
+
+def _visible_store_version() -> int | None:
+    """The highest stamp in HEAD, the index and the working file: the version
+    the skew guard judges, so no one copy can be removed or garbled to pass."""
+    return max((v for v in (_head_store_version(), store_version(staged=True),
+                            store_version()) if v is not None), default=None)
+
+
+def _stamp_drop_error() -> str | None:
+    """The refusal for a commit that would leave a stamped store with a missing
+    or unparsable stamp (the store would read as unstamped afterwards)."""
+    head = _head_store_version()
+    if head is None or store_version(staged=True) is not None:
+        return None
+    return (f"{VERSION_FILE}: the commit would drop the store's stamp (HEAD has v{head}): "
+            f"restore it (git -C ~/brain restore --staged --worktree {VERSION_FILE})")
+
+
+def _skew_error(store_v: int | None, cli_v: int | None = None) -> str | None:
+    """The refusal for a store newer than this CLI, or None. An older CLI does
+    not know the newer store's rules, so it must not commit to it (a machine
+    that has not been rebuilt would otherwise bypass every one of them); a
+    store behind the CLI only gets a note."""
+    cli_v = TEMPLATE_VERSION if cli_v is None else cli_v
+    if store_v is not None and store_v > cli_v:
+        return f"store v{store_v} is newer than this CLI (v{cli_v}): rebuild before committing"
+    return None
 
 
 def cmd_version(args) -> int:
@@ -1414,8 +1569,8 @@ def cmd_reindex(args) -> int:
 # page to compute from). v16 added orgs.md; the mechanism is shared.
 # --------------------------------------------------------------------------
 
-# (directory MOC, tag its rows' pages carry). The pre-commit hook in brain.nix
-# stages exactly these files — keep the two lists in step.
+# (directory MOC, tag its rows' pages carry). The pre-commit hook stages exactly
+# these files (`_generated_files`), so adding a directory here is all it takes.
 DIRECTORIES = (("mocs/people.md", PERSON_TAG), ("mocs/orgs.md", ORG_TAG))
 
 PEOPLE_COL_RE = re.compile(r"where\s+they\s+appear", re.I)
@@ -1556,7 +1711,8 @@ def cmd_query(args) -> int:
                 continue
         if args.due_before:
             due = f.get("due")
-            if not (due and is_valid_date(str(due)) and due < args.due_before):
+            if not (due and is_valid_date(str(due)) and due < args.due_before
+                    and f.get("status") not in ("done", "archived")):
                 continue
         if args.attention and f.get("attention") != args.attention:
             continue
@@ -2932,6 +3088,9 @@ def cmd_rotate_log(args) -> int:
     dest = ", ".join(f"log-archive/{y}.md" for y in sorted(by_year))
     print(f"rotated {len(cold)} entries → {dest}; log.md now "
           f"{len(new_lines)} lines ({len(hot)} entries)")
+    print("commit with: brain commit -m "
+          + shlex.quote(msg_rotate_log(len(cold))) + " log.md "
+          + " ".join(f"log-archive/{y}.md" for y in sorted(by_year)))
     return 0
 
 
@@ -3012,6 +3171,9 @@ def cmd_health(args) -> int:
         seen = "unstamped" if sv is None else f"v{sv}"
         issues.append(("version_drift",
                        f"store {seen} < cli v{TEMPLATE_VERSION} — run brain sync"))
+
+    if (brain_dir() / ".git").is_dir() and _hooks_problems():
+        issues.append(("hooks", "commit gate not installed — run brain hooks --install"))
 
     d = _collect(args.stale)
     if d["overdue"]:
@@ -3136,15 +3298,72 @@ def _git_store(*args, input_text: str | None = None, check: bool = False) -> Run
     return r
 
 
-def _store_relpath(raw: str) -> str:
-    p = Path(raw).expanduser()
+def _store_relpath(raw: str, cwd=None) -> str:
+    """The store-relative form of a path argument. A bare relative path is
+    ALWAYS store-relative, whatever the cwd: an agent in another repo names
+    `projects/x.md` and means the store's. Only `./` and `../` resolve against
+    the cwd (a shell user in a subdirectory), and every form must land inside
+    the store."""
     store = brain_dir().resolve()
+    p = Path(raw).expanduser()
     if p.is_absolute():
-        try:
-            return str(p.resolve().relative_to(store))
-        except ValueError:
-            die(f"{raw} is outside {store}")
-    return str(Path(raw))
+        base = p
+    elif raw in (".", "..") or raw.startswith(("./", "../")):
+        base = Path(cwd if cwd is not None else Path.cwd()) / p
+    else:
+        base = store / p
+    try:
+        relp = base.resolve().relative_to(store)
+    except ValueError:
+        die(f"{raw} is outside {store}")
+    if str(relp) == ".":
+        die(f"{raw} is the whole store — name the files to commit")
+    return str(relp)
+
+
+def _classify_path(relp: str) -> str:
+    """Where a store-relative path exists: `tree` (the working tree, so
+    `git add -A` stages its content or its deletion), `index` (tracked, gone
+    from the tree: a deletion `git add -A` stages), `head` (only in the last
+    commit, so already a staged deletion: nothing to add) or `none`."""
+    wt = brain_dir() / relp
+    if wt.exists() or wt.is_symlink():
+        return "tree"
+    if _git_store("ls-files", "--error-unmatch", "--", relp).returncode == 0:
+        return "index"
+    if _git_store("cat-file", "-e", f"HEAD:{relp}").returncode == 0:
+        return "head"
+    return "none"
+
+
+def _stageable(paths: list, optional=()) -> list:
+    """The subset of `paths` (store-relative) that `git add -A` can stage,
+    after classifying every one: a path that exists nowhere is an error before
+    anything is staged (a typo must not become a half-staged commit), and a
+    HEAD-only path is already a staged deletion, so it is skipped."""
+    todo, unknown = [], []
+    for relp in paths:
+        kind = _classify_path(relp)
+        if kind in ("tree", "index"):
+            todo.append(relp)
+        elif kind == "none" and relp not in optional:
+            unknown.append(relp)
+    if unknown:
+        die("\n".join(f"{p}: no such path in the working tree, the index or HEAD"
+                      for p in unknown))
+    return todo
+
+
+def _git_add(todo: list) -> None:
+    """`git add -A` of already-classified paths; git's refusal is an error."""
+    if todo:
+        r = _git_store("add", "-A", "--", *todo)
+        if r.returncode != 0:
+            die("staging failed:\n" + (r.stderr or r.stdout or r.detail).strip())
+
+
+def _stage_paths(paths: list, optional=()) -> None:
+    _git_add(_stageable(paths, optional))
 
 
 def _stage_text(relp: str, text: str) -> None:
@@ -3152,24 +3371,151 @@ def _stage_text(relp: str, text: str) -> None:
     _git_store("update-index", "--add", "--cacheinfo", f"100644,{sha},{relp}", check=True)
 
 
+# --------------------------------------------------------------------------
+# Commit messages the CLI writes — and the one grammar they all share.
+#
+# `brain commit` without -m names no page: just how many files changed in
+# which bucket. Every message a writer produces is built from the format
+# strings below, and GENERATED_MESSAGES is compiled from the SAME strings, so a
+# changed format cannot silently fall out of the exemption the message rules
+# give these messages (a generated message holds grammar words and integers
+# only, whoever typed it, so it can never name a page).
+# --------------------------------------------------------------------------
+
+MECHANICAL_TRAILER = "Brain-Mechanical: true"
+# Directories whose files count under their own name in a generated message,
+# in the order the parts appear; every other path counts under `store`.
+MESSAGE_BUCKETS = ("goals", "projects", "areas", "resources", "mocs", "archive",
+                   "raw", "log-archive")
+STORE_BUCKET = "store"
+MSG_PART = "{bucket}: {n} file{s}"
+MSG_PART_SEP = "; "
+MSG_LOG_SUFFIX = ", log"
+MSG_LOG_ONLY = "log"
+MSG_STAMP = "brain sync: stamp v{version}"
+MSG_REFRESH = "brain sync: mechanical refresh (v{old} → v{new})"
+MSG_REINDEX = "brain sync: reindex after rebase"
+MSG_ROTATE = "brain rotate-log: {n} entries"
+MSG_TRANSFER = ("brain transfer: content of a v{version} store ({pages} pages, "
+                "{raw} raw files, {renamed} renamed to neutral IDs)")
+
+
+def msg_stamp(version: int) -> str:
+    return MSG_STAMP.format(version=version)
+
+
+def msg_refresh(old: int | None, new: int) -> str:
+    return MSG_REFRESH.format(old="?" if old is None else old, new=new)
+
+
+def msg_reindex_after_rebase() -> str:
+    return MSG_REINDEX
+
+
+def msg_rotate_log(n: int) -> str:
+    return MSG_ROTATE.format(n=n)
+
+
+def msg_transfer(version: int, pages: int, raw: int, renamed: int) -> str:
+    return MSG_TRANSFER.format(version=version, pages=pages, raw=raw, renamed=renamed)
+
+
+def mechanical(message: str) -> str:
+    """`message` with the trailer that marks a mechanical commit."""
+    return f"{message}\n\n{MECHANICAL_TRAILER}"
+
+
+def _commit_message(paths: list, with_log: bool) -> str:
+    """The generated message for these staged store-relative paths: one
+    `<bucket>: N file(s)` part per bucket in the fixed order, joined by `; `,
+    then `, log` when the commit adds a log entry. log.md itself is the log
+    part, never a file of `store`; a commit holding only a log entry is `log`."""
+    counts: dict = {}
+    for p in paths:
+        if p == "log.md":
+            with_log = True
+            continue
+        top = p.split("/", 1)[0] if "/" in p else None
+        bucket = top if top in MESSAGE_BUCKETS else STORE_BUCKET
+        counts[bucket] = counts.get(bucket, 0) + 1
+    parts = [MSG_PART.format(bucket=b, n=counts[b], s="" if counts[b] == 1 else "s")
+             for b in MESSAGE_BUCKETS + (STORE_BUCKET,) if b in counts]
+    if not parts and not with_log:
+        raise ValueError("nothing to describe")
+    if not with_log:
+        return MSG_PART_SEP.join(parts)
+    return MSG_PART_SEP.join(parts) + MSG_LOG_SUFFIX if parts else MSG_LOG_ONLY
+
+
+def _fmt_regex(fmt: str, **fields) -> str:
+    """A regex for a format string: its literal text escaped, each field
+    replaced by the pattern named for it."""
+    out = []
+    for literal, name, _, _ in string.Formatter().parse(fmt):
+        out.append(re.escape(literal))
+        if name is not None:
+            out.append(f"(?:{fields[name]})")
+    return "".join(out)
+
+
+def _generated_message_regexes() -> list:
+    num = r"\d+"
+    part = _fmt_regex(MSG_PART, bucket="|".join(map(re.escape, MESSAGE_BUCKETS + (STORE_BUCKET,))),
+                      n=num, s="s?")
+    bucket_form = (f"(?:{part}(?:{re.escape(MSG_PART_SEP)}{part})*(?:{re.escape(MSG_LOG_SUFFIX)})?"
+                   f"|{re.escape(MSG_LOG_ONLY)})")
+    cores = [
+        bucket_form,
+        _fmt_regex(MSG_STAMP, version=num),
+        _fmt_regex(MSG_REFRESH, old=num + r"|\?", new=num),
+        re.escape(MSG_REINDEX),
+        _fmt_regex(MSG_ROTATE, n=num),
+        _fmt_regex(MSG_TRANSFER, version=num, pages=num, raw=num, renamed=num),
+    ]
+    trailer = rf"(?:\n\n{re.escape(MECHANICAL_TRAILER)})?\n*"
+    return [re.compile(core + trailer) for core in cores]
+
+
+# Full-match patterns of every message the CLI writes (each optionally followed
+# by the Brain-Mechanical trailer). A message that full-matches names nothing
+# of the store's content; the message rules exempt it.
+GENERATED_MESSAGES = _generated_message_regexes()
+
+
+def is_generated_message(text: str) -> bool:
+    return any(rx.fullmatch(text) for rx in GENERATED_MESSAGES)
+
+
+def _covered(staged: str, paths: list) -> bool:
+    """True when a staged path is one of `paths` or lies under a directory path."""
+    return any(staged == p or staged.startswith(p + "/") for p in paths)
+
+
 def cmd_commit(args) -> int:
     _refuse_test_clock()
     store = brain_dir()
     if not (store / ".git").is_dir():
         die(f"{store} is not a git repository")
+    _require_hooks()
+    # The store may be newer than this CLI (another machine already synced):
+    # an old CLI does not know its rules, so it must not commit to it. HEAD,
+    # the staged stamp and the working one all count: removing one copy must
+    # not hide the others.
+    skew = _skew_error(_visible_store_version())
+    if skew:
+        die(skew)
     paths = sorted(dict.fromkeys(_store_relpath(x) for x in args.paths))
     if "log.md" in paths and args.log:
         die("pass log.md OR --log, not both")
+    # Classify before touching the index: a typo must not leave a half-staged commit.
+    todo = _stageable(paths)
     staged = [ln for ln in _git_store("diff", "--cached", "--name-only").stdout.splitlines() if ln]
-    foreign = [f for f in staged if f not in paths and f not in _generated_files()]
+    foreign = [f for f in staged if not _covered(f, paths) and f not in _generated_files()]
     if foreign:
         die("other changes are already staged — most likely another session's, so they "
             "are not yours to commit:\n  " + "\n  ".join(foreign) + "\nLeave them alone; "
             "tell the user, and commit once that session has committed (or with their go-ahead).")
-    if paths:
-        r = _git_store("add", "-A", "--", *paths)
-        if r.returncode != 0:
-            die("staging failed:\n" + (r.stderr or r.stdout).strip())
+    _git_add(todo)
     if args.log:
         entry = f"- {today()} — {args.log}"
         wt = store / "log.md"
@@ -3179,7 +3525,14 @@ def cmd_commit(args) -> int:
         _stage_text("log.md", _log_insert(cur.stdout if cur.returncode == 0 else None, entry))
     if _git_store("diff", "--cached", "--quiet").returncode == 0:
         die("nothing to commit — none of the given paths changed")
-    r = _git_store("commit", "-m", args.message)
+    message = args.message
+    if not message:
+        names = [ln for ln in _git_store("diff", "--cached", "--name-only", "--no-renames")
+                 .stdout.splitlines() if ln]
+        # index.md and the directories are regenerated by the hook, not content
+        content = [n for n in names if n not in _generated_files()] or names
+        message = _commit_message(content, bool(args.log))
+    r = _git_store("commit", "-m", message)
     sys.stdout.write(r.stdout)
     sys.stderr.write(r.stderr)
     if r.returncode != 0:
@@ -3196,6 +3549,8 @@ def _reindex_staged() -> int:
     store = brain_dir()
     tmp = Path(tempfile.mkdtemp(prefix="brain-reindex-", dir=store / ".git"))
     try:
+        # WP8: smudged plaintext under .git/, like _pages_at("index"); both move
+        # to the in-memory staged blobs before encryption lands.
         _git_store("checkout-index", "--all", f"--prefix={tmp}/", check=True)
         before = os.environ.get("BRAIN_DIR")
         os.environ["BRAIN_DIR"] = str(tmp)
@@ -3223,6 +3578,250 @@ def _reindex_staged() -> int:
                 wt.write_text(new, encoding="utf-8")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    return 0
+
+
+# --------------------------------------------------------------------------
+# hooks — the commit gate and the auto-push, as shims into this CLI
+#
+# `brain hooks --install` writes a three-line shim per hook into the store's
+# hooks directory and pins the store's LOCAL core.hooksPath to it (a global
+# core.hooksPath would otherwise divert git to another directory, silently
+# dropping the gate). The shim only names this CLI; the logic is
+# `brain hook <name>` below, so a fix ships with the CLI and nothing else holds
+# a copy. Nix substitutes its own path for the placeholder and the activation
+# re-installs the shims on every switch, so they always name a live build;
+# outside Nix (tests, a checkout) the shim runs this interpreter on this file.
+# The `hooks` check (health token, and the gate of `commit` and `sync`) says
+# whether git will in fact run them.
+# --------------------------------------------------------------------------
+
+_SELF = "@self@"  # substituted with this CLI's own path at build
+HOOK_VERSION = 1
+
+
+def _self_command() -> list:
+    if not _SELF.startswith("@"):
+        return [_SELF]
+    return [sys.executable, str(Path(__file__).resolve())]
+
+
+def _hook_marker(name: str) -> str:
+    return f"# brain-hook {name} v{HOOK_VERSION}"
+
+
+def _hook_shim(name: str) -> str:
+    if name not in HOOKS:
+        raise KeyError(name)
+    cmd = " ".join(shlex.quote(w) for w in _self_command())
+    return f'#!/bin/sh\n{_hook_marker(name)}\nexec {cmd} hook {name} "$@"\n'
+
+
+def _shim_target(text: str) -> list | None:
+    """The words a shim runs before `hook` (the CLI's own command), or None
+    when it has no `exec … hook …` line."""
+    for line in text.splitlines():
+        if line.startswith("exec "):
+            try:
+                words = shlex.split(line[len("exec "):])
+            except ValueError:
+                return None
+            return words[:words.index("hook")] if "hook" in words else None
+    return None
+
+
+def _hooks_dir() -> Path:
+    return brain_dir().resolve() / ".git" / "hooks"
+
+
+def _hooks_problems() -> list:
+    """Why git would not run this store's hooks (empty when it would): a file
+    missing, not executable, without its marker, or whose target is gone, or
+    git looking in another directory (a global core.hooksPath)."""
+    problems = []
+    d = _hooks_dir()
+    for name in HOOKS:
+        f = d / name
+        if not f.is_file():
+            problems.append(f"{name}: missing")
+            continue
+        if not os.access(f, os.X_OK):
+            problems.append(f"{name}: not executable")
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            problems.append(f"{name}: unreadable")
+            continue
+        if _hook_marker(name) not in text.splitlines()[:3]:
+            problems.append(f"{name}: no `{_hook_marker(name)}` marker")
+            continue
+        target = _shim_target(text)
+        if target is None:
+            problems.append(f"{name}: no `exec … hook {name}` line")
+        else:
+            problems += [f"{name}: {w} does not exist" for w in target if not os.path.exists(w)]
+    r = _git_store("rev-parse", "--git-path", "hooks")
+    if r.state != "ok":
+        problems.append("git cannot say where it runs hooks from: " + (r.detail or "no answer"))
+    else:
+        actual = os.path.realpath(os.path.join(brain_dir(), r.stdout.strip()))
+        if actual != os.path.realpath(d):
+            problems.append(f"git runs hooks from {actual}, not {d} — core.hooksPath is set "
+                            f"elsewhere (`brain hooks --install` pins it for this store)")
+    return problems
+
+
+def _require_hooks() -> None:
+    problems = _hooks_problems()
+    if problems:
+        die("commit gate not installed: run `brain hooks --install`\n  "
+            + "\n  ".join(problems))
+
+
+def _install_hooks() -> None:
+    d = _hooks_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    for name in HOOKS:
+        f = d / name
+        shim = _hook_shim(name)
+        if not f.is_file() or f.read_text(encoding="utf-8") != shim:
+            f.write_text(shim, encoding="utf-8")
+        f.chmod(0o755)
+    r = _git_store("config", "--local", "core.hooksPath", str(d))
+    if r.returncode != 0:
+        die("could not pin core.hooksPath:\n" + (r.stderr or r.detail).strip())
+
+
+def cmd_hooks(args) -> int:
+    store = brain_dir()
+    if not (store / ".git").is_dir():
+        die(f"{store} is not a git repository")
+    if args.install:
+        _install_hooks()
+        print(f"installed {', '.join(HOOKS)} in {_hooks_dir()}")
+    problems = _hooks_problems()
+    if problems:
+        print("brain hooks: commit gate not installed — `brain hooks --install`:",
+              file=sys.stderr)
+        for pr in problems:
+            print(f"  {pr}", file=sys.stderr)
+        return 1
+    if not args.install:
+        print("hooks: installed")
+    return 0
+
+
+def _hook_pre_commit(rest: list) -> int:
+    # Regenerate index.md and the directories from the STAGED tree (never the
+    # working tree: another session's unsaved pages are not this commit's),
+    # then validate what is staged. A regeneration failure is not the gate's
+    # verdict: the check below still judges the tree.
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            _reindex_staged()
+    except (Exception, SystemExit):
+        pass
+    return cmd_check(argparse.Namespace(staged=True, paths=[], strict=False))
+
+
+def _hook_post_commit(rest: list) -> int:
+    """Back the store up to its remote after a commit, so a commit is also a
+    backup and a multi-machine sync. If the remote has moved (another machine
+    pushed first) it reconciles: rebase our commits on top, push again. Rebasing
+    needs a clean tree, and uncommitted changes are usually ANOTHER session's
+    work in progress: never stashed or touched, the commit waits for a later
+    push. A rebase that hits real conflicts is aborted (the store is left as
+    committed) with a reconcile hint. Non-fatal by design (the commit already
+    happened), never force-pushes, and BatchMode keeps it off ssh prompts. The
+    push's own stderr is kept and shown when the push does not go through."""
+    # git exports these to hooks, and they would break the nested pull
+    for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        os.environ.pop(var, None)
+    # Recursion stop: git runs post-commit again for commits the rebase below
+    # replays. During a rebase HEAD is detached, so the symbolic-ref check
+    # already exits those inner runs; the env guard is belt and braces.
+    if os.environ.get("BRAIN_AUTOPUSH"):
+        return 0
+    os.environ["BRAIN_AUTOPUSH"] = "1"
+    if not os.environ.get("GIT_SSH_COMMAND"):
+        os.environ["GIT_SSH_COMMAND"] = "ssh -oBatchMode=yes"
+    if _git_store("remote", "get-url", "origin").state != "ok":
+        return 0
+    head = _git_store("symbolic-ref", "--short", "HEAD")
+    if head.state != "ok":
+        return 0
+    branch = head.stdout.strip()
+
+    def detail(r) -> str:
+        text = (r.stderr or r.detail or "").strip()
+        return ("\n" + "\n".join("  " + ln for ln in text.splitlines())) if text else ""
+
+    push = _git_store("push", "--quiet", "origin", branch)
+    if push.state == "ok":
+        return 0
+    # Push rejected: the remote likely moved.
+    clean = (_git_store("diff", "--quiet").returncode == 0
+             and _git_store("diff", "--cached", "--quiet").returncode == 0)
+    if not clean:
+        print("brain: not pushed — the remote moved, and the store has other uncommitted "
+              "changes (another session?). The next commit made with a clean tree pushes it; "
+              "`brain health` shows it as unpushed meanwhile." + detail(push), file=sys.stderr)
+        return 0
+    pull = _git_store("pull", "--rebase", "--quiet", "origin", branch)
+    if pull.state == "ok":
+        push = _git_store("push", "--quiet", "origin", branch)
+        if push.state == "ok":
+            print("brain: remote had moved — rebased local commit(s) on top and pushed.",
+                  file=sys.stderr)
+            return 0
+        failure = push
+    else:
+        failure = pull
+    _git_store("rebase", "--abort")
+    print("brain: auto-push failed (real conflicts, or remote unreachable). Reconcile with "
+          "`git -C ~/brain pull --rebase`, resolve, then push — never force."
+          + detail(failure), file=sys.stderr)
+    return 0
+
+
+# name -> what `brain hook <name>` runs. Each name gets a shim.
+HOOKS = {"pre-commit": _hook_pre_commit, "post-commit": _hook_post_commit}
+
+
+def cmd_hook(args) -> int:
+    if args.name not in HOOKS:
+        die(f"unknown hook '{args.name}' (hooks: {', '.join(HOOKS)})")
+    # A hook checks the repository it runs in, whatever BRAIN_DIR says.
+    top = _run(["git", "rev-parse", "--show-toplevel"])
+    if top.state == "ok" and top.stdout.strip():
+        os.environ["BRAIN_DIR"] = top.stdout.strip()
+    return HOOKS[args.name](list(args.rest))
+
+
+def cmd_init(args) -> int:
+    """Scaffold a store: the template, a git repository on `main`, the schema
+    stamp and the hooks. Never commits (the first commit is the caller's)."""
+    dest = Path(args.dir).expanduser() if args.dir else brain_dir()
+    tpl = template_dir()
+    if tpl is None or not all((tpl / m).is_file() for m in MANUAL_FILES):
+        die("canonical template not found — rebuild this machine, or set BRAIN_TEMPLATE_DIR")
+    if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+        die(f"{dest} exists and is not empty — init only scaffolds a new store")
+    shutil.copytree(tpl, dest, dirs_exist_ok=True)
+    for f in [dest, *dest.rglob("*")]:
+        f.chmod(f.stat().st_mode | 0o200)       # templates come out of the read-only Nix store
+    # `-b main` explicitly, whatever init.defaultBranch says: the rest of the
+    # tooling and the manual speak of `main`.
+    r = _run(["git", "init", "-q", "-b", "main", str(dest)])
+    if r.state != "ok":
+        die("git init failed: " + (r.stderr or r.detail).strip())
+    os.environ["BRAIN_DIR"] = str(dest)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_normalize(argparse.Namespace(paths=[]))   # restamps the scaffold's sentinel dates
+        cmd_version(argparse.Namespace(stamp=True))
+    _install_hooks()
+    print(f"initialised {dest} (branch main, v{TEMPLATE_VERSION}, hooks installed); "
+          "nothing is committed yet")
     return 0
 
 
@@ -3779,8 +4378,10 @@ def cmd_sync(args) -> int:
         print("  then: normalize, reindex, untrack newly-ignored, commit; "
               "stamp unless a judgment migration is pending")
         return 0
-    # Every sync commits: refuse a test clock before anything is written.
+    # Every sync commits: refuse a test clock before anything is written, and
+    # a store whose gate is not installed (the commits would skip it).
     _refuse_test_clock()
+    _require_hooks()
 
     # Tight, revertible commits need a clean start (untracked files are fine —
     # they are never staged here and stay untouched).
@@ -3812,21 +4413,28 @@ def cmd_sync(args) -> int:
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes((tpl / relp).read_bytes())
             changed.append(relp)
-    changed += _normalize_paths(all_pages())
-    cmd_reindex(argparse.Namespace(check=False))
+    # Only what git tracks: an untracked draft is someone's work in progress,
+    # and sync neither rewrites nor stages it.
+    try:
+        tracked = _tracked_files()
+    except StagedTreeError as e:
+        die(f"cannot read the git index: {e}")
+    changed += _normalize_paths([store / x for x in tracked])
     # Untrack anything the (possibly just-created) .gitignore now covers.
     ignored = [ln for ln in
                git("ls-files", "-ci", "--exclude-standard").stdout.splitlines() if ln]
     for f in ignored:
         git("rm", "-r", "--cached", "-q", "--", f)
+    _stage_paths(changed)
+    # index.md and the directories' generated column, from the STAGED tree: a
+    # working-tree reindex would list the untracked drafts and leave the
+    # store dirty whenever nothing else changed.
+    _reindex_staged()
 
-    if plan or changed or ignored:
+    if plan or changed or ignored or git("diff", "--cached", "--quiet").returncode != 0:
         _append_log_entry(f"brain sync: mechanical refresh, {gap}")
-        # the directories' generated column may have been refreshed by the reindex
-        # above; adding a path that doesn't exist is a harmless no-op here.
-        for f in changed + ["log.md", "index.md"] + [m for m, _ in DIRECTORIES]:
-            git("add", "-A", "--", f)
-        r = git("commit", "-m", f"brain sync: mechanical refresh ({gap})")
+        _stage_paths(["log.md"])
+        r = git("commit", "-m", mechanical(msg_refresh(sv, TEMPLATE_VERSION)))
         if r.returncode != 0:
             die("mechanical commit failed (pre-commit gate?):\n"
                 + (r.stderr or r.stdout).strip())
@@ -3846,8 +4454,8 @@ def cmd_sync(args) -> int:
             print(f"store already stamped v{TEMPLATE_VERSION}")
             return 0
         (store / VERSION_FILE).write_text(f"{TEMPLATE_VERSION}\n", encoding="utf-8")
-        git("add", "--", VERSION_FILE)
-        r = git("commit", "-m", f"brain sync: stamp v{TEMPLATE_VERSION}")
+        _stage_paths([VERSION_FILE])
+        r = git("commit", "-m", mechanical(msg_stamp(TEMPLATE_VERSION)))
         if r.returncode != 0:
             die("stamp commit failed:\n" + (r.stderr or r.stdout).strip())
         print(f"stamped v{TEMPLATE_VERSION} — store is current")
@@ -4018,13 +4626,31 @@ def main() -> int:
     td.set_defaults(func=cmd_today)
 
     cm = sub.add_parser("commit", help="commit only the given paths (+ --log entry)")
-    cm.add_argument("-m", "--message", required=True)
+    cm.add_argument("-m", "--message",
+                    help="the commit message; without it one is generated from the staged "
+                         "paths (`projects: 2 files, log`), naming no page")
     cm.add_argument("--log", metavar="ENTRY",
                     help="this session's log.md entry (dated from the clock), committed "
                          "without anyone else's uncommitted entries")
     cm.add_argument("paths", nargs="*",
                     help="the files this session wrote or moved (both sides of a move)")
     cm.set_defaults(func=cmd_commit)
+
+    hk = sub.add_parser("hooks", help="install or verify the store's commit hooks")
+    hk.add_argument("--install", action="store_true",
+                    help="write the hook shims and pin the store's core.hooksPath")
+    hk.add_argument("--check", action="store_true",
+                    help="verify only (the default): exit 1 when git would not run them")
+    hk.set_defaults(func=cmd_hooks)
+
+    ho = sub.add_parser("hook", help="what git's hooks run (called by the installed shims)")
+    ho.add_argument("name", help="pre-commit or post-commit")
+    ho.add_argument("rest", nargs="*", help="the hook's own arguments from git")
+    ho.set_defaults(func=cmd_hook)
+
+    ini = sub.add_parser("init", help="scaffold a new store from the template (no commit)")
+    ini.add_argument("dir", nargs="?", help="where (default: $BRAIN_DIR or ~/brain)")
+    ini.set_defaults(func=cmd_init)
 
     wh = sub.add_parser("where", help="which page this directory's project belongs to")
     wh.add_argument("--dir", help="directory to resolve (default: the current one)")
