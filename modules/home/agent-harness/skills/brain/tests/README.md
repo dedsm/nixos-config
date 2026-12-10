@@ -1,0 +1,18 @@
+# brain CLI tests
+
+Run them with the parallel runner, from `skills/brain/`:
+
+```sh
+python3 tests/prun.py test_fast_day test_slow_commit   # what you touched
+python3 tests/prun.py --fast                           # the fast tier
+python3 tests/prun.py                                  # everything, before committing
+```
+
+The Nix checks are `nix build .#checks.<system>.brain` (everything) and
+`.#checks.<system>.brain-fast`; a system rebuild runs no test.
+
+Every new test follows "Writing tests" in `docs/brain-skill.md`: in-process
+unless it tests the CLI boundary, stores from `Sandbox.mkstore`'s per-process
+templates, every program through the fixture, no sleeps, one behaviour per
+test, parallel-safe, within its tier's time budget. `test_fast_suite_rules.py`
+enforces what a scan can check.

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import unittest
 
-from fixture import T0, SandboxCase, git_dates, require_tools, tclock
+from fixture import T0, SandboxCase, budget, git_dates, require_tools, tclock
 
 
 class Fixture(SandboxCase):
@@ -45,27 +45,18 @@ class GateRefusal(SandboxCase):
         self.sb.git(self.store, "add", "raw/x.md")
         self.env = {"BRAIN_DIR": str(self.store)}
 
-    def test_check_staged(self):
-        r = self.sb.brain("check", "--staged", extra={**self.env, "BRAIN_TEST": "1"})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("test clock set: refusing", r.stderr)
-        r = self.sb.brain("check", "--staged", extra={**self.env, "BRAIN_TEST_SEED": "3"})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("test clock set: refusing", r.stderr)
+    # The refusals themselves (every clock variable, `check --staged` and
+    # `commit`) are test_fast_clock.GateRefusesTestClock's; here, on a real
+    # store, the fixtures' allowance and the plain environment get through.
+    def test_check_staged_passes_without_a_clock_or_with_the_allowance(self):
         r = self.sb.brain("check", "--staged", extra={**self.env, "BRAIN_TEST": "1",
                                                       "BRAIN_TEST_ALLOW_COMMIT": "1"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = self.sb.brain("check", "--staged", extra=self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_commit(self):
-        r = self.sb.brain("commit", "-m", "capture x", "raw/x.md",
-                          extra={**self.env, "BRAIN_TODAY": "2030-01-01"})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("test clock set: refusing", r.stderr)
-        self.assertEqual(self.sb.git(self.store, "rev-list", "--count", "HEAD").stdout.strip(), "1")
-
-        r = self.sb.brain("commit", "-m", "capture x", "--log", "captured x", "raw/x.md",
+    def test_commit_with_the_allowance_dates_everything_by_the_clock(self):
+        r = self.sb.brain("commit", "--log", "captured x", "raw/x.md",
                           extra={**self.env, **tclock("2026-12-02"), **git_dates("2026-12-02")})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.sb.git(self.store, "rev-list", "--count", "HEAD").stdout.strip(), "2")
@@ -100,6 +91,7 @@ class SyncRefusal(SandboxCase):
         self.assertFalse((self.store / "mocs" / "orgs.md").exists())
         self.assertEqual(self.sb.git(self.store, "status", "--porcelain").stdout, "")
 
+    @budget(1.5, "a real `brain sync`: its commit through the gate and both hooks, then the full warm")
     def test_sync_without_test_clock_commits(self):
         head = self._head()
         r = self.sb.brain("sync", extra=self.env)

@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import unittest
 
-from fixture import SandboxCase, git_dates, require_tools, tclock
+from fixture import SandboxCase, budget, git_dates, require_tools, tclock
 from workload import fm
 
 DAY = "2026-12-16"
 SID = "n-0000a1"
 
 
+@budget(3, "a series, its people and meetings: each test commits through the real gate and both hooks (about 0.5 s a commit: the CLI, the pre-commit reindex and check, the post-commit shim) several times")
 class GitSeries(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -144,11 +145,7 @@ class N2(GitSeries):
         self.ok("commit", f"resources/{SID}.md", "resources/lee-poe.md")
 
     def test_a_root_commit_is_exempt(self):
-        store = self.sb.root / "fresh"
-        store.mkdir()
-        self.git_in(store, "init", "-q", "-b", "main")
-        self.git_in(store, "config", "user.email", "t@example.invalid")
-        self.git_in(store, "config", "user.name", "t")
+        store = self.sb.empty_repo(self.sb.root / "fresh")
         import shutil
         from fixture import TEMPLATES
         shutil.copytree(TEMPLATES, store, dirs_exist_ok=True)
@@ -167,6 +164,7 @@ class N2(GitSeries):
         return self.sb.git(store, *args)
 
 
+@budget(4, "`brain meet` and the staged gate several times over the series, with commits through the real gate and both hooks")
 class Carry(GitSeries):
     def setUp(self):
         super().setUp()

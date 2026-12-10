@@ -105,12 +105,20 @@
         lib.filterAttrs (_: p: lib.isDerivation p && evaluates p) pkgs.local
       );
 
-      # The brain CLI's test suite, fast and slow tiers (docs/brain-skill.md):
-      # `nix build .#checks.<system>.brain`. The fast tier also runs inside the
-      # CLI's own build, so a rebuild fails on it too.
-      checks = lib.genAttrs supportedSystems (system: {
-        brain = (import ./modules/home/agent-harness/brain.nix { pkgs = mkPkgs system; }).tests;
-      });
+      # The brain CLI's test suite (docs/brain-skill.md, "Writing tests"):
+      # `nix build .#checks.<system>.brain` runs every test, `brain-fast` the
+      # fast tier only, both in parallel on the builder's cores. The CLI's own
+      # build runs none, so a rebuild never waits on the suite.
+      checks = lib.genAttrs supportedSystems (
+        system:
+        let
+          brain = import ./modules/home/agent-harness/brain.nix { pkgs = mkPkgs system; };
+        in
+        {
+          brain = brain.tests;
+          brain-fast = brain.fastTests;
+        }
+      );
 
       # `nix fmt` formats the repo. nixfmt is the formatter RFC 166 selected as
       # the Nix standard, which is why `pkgs.nixfmt` is now the RFC style and the

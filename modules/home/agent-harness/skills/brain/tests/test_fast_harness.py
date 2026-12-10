@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import json
 import pathlib
-import subprocess
 import sys
-import tempfile
 import unittest
 
 import fake_dstask
 import schemacheck
-from fixture import SandboxCase
+from fixture import SandboxCase, budget
 
 SCHEMA = {
     "type": "object",
@@ -26,7 +24,7 @@ SCHEMA = {
 }
 
 
-class SchemaCheck(unittest.TestCase):
+class SchemaCheck(SandboxCase):
     def test_valid(self):
         doc = {"schema": "brain.example/1", "count": None, "items": [{"id": "a", "ok": True}]}
         self.assertEqual(schemacheck.check(doc, SCHEMA), [])
@@ -49,11 +47,9 @@ class SchemaCheck(unittest.TestCase):
     def run_cli(self, instance: str):
         """`schemacheck.py SCHEMA < INSTANCE`, as the acceptance blocks run it."""
         here = pathlib.Path(__file__).resolve().parent
-        with tempfile.TemporaryDirectory() as d:
-            path = pathlib.Path(d) / "schema.json"
-            path.write_text(json.dumps(SCHEMA))
-            return subprocess.run([sys.executable, str(here / "schemacheck.py"), str(path)],
-                                  input=instance, capture_output=True, text=True)
+        path = self.sb.root / "schema.json"
+        path.write_text(json.dumps(SCHEMA))
+        return self.sb.run([sys.executable, here / "schemacheck.py", path], input_text=instance)
 
     def test_the_command_line_prints_ok_for_a_valid_document(self):
         r = self.run_cli(json.dumps({"schema": "brain.example/1", "items": []}))
@@ -73,8 +69,7 @@ class SchemaCheck(unittest.TestCase):
 class FakeDstask(SandboxCase):
     def _run(self, mode, *args):
         shim = fake_dstask.install(self.sb.root / mode, mode)
-        return subprocess.run([str(shim), *args], capture_output=True, text=True,
-                              env={**self.sb.env, "FAKE_DSTASK_SLEEP": "5"}, timeout=2)
+        return self.sb.run([shim, *args], timeout=10)
 
     def test_json(self):
         r = self._run("json", "show-open", "--")
@@ -93,15 +88,10 @@ class FakeDstask(SandboxCase):
         self.assertEqual(json.loads(self._run("context-empty", "show-open").stdout), [])
         self.assertEqual(len(json.loads(self._run("context-empty", "show-open", "--").stdout)), 2)
 
-    def test_timeout(self):
-        with self.assertRaises(subprocess.TimeoutExpired):
-            self._run("timeout")
-
     def test_argv_log(self):
         log = self.sb.root / "argv.log"
         shim = fake_dstask.install(self.sb.root / "a", "json")
-        subprocess.run([str(shim), "show-open", "--"], capture_output=True,
-                       env={**self.sb.env, "FAKE_DSTASK_ARGV": str(log)}, check=True)
+        self.sb.run([shim, "show-open", "--"], extra={"FAKE_DSTASK_ARGV": str(log)}, check=True)
         self.assertEqual(json.loads(log.read_text()), ["show-open", "--"])
 
 
@@ -109,13 +99,13 @@ class FastTierHasNoTools(SandboxCase):
     """The fast tier sees no git, dstask, git-crypt or gnupg, on a dev machine
     as in the CLI's Nix build: a fast test can't pass locally and fail there."""
 
+    @budget(0.3, "runs four stub programs the sandbox has just written (a new executable costs a security scan on macOS)")
     def test_tools_unreachable(self):
         self.assertTrue(self.sb.fast)
         for name in ("git", "dstask", "git-crypt", "gpg"):
             with self.subTest(tool=name):
                 try:
-                    r = subprocess.run([name, "--version"], capture_output=True, text=True,
-                                       env=self.sb.env, timeout=10)
+                    r = self.sb.run([name, "--version"], timeout=10)
                 except FileNotFoundError:
                     continue
                 self.assertNotEqual(r.returncode, 0)

@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from fixture import SandboxCase, git_dates, load_brain, quiet, require_tools, tclock
+from fixture import SandboxCase, budget, git_dates, load_brain, quiet, require_tools, tclock
 
 DAY = "2026-12-09"
 
@@ -21,6 +21,7 @@ def page(title="T", kind="project", status="active", extra="", tags=None):
     return "---\n" + "\n".join(lines) + "\n" + extra + "---\n\n# " + title + "\n"
 
 
+@budget(2.5, "a test commits through the real gate and both hooks (about 0.5 s a commit: the CLI, the pre-commit reindex and check, the post-commit shim), or syncs (up to two commits)")
 class StoreCase(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -215,8 +216,19 @@ class StagedFields(StoreCase):
         self.put("resources/pat-doe.md", page(kind="resource", tags=["person"]))
         self.put("resources/n-0000a1.md", page(kind="resource", tags=["series"],
                                                extra='with:\n  - "[[pat-doe]]"\ncadence: 1w\n'))
-        self.ok("commit", "-m", "person", "resources/pat-doe.md")
-        self.ok("commit", "-m", "series", "resources/n-0000a1.md")
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        self.ok("commit", "resources/pat-doe.md")
+        self.ok("commit", "resources/n-0000a1.md")
+        commits = [self.git("show", "--name-only", "--format=%s", rev).stdout.split()
+                   for rev in ("HEAD~1", "HEAD")]
+        self.assertEqual(self.git("rev-parse", "HEAD~2").stdout.strip(), head)
+        self.assertEqual(commits, [
+            ["resources:", "1", "file", "resources/pat-doe.md"],
+            ["resources:", "1", "file", "mocs/meetings.md", "resources/n-0000a1.md"]])
+        for rel in ("resources/pat-doe.md", "resources/n-0000a1.md"):
+            self.assertEqual(self.git("show", f"HEAD:{rel}").stdout,
+                             (self.store / rel).read_text(encoding="utf-8"))
+        self.assertEqual(self.git("status", "--porcelain").stdout, "")
 
 
 class StagedPersonal(StoreCase):
@@ -248,6 +260,7 @@ class StagedPersonal(StoreCase):
 
 
 class SyncScaffolds(StoreCase):
+    @budget(3, "three real syncs and two commits through the gate and both hooks")
     def test_sync_recreates_missing_scaffold_files_and_never_overwrites(self):
         (self.store / "PERSONAL.md").unlink()
         self.ok("sync")

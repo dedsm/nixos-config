@@ -134,7 +134,9 @@ class Nesting(WorkloadCase):
     def test_the_review_and_health_do_not_choke_on_a_bad_pair(self):
         self.pair(None, None)
         self.ok("review")
-        self.assertIn(self.b("health", "--no-fetch").returncode, (0, 1))
+        r = self.b("health", "--no-fetch", "--json")
+        self.assertEqual(r.returncode, 1, r.stderr)          # tokens, not a crash (2)
+        self.assertEqual(self.keys(json.loads(r.stdout)), ["goals"])      # g2 orphaned
 
 
 class IndexSection(WorkloadCase):

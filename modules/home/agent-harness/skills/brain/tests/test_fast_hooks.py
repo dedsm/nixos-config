@@ -50,5 +50,40 @@ class Shim(SandboxCase):
             self.b._hook_shim("commit-msg")
 
 
+class Check(SandboxCase):
+    """`brain hooks --check` on shims written by hand (no git: the fast tier's
+    git stub answers nothing, which is itself a problem the check names)."""
+
+    def setUp(self):
+        super().setUp()
+        b = load_brain()
+        self.store = self.sb.root / "s"
+        self.hooks = self.store / ".git" / "hooks"
+        self.hooks.mkdir(parents=True)
+        for name in b.HOOKS:
+            (self.hooks / name).write_text(b._hook_shim(name), encoding="utf-8")
+            (self.hooks / name).chmod(0o755)
+
+    def check(self):
+        r = self.sb.brain("hooks", "--check", extra={"BRAIN_DIR": str(self.store)})
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        return r.stderr.splitlines()
+
+    def test_git_unable_to_say_where_it_runs_hooks_from(self):
+        self.assertEqual(self.check(), [
+            "brain hooks: commit gate not installed — `brain hooks --install`:",
+            "  git cannot say where it runs hooks from: git: not available in the fast "
+            "test tier"])
+
+    def test_a_shim_without_its_exec_line(self):
+        shim = self.hooks / "pre-commit"
+        shim.write_text("#!/bin/sh\n# brain-hook pre-commit v1\necho hi\n", encoding="utf-8")
+        before = shim.read_bytes()
+        lines = self.check()
+        self.assertIn("  pre-commit: no `exec … hook pre-commit` line", lines)
+        self.assertNotIn("post-commit", "".join(lines))
+        self.assertEqual(shim.read_bytes(), before)         # --check never repairs
+
+
 if __name__ == "__main__":
     unittest.main()

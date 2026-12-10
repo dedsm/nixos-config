@@ -206,8 +206,8 @@ in
     # Claude Code: the skill under ~/.claude/skills, and the health hook at the
     # stable path the claude-code module's SessionStart merge keys on (lib.nix).
     (lib.mkIf active.brain.claude-code {
-      home.file.".claude/skills/brain/SKILL.md".source = "${brain.skillDir}/SKILL.md";
-      home.file.".claude/skills/brain/templates".source = "${brain.skillDir}/templates";
+      home.file.".claude/skills/brain/SKILL.md".source = brain.skillMd;
+      home.file.".claude/skills/brain/templates".source = brain.templates;
       home.file.".local/bin/claude-brain-health.sh".source = brain.claudeHealthHook;
     })
 
@@ -220,10 +220,8 @@ in
         description = "Nix-managed agent-harness plugin: the ~/brain personal tracking store skill and its session-start health line";
       };
 
-      home.file.".gemini/config/plugins/brain/skills/brain/SKILL.md".source =
-        "${brain.skillDir}/SKILL.md";
-      home.file.".gemini/config/plugins/brain/skills/brain/templates".source =
-        "${brain.skillDir}/templates";
+      home.file.".gemini/config/plugins/brain/skills/brain/SKILL.md".source = brain.skillMd;
+      home.file.".gemini/config/plugins/brain/skills/brain/templates".source = brain.templates;
 
       home.file.".gemini/config/plugins/brain/hooks.json".text = builtins.toJSON {
         brain-health = {

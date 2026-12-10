@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import unittest
 
-from fixture import SandboxCase, git_dates, load_brain, require_tools, tclock
+from fixture import SandboxCase, budget, git_dates, load_brain, require_tools, tclock
 
 CLI = load_brain().TEMPLATE_VERSION
 DAY = "2026-12-09"
@@ -13,6 +13,7 @@ DRAFT = ("---\ntitle: Draft\nkind: project\nstatus: active\ncreated: 2026-12-09\
          "updated: 2026-12-09\n---\n")
 
 
+@budget(2.5, "a test commits through the real gate and both hooks (about 0.5 s a commit: the CLI, the pre-commit reindex and check, the post-commit shim), or syncs (up to two commits)")
 class StoreCase(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -108,6 +109,7 @@ class StagedLinkLint(StoreCase):
 
 
 class StagedClaims(StoreCase):
+    @budget(3.5, "four commits through the real gate and both hooks, the last refused")
     def test_claims_check_ignores_an_unstaged_conflicting_edit(self):
         self.ok("new", "project", "pa", "--status", "active")
         self.ok("new", "project", "pb", "--status", "active")
@@ -208,6 +210,122 @@ class Sync(StoreCase):
                 self.assertTrue(m.endswith("\n\nBrain-Mechanical: true"), m)
         self.assertIn(f"brain sync: stamp v{CLI}", messages[0])
         self.assertIn(f"brain sync: mechanical refresh (v{CLI - 1} → v{CLI})", messages[1])
+
+
+class SyncMigrations(StoreCase):
+    """What sync's mechanical phase does to the manual, each change in one
+    mechanical commit, and the two ways it stops short."""
+
+    TRAILER = "\n\nBrain-Mechanical: true"
+
+    def head(self):
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def last_commit(self):
+        """(message, {path: status letter}) of HEAD."""
+        body = self.git("log", "-1", "--format=%B").stdout.strip()
+        files = dict(reversed(ln.split("\t", 1)) for ln in
+                     self.git("show", "--name-status", "--format=", "HEAD").stdout.splitlines()
+                     if ln)
+        return body, files
+
+    def test_an_edited_manual_file_is_replaced_with_the_template_bytes(self):
+        tpl = (self.store / "AGENTS.md").read_bytes()
+        (self.store / "AGENTS.md").write_bytes(tpl + b"\nmy own rule\n")
+        self.ok("commit", "AGENTS.md")
+        n = self.count()
+        r = self.ok("sync")
+        self.assertIn("committed mechanical refresh: 1 template action(s)", r.stdout)
+        self.assertEqual((self.store / "AGENTS.md").read_bytes(), tpl)
+        self.assertEqual(self.count(), n + 1)
+        body, files = self.last_commit()
+        self.assertTrue(body.endswith(self.TRAILER), body)
+        self.assertEqual(files, {"AGENTS.md": "M", "log.md": "M"})
+        self.assertEqual(self.status(), "")
+
+    def test_a_stale_file_in_a_manual_directory_is_removed(self):
+        stale = self.store / ".agents" / "rules" / "retired-topic.md"
+        stale.write_text("# retired\n", encoding="utf-8")
+        self.ok("commit", ".agents/rules/retired-topic.md")
+        n = self.count()
+        r = self.ok("sync")
+        self.assertIn("committed mechanical refresh: 1 template action(s)", r.stdout)
+        self.assertFalse(stale.exists())
+        self.assertEqual(self.git("ls-files", ".agents/rules/retired-topic.md").stdout, "")
+        self.assertEqual(self.count(), n + 1)
+        body, files = self.last_commit()
+        self.assertTrue(body.endswith(self.TRAILER), body)
+        self.assertEqual(files, {".agents/rules/retired-topic.md": "D", "log.md": "M"})
+
+    def test_a_mechanical_commit_the_gate_refuses_exits_one_and_commits_nothing(self):
+        (self.store / "AGENTS.md").write_text("edited\n", encoding="utf-8")
+        (self.store / "projects" / "bad.md").write_text(
+            "---\ntitle: Bad\nkind: project\nstatus: sideways\n---\n", encoding="utf-8")
+        self.git("add", "AGENTS.md", "projects/bad.md")
+        self.git("commit", "-q", "--no-verify", "-m", "store: 2 files")   # predates the gate
+        head, n = self.head(), self.count()
+        r = self.b("sync")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("brain: mechanical commit failed (pre-commit gate?):", r.stderr)
+        self.assertIn("projects/bad.md", r.stderr)
+        self.assertEqual((self.head(), self.count()), (head, n))
+        self.assertNotIn("stamped", r.stdout)
+
+    def test_an_unstamped_store_is_refreshed_but_not_stamped(self):
+        self.git("rm", "-q", ".brain-version")
+        self.git("commit", "-q", "--no-verify", "-m", "store: 1 file")    # predates the gate
+        n = self.count()
+        r = self.b("sync")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("NOT stamped — judgment migration(s) pending; finish via /brain --sync, "
+                      "then `brain version --stamp`:\nthe store has never been stamped — its "
+                      "schema state is unknown", r.stderr)
+        self.assertEqual(r.stdout, "mechanical phase: nothing to do\n")
+        self.assertFalse((self.store / ".brain-version").exists())
+        self.assertEqual(self.git("ls-files", ".brain-version").stdout, "")
+        self.assertEqual(self.count(), n)
+        self.assertEqual(self.status(), "")
+
+
+class LinkGate(StoreCase):
+    """The link lint as the commit gate runs it, on the staged tree (the same
+    lint on the working tree, and its health token: test_fast_gate)."""
+
+    def setUp(self):
+        super().setUp()
+        for rel, kind in (("projects/dup.md", "project"), ("areas/dup.md", "area")):
+            (self.store / rel).write_text(
+                f"---\ntitle: Dup\nkind: {kind}\nstatus: planned\nowner: me\n"
+                f"created: {DAY}\nupdated: {DAY}\n---\n", encoding="utf-8")
+        self.ok("commit", "projects/dup.md", "areas/dup.md")
+
+    def linking(self, slug, link):
+        self.ok("new", "project", slug)
+        p = self.store / "projects" / f"{slug}.md"
+        p.write_text(p.read_text(encoding="utf-8") + f"\nsee {link}\n", encoding="utf-8")
+        return f"projects/{slug}.md"
+
+    def test_an_ambiguous_bare_link_fails_and_the_path_form_passes(self):
+        rel = self.linking("l1", "[[dup]]")
+        n = self.count()
+        r = self.b("commit", rel)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"error: {rel}: ambiguous link [[dup]] — matches areas/dup.md, "
+                      "projects/dup.md; use the path form", r.stderr)
+        self.assertEqual(self.count(), n)
+        p = self.store / rel
+        p.write_text(p.read_text(encoding="utf-8").replace("[[dup]]", "[[projects/dup]]"),
+                     encoding="utf-8")
+        self.ok("commit", rel)
+        self.assertEqual(self.count(), n + 1)
+
+    def test_a_broken_path_form_link_fails(self):
+        rel = self.linking("l2", "[[goals/dup]]")
+        n = self.count()
+        r = self.b("commit", rel)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"error: {rel}: broken link [[goals/dup]] — no such page", r.stderr)
+        self.assertEqual(self.count(), n)
 
 
 if __name__ == "__main__":

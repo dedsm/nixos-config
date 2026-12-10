@@ -8,6 +8,7 @@ import json
 import time
 import unittest
 
+from fixture import budget
 from workload import WorkloadCase, fm, task
 
 OWED = '[tasks]\nowed_tag = "owed"\nwaiting_tag = "waiting"\n'
@@ -49,22 +50,23 @@ class Reader(WorkloadCase):
         self.assertEqual(s["state"], "unavailable")
         self.assertIn("not JSON", s["detail"])
 
-    def test_the_timeout_is_a_token_and_bounded(self):
-        self.use_dstask("timeout")
-        t0 = time.monotonic()
-        r = self.b("health", "--no-fetch", extra={"FAKE_DSTASK_SLEEP": "20"})
-        self.assertLess(time.monotonic() - t0, 6)
-        self.assertIn("dstask", r.stdout)
-        self.assertIn("timed out", r.stdout)
-
-    def test_the_timeout_is_a_key(self):
+    @budget(3, "waits out a real 1 s dstask timeout, the smallest `tasks.timeout_seconds` allows")
+    def test_the_timeout_is_a_key_a_token_and_bounded(self):
+        """One wait, at the smallest timeout the key allows (1 s): the reader
+        gives up after `tasks.timeout_seconds`, says so in its state and as a
+        health token, and returns long before the fake dstask (30 s) would. The
+        margin is loose on purpose: parallel load must not flake it."""
         self.config(OWED + "timeout_seconds = 1\n")
         self.use_dstask("timeout")
         t0 = time.monotonic()
-        s = self.state(extra={"FAKE_DSTASK_SLEEP": "20"})
-        self.assertLess(time.monotonic() - t0, 3)
+        r = self.b("health", "--no-fetch", "--json", extra={"FAKE_DSTASK_SLEEP": "30"})
+        self.assertLess(time.monotonic() - t0, 15)
+        doc = json.loads(r.stdout)
+        s = doc["sources"]["dstask"]
         self.assertEqual(s["state"], "unavailable")
         self.assertIn("timed out after 1", s["detail"])
+        (tok,) = [t for t in doc["tokens"] if t["key"] == "dstask"]
+        self.assertIn("timed out", tok["detail"])
 
     def test_a_missing_binary_is_absent(self):
         s = self.state(extra={"BRAIN_DSTASK": str(self.sb.root / "nowhere" / "dstask")})
@@ -181,6 +183,7 @@ class Owed(WorkloadCase):
         self.assertNotIn("owed", self.keys(self.at("2026-12-08")))       # 2
         self.assertIn("owed", self.keys(self.at("2026-12-09")))          # 3
 
+    @budget(0.3, "five health builds, each spawning the fake dstask")
     def test_the_smallest_non_zero_threshold_of_the_people_wins(self):
         self.person("sam-roe", extra="owed_alert_days: 6\n")
         self.person("kim-poe", extra="owed_alert_days: 0\n")

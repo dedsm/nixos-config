@@ -12,8 +12,12 @@ Run as `fake_dstask.py [args...]`; the behaviour comes from the environment:
   FAKE_DSTASK_RESOLVED  a JSON file for `show-resolved` (default: no resolved tasks)
   FAKE_DSTASK_ARGV   append each invocation's arguments, one JSON line, to this file
 
-`install(directory, mode)` writes an executable `dstask` shim into `directory`
-that runs this script in that mode, for putting on PATH or in BRAIN_DSTASK.
+`install(directory, mode)` puts an executable `dstask` into `directory` that
+runs this script in that mode, for putting on PATH or in BRAIN_DSTASK. It is a
+symlink to one shim per test process, with the mode and files in a sidecar
+(`dstask.json`): macOS assesses every executable with new content on its first
+run (~130 ms), so a shim whose text named each test's files would pay that in
+every test. The sidecar's values are the defaults; the variables above win.
 """
 
 from __future__ import annotations
@@ -22,7 +26,6 @@ import json
 import os
 import sys
 import time
-from pathlib import Path
 
 MODES = ("json", "exit1", "timeout", "badjson", "context-empty")
 
@@ -40,24 +43,42 @@ SAMPLE_TASKS = [
 ]
 
 
+_CONF: dict = {}
+
+
+def _setting(name: str, default=None):
+    """FAKE_DSTASK_<NAME> from the environment, else the shim's sidecar."""
+    return os.environ.get(f"FAKE_DSTASK_{name.upper()}") or _CONF.get(name) or default
+
+
 def _tasks() -> list:
-    path = os.environ.get("FAKE_DSTASK_TASKS")
+    path = _setting("tasks")
     if path:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
     return SAMPLE_TASKS
 
 
 def _resolved() -> list:
-    path = os.environ.get("FAKE_DSTASK_RESOLVED")
-    return json.loads(Path(path).read_text(encoding="utf-8")) if path else []
+    path = _setting("resolved")
+    if not path:
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
 
 
 def main(argv: list) -> int:
+    if argv[:1] == ["--shim"]:          # run through an installed shim: its sidecar
+        sidecar = argv[1] + ".json"
+        if os.path.exists(sidecar):
+            with open(sidecar, encoding="utf-8") as fh:
+                _CONF.update(json.load(fh))
+        argv = argv[2:]
     log = os.environ.get("FAKE_DSTASK_ARGV")
     if log:
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(argv) + "\n")
-    mode = os.environ.get("FAKE_DSTASK_MODE", "json")
+    mode = _setting("mode", "json")
     if mode == "json":
         print(json.dumps(_resolved() if argv[:1] == ["show-resolved"] else _tasks(), indent=2))
         return 0
@@ -77,22 +98,45 @@ def main(argv: list) -> int:
     return 2
 
 
-def install(directory: str | Path, mode: str = "json", tasks: str | Path | None = None,
-            resolved: str | Path | None = None) -> Path:
-    """Write an executable `dstask` shim into `directory`; returns its path."""
+_SHIM = None
+
+
+def _shim():
+    """The one shim of this process: the same text in every test."""
+    global _SHIM
+    if _SHIM is None:
+        import atexit  # noqa: PLC0415
+        import shutil  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+        d = tempfile.mkdtemp(prefix="fd")
+        atexit.register(shutil.rmtree, d, True)
+        _SHIM = os.path.join(d, "dstask")
+        # -S: no site import, a third of the interpreter's start-up.
+        with open(_SHIM, "w", encoding="utf-8") as fh:
+            fh.write(f"#!/bin/sh\nexec '{sys.executable}' -S "
+                     f"'{os.path.abspath(__file__)}' --shim \"$0\" \"$@\"\n")
+        os.chmod(_SHIM, 0o755)
+    return _SHIM
+
+
+def install(directory, mode: str = "json", tasks=None, resolved=None):
+    """Put an executable `dstask` into `directory` (a symlink to the shared
+    shim, plus its sidecar); returns its path."""
+    from pathlib import Path  # noqa: PLC0415 — not on the fake's own start-up path
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     shim = directory / "dstask"
-    lines = ["#!/bin/sh", f"FAKE_DSTASK_MODE={mode}", "export FAKE_DSTASK_MODE"]
+    conf = {"mode": mode}
     if tasks is not None:
-        lines += [f"FAKE_DSTASK_TASKS='{tasks}'", "export FAKE_DSTASK_TASKS"]
+        conf["tasks"] = str(tasks)
     if resolved is not None:
-        lines += [f"FAKE_DSTASK_RESOLVED='{resolved}'", "export FAKE_DSTASK_RESOLVED"]
-    lines.append(f"exec '{sys.executable}' '{Path(__file__).resolve()}' \"$@\"")
-    shim.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    shim.chmod(0o755)
+        conf["resolved"] = str(resolved)
+    (directory / "dstask.json").write_text(json.dumps(conf), encoding="utf-8")
+    if shim.is_symlink() or shim.exists():
+        shim.unlink()
+    shim.symlink_to(_shim())
     return shim
 
 

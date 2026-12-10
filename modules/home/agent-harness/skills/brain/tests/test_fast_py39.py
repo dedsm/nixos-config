@@ -3,7 +3,6 @@ interpreter can still report the version skew instead of crashing."""
 
 from __future__ import annotations
 
-import subprocess
 import unittest
 
 from fixture import BRAIN_PY, PYTHON, SandboxCase
@@ -20,15 +19,16 @@ class NoTomllib(SandboxCase):
         self.extra = {"PYTHONPATH": str(self.stub)}
 
     def test_stub_raises(self):
-        r = subprocess.run([PYTHON, "-c", "import tomllib"], capture_output=True, text=True,
-                           env=self.sb.environ(self.extra))
+        r = self.sb.run([PYTHON, "-c", "import tomllib"], extra=self.extra)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("simulated python 3.9", r.stderr)
 
     def test_version_runs(self):
         store = self.sb.root / "s"
         store.mkdir()
-        r = self.sb.brain("version", extra={**self.extra, "BRAIN_DIR": str(store)})
+        # A real interpreter: PYTHONPATH must reach the import system.
+        r = self.sb.brain("version", extra={**self.extra, "BRAIN_DIR": str(store)}, spawn=True)
+        self.assertEqual(r.returncode, 1, r.stderr)          # unstamped: not current
         self.assertNotIn("Traceback", r.stderr)
         self.assertRegex(r.stdout, r"^cli v\d+, store unstamped")
         self.assertTrue(BRAIN_PY.exists())

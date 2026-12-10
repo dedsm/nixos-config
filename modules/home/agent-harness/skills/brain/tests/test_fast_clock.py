@@ -8,29 +8,33 @@ import datetime
 import os
 import random
 import re
-import time
+import shutil
 import unittest
 from unittest import mock
 
-from fixture import BRAIN_PY, SandboxCase, calls_by_function, load_brain
+from fixture import BRAIN_PY, TEMPLATES, SandboxCase, calls_by_function, load_brain
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class ClockOverride(SandboxCase):
     def test_today_ignored_without_brain_test(self):
+        before = datetime.date.today().isoformat()
         r = self.sb.brain("today", extra={"BRAIN_TODAY": "2030-01-01"})
+        after = datetime.date.today().isoformat()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertRegex(r.stdout.strip(), DATE)
-        self.assertNotEqual(r.stdout.strip(), "2030-01-01")
+        self.assertIn(r.stdout.strip(), {before, after})     # the real date, sampled around it
         self.assertEqual(r.stderr.count("BRAIN_TODAY ignored (set BRAIN_TEST=1)"), 1)
         self.assertNotIn("clock overridden", r.stderr)
 
     def test_now_and_seed_ignored_without_brain_test(self):
+        before = datetime.date.today().isoformat()
         r = self.sb.brain("today", extra={"BRAIN_NOW": "2030-01-02T08:00",
                                           "BRAIN_TEST_SEED": "7"})
+        after = datetime.date.today().isoformat()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotEqual(r.stdout.strip(), "2030-01-02")
+        self.assertIn(r.stdout.strip(), {before, after})
         self.assertEqual(r.stderr.count("BRAIN_NOW ignored (set BRAIN_TEST=1)"), 1)
         self.assertEqual(r.stderr.count("BRAIN_TEST_SEED ignored (set BRAIN_TEST=1)"), 1)
 
@@ -113,10 +117,19 @@ class InProcessClock(unittest.TestCase):
 
     def test_now_with_today_only_is_noon_and_stable(self):
         b = self._load({"BRAIN_TEST": "1", "BRAIN_TODAY": "2030-01-11"})
-        first = b._now()
+        class NoWallClock(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                raise AssertionError("the wall clock was read")
+
+            @classmethod
+            def today(cls):
+                raise AssertionError("the wall clock was read")
+        with mock.patch.object(datetime, "datetime", NoWallClock):
+            first = b._now()
+            second = b._now()
         self.assertEqual(first, datetime.datetime(2030, 1, 11, 12, 0))
-        time.sleep(0.05)
-        self.assertEqual(b._now(), first)
+        self.assertEqual(second, first)
 
     def test_now_override(self):
         b = self._load({"BRAIN_TEST": "1", "BRAIN_NOW": "2030-01-02T08:00"})
@@ -218,9 +231,14 @@ class GateRefusesTestClock(SandboxCase):
                 self.assertIn("test clock set: refusing", r.stderr)
 
     def test_allow_commit_lifts_the_refusal(self):
+        """Past the refusal, the gate goes on to read the staged tree, which the
+        fast tier's stubbed git cannot give: that failure proves the gate ran."""
         r = self.sb.brain("check", "--staged", extra={"BRAIN_TEST": "1",
                                                       "BRAIN_TEST_ALLOW_COMMIT": "1"})
+        self.assertEqual(r.returncode, 1)
         self.assertNotIn("test clock set: refusing", r.stderr)
+        self.assertIn("error: cannot read the staged tree: git ls-files", r.stderr)
+        self.assertIn("brain check: 2 error(s)", r.stderr)
 
     def test_sync_refuses_before_writing(self):
         store = self.sb.root / "s"
@@ -240,8 +258,16 @@ class GateRefusesTestClock(SandboxCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_plain_check_is_not_refused(self):
-        r = self.sb.brain("check", extra={"BRAIN_TEST": "1", "BRAIN_TODAY": "2030-01-01"})
-        self.assertNotIn("test clock set: refusing", r.stderr)
+        """`check` without --staged commits nothing: it runs under the test
+        clock and passes on a clean store."""
+        store = self.sb.root / "s"
+        shutil.copytree(TEMPLATES, store)
+        (store / ".brain-version").write_text(f"{load_brain().TEMPLATE_VERSION}\n",
+                                              encoding="utf-8")
+        r = self.sb.brain("check", extra={"BRAIN_DIR": str(store), "BRAIN_TEST": "1",
+                                          "BRAIN_TODAY": "2030-01-01"})
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        self.assertEqual(r.stderr, "brain: clock overridden (BRAIN_TEST=1, today = 2030-01-01)\n")
 
 
 class RunRefusesCommitVerbs(unittest.TestCase):

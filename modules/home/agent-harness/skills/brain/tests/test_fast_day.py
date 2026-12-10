@@ -8,7 +8,7 @@ import json
 import unittest
 
 import schemacheck
-from fixture import SKILL
+from fixture import SKILL, budget
 from workload import V, WorkloadCase, fm, task
 
 SCHEMAS = SKILL / "schemas"
@@ -622,6 +622,7 @@ class Hook(WorkloadCase):
         self.assertTrue(lines[0].startswith("Workload:"))
         self.assertTrue(lines[-1].startswith("Brain owner's instructions:"))
 
+    @budget(0.3, "four in-process `brain health` runs, one per class filter and output form")
     def test_class_filters(self):
         self.put(".brain-version", f"{V - 1}\n")
         self.put("projects/o1.md", fm("O1", due="2026-12-05"))
@@ -672,6 +673,30 @@ class Hook(WorkloadCase):
         code, out, _ = self.inproc("health", "--no-fetch", "--hook")
         self.assertEqual(code, 1)
         self.assertIn("activity clock degraded (not a git repository)", out)
+
+
+class DayFailures(WorkloadCase):
+    def test_an_internal_error_exits_two_and_prints_nothing_on_stdout(self):
+        def boom(b):
+            def raiser(*a, **k):
+                raise RuntimeError("simulated")
+            b._state = raiser
+        for flag in ("--json", None):
+            args = ["day"] + ([flag] if flag else [])
+            code, out, err = self.inproc(*args, setup=boom)
+            self.assertEqual((code, out), (2, ""), flag)
+            self.assertEqual(err, "brain day: internal error: RuntimeError: simulated\n", flag)
+
+    def test_dstask_json_that_is_an_object_is_unavailable_never_no_tasks(self):
+        self.config('[tasks]\nowed_tag = "owed"\n')
+        self.tasks_file.write_text(json.dumps({"tasks": [task("u1", ["owed"])]}),
+                                   encoding="utf-8")
+        doc = self.day_json()
+        self.assertEqual(doc["sources"]["dstask"],
+                         {"state": "unavailable",
+                          "detail": "dstask output is not JSON (a list of tasks)"})
+        self.assertIn("dstask", self.keys(doc))
+        self.assertEqual(doc["sections"]["owed"], [])
 
 
 class ReviewStillWorks(WorkloadCase):

@@ -6,8 +6,11 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import unittest
 from pathlib import Path
+
+from subprocess import DEVNULL
 
 from fixture import SandboxCase, load_brain, quiet
 
@@ -192,12 +195,9 @@ class Claim(SandboxCase):
         self.assertEqual([p.name for p in self.state.parent.iterdir() if p.suffix == ".tmp"], [])
 
     def test_two_concurrent_claims_give_exactly_one_zero(self):
-        import subprocess  # noqa: PLC0415
-        from fixture import BRAIN_PY, PYTHON  # noqa: PLC0415
-        env = self.sb.environ({"BRAIN_DIR": str(self.store), "BRAIN_TEST": "1",
-                               "BRAIN_NOW": "2026-12-21T10:01"})
-        procs = [subprocess.Popen([PYTHON, str(BRAIN_PY), "notify", "--claim"], env=env,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        env = {"BRAIN_DIR": str(self.store), "BRAIN_TEST": "1", "BRAIN_NOW": "2026-12-21T10:01"}
+        procs = [self.sb.popen(self.sb.brain_argv("notify", "--claim"), extra=env,
+                               stdout=DEVNULL, stderr=DEVNULL)
                  for _ in range(6)]
         codes = sorted(p.wait(timeout=60) for p in procs)
         self.assertEqual(codes, [0, 3, 3, 3, 3, 3])
@@ -219,6 +219,56 @@ class Claim(SandboxCase):
             "BRAIN_DIR": str(self.store), "BRAIN_TEST": "1", "BRAIN_NOW": "2026-12-08T12:00"})
         self.assertEqual(r.returncode, 1)
         self.assertIn("notify.json", r.stderr)
+
+    def status(self):
+        return self.sb.brain("notify", "--status", extra={
+            "BRAIN_DIR": str(self.store), "BRAIN_TEST": "1", "BRAIN_NOW": "2026-12-08T12:00"})
+
+    def test_an_unreadable_state_file_is_an_error_and_stays(self):
+        self.state.mkdir(parents=True)                 # a directory: unreadable, even as root
+        for r in (self.claim("2026-12-07T10:05"), self.status()):
+            self.assertEqual((r.returncode, r.stdout), (1, ""))
+            self.assertRegex(quiet(r.stderr),
+                             rf"^brain notify: {re.escape(str(self.state))}: cannot be read: ")
+        self.assertTrue(self.state.is_dir())
+        self.assertEqual(sorted(p.name for p in self.state.parent.iterdir()),
+                         ["notify.json", "notify.lock"])
+
+    def test_a_claimed_slot_that_is_not_a_date_time_is_an_error_and_stays(self):
+        self.state.parent.mkdir(parents=True)
+        bad = json.dumps({"schema": 1, "stores": {
+            str(self.store.resolve()): {"claimed_slot": "next monday"}}})
+        self.state.write_text(bad, encoding="utf-8")
+        for r in (self.claim("2026-12-07T10:05"), self.status()):
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(f"brain notify: {self.state}: not a brain notify state file — "
+                          "delete it to start over", r.stderr)
+        self.assertEqual(self.state.read_text(encoding="utf-8"), bad)
+
+    def test_any_other_failure_exits_one_and_says_what(self):
+        def boom(b):
+            def raiser(*a, **k):
+                raise KeyError("simulated")
+            b._notify_decide = raiser
+        r = self.sb.brain("notify", "--claim", setup=boom, extra={
+            "BRAIN_DIR": str(self.store), "BRAIN_TEST": "1", "BRAIN_NOW": "2026-12-07T10:05"})
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertEqual(quiet(r.stderr), "brain notify: KeyError: 'simulated'\n")
+        self.assertFalse(self.state.exists())
+
+    def test_a_corrupt_state_file_fails_health_notify_with_two(self):
+        """Under `repeat = "change"` health --notify reads and writes the state:
+        a corrupt file is health's internal error (2, nothing on stdout), which
+        the notify wrapper reports instead of a silent or partial message."""
+        (self.store / "brain.toml").write_text('[notify]\nrepeat = "change"\n', encoding="utf-8")
+        self.state.parent.mkdir(parents=True)
+        self.state.write_text("{", encoding="utf-8")
+        r = self.sb.brain("health", "--no-fetch", "--notify", extra={
+            "BRAIN_DIR": str(self.store), "BRAIN_TEST": "1", "BRAIN_NOW": "2026-12-07T10:05"})
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("brain health: internal error: RuntimeError: ", r.stderr)
+        self.assertIn("notify.json: not valid JSON", r.stderr)
+        self.assertEqual(self.state.read_text(encoding="utf-8"), "{")
 
     def test_needs_a_mode(self):
         r = self.sb.brain("notify", extra={"BRAIN_DIR": str(self.store)})

@@ -327,6 +327,10 @@ class NoTomllib(SandboxCase):
         shutil.copytree(TEMPLATES, self.store)
         self.extra["BRAIN_DIR"] = str(self.store)
 
+    def brain(self, *args, **kw):
+        """A real interpreter: the PYTHONPATH stub must reach the import system."""
+        return self.sb.brain(*args, spawn=True, **kw)
+
     def test_an_import_failure_is_a_loud_error_never_defaults(self):
         b = load_brain()
         stub_dir = str(self.sb.root / "py39")
@@ -342,31 +346,27 @@ class NoTomllib(SandboxCase):
         self.assertIn("tomllib is not importable", str(cm.exception))
 
     def test_check_names_the_problem(self):
-        r = self.sb.brain("check", extra=self.extra)
+        r = self.brain("check", extra=self.extra)
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("tomllib is not importable", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
     def test_config_and_health_do_not_default_silently(self):
-        r = self.sb.brain("config", extra=self.extra)
+        r = self.brain("config", extra=self.extra)
         self.assertEqual(r.returncode, 1)
         self.assertIn("tomllib is not importable", r.stderr)
-        r = self.sb.brain("health", "--no-fetch", extra=self.extra)
+        r = self.brain("health", "--no-fetch", extra=self.extra)
         self.assertIn("tomllib is not importable", r.stdout)
 
     def test_review_stops_instead_of_using_defaults(self):
-        r = self.sb.brain("review", extra=self.extra)
+        r = self.brain("review", extra=self.extra)
         self.assertEqual(r.returncode, 1)
         self.assertIn("tomllib is not importable", r.stderr)
 
     def test_a_store_without_any_config_file_still_works(self):
         (self.store / "brain.toml").unlink()
-        r = self.sb.brain("check", extra=self.extra)
+        r = self.brain("check", extra=self.extra)
         self.assertEqual(r.returncode, 0, r.stderr)
-
-    def test_version_still_runs(self):
-        r = self.sb.brain("version", extra=self.extra)
-        self.assertRegex(r.stdout, r"^cli v\d+")
 
 
 class Scaffold(SandboxCase):

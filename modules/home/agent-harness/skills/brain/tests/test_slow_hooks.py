@@ -5,16 +5,16 @@ from __future__ import annotations
 
 import os
 import stat
-import subprocess
 import unittest
 from pathlib import Path
 
-from fixture import SandboxCase, git_dates, load_brain, quiet, require_tools, tclock
+from fixture import SandboxCase, budget, git_dates, load_brain, quiet, require_tools, tclock
 
 DAY = "2026-12-09"
 GATE = "commit gate not installed: run `brain hooks --install`"
 
 
+@budget(2, "a test commits through the real gate and both hooks (about 0.5 s a commit: the CLI, the pre-commit reindex and check, the post-commit shim), and pushes to a bare remote")
 class HookCase(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -74,8 +74,8 @@ class Install(HookCase):
         elsewhere = self.sb.root / "elsewhere-hooks"
         elsewhere.mkdir()
         gitconfig = self.sb.env["GIT_CONFIG_GLOBAL"]
-        subprocess.run(["git", "config", "--file", gitconfig, "core.hooksPath", str(elsewhere)],
-                       check=True)
+        self.sb.run(["git", "config", "--file", gitconfig, "core.hooksPath", elsewhere],
+                    check=True)
         self.assertEqual(self.hooks_path(), os.path.realpath(self.hooks))
         self.ok("hooks", "--check")
         # and the gate really runs: a page that fails the schema is refused
@@ -99,8 +99,8 @@ class Init(SandboxCase):
         self.dest = self.sb.root / "fresh"
         self.env = {"BRAIN_DIR": str(self.sb.root / "unused"), **tclock(DAY)}
         # init.defaultBranch=master in the isolated global config: init must still say main
-        subprocess.run(["git", "config", "--file", self.sb.env["GIT_CONFIG_GLOBAL"],
-                        "init.defaultBranch", "master"], check=True)
+        self.sb.run(["git", "config", "--file", self.sb.env["GIT_CONFIG_GLOBAL"],
+                     "init.defaultBranch", "master"], check=True)
 
     def test_init_scaffolds_a_store_with_hooks_and_no_commit(self):
         r = self.sb.brain("init", str(self.dest), extra=self.env)
@@ -154,8 +154,8 @@ class Check(HookCase):
         self.assertIn("core.hooksPath", self.problems())
         # a global one with the local value removed
         self.git("config", "--local", "--unset", "core.hooksPath")
-        subprocess.run(["git", "config", "--file", self.sb.env["GIT_CONFIG_GLOBAL"],
-                        "core.hooksPath", str(elsewhere)], check=True)
+        self.sb.run(["git", "config", "--file", self.sb.env["GIT_CONFIG_GLOBAL"],
+                     "core.hooksPath", elsewhere], check=True)
         self.assertIn("core.hooksPath", self.problems())
 
     def test_check_passes_when_installed(self):
@@ -200,29 +200,56 @@ class PreCommit(HookCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class PreCommitWithoutItsReindex(HookCase):
+    """A reindex that raises is not the gate's verdict: the hook still judges
+    the staged tree (and says nothing about the reindex)."""
+
+    def pre_commit(self):
+        def setup(b):
+            def raiser():
+                raise RuntimeError("simulated reindex failure")
+            b._reindex_staged = raiser
+        return self.sb.brain("hook", "pre-commit", extra=self.env, cwd=self.store, setup=setup)
+
+    def test_a_bad_staged_page_is_still_refused(self):
+        (self.store / "projects" / "bad.md").write_text(
+            "---\ntitle: Bad\nkind: project\nstatus: sideways\n---\n", encoding="utf-8")
+        self.git("add", "projects/bad.md")
+        r = self.pre_commit()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("error: projects/bad.md: status 'sideways' not in", r.stderr)
+        self.assertNotIn("simulated", r.stdout + r.stderr)
+
+    def test_a_good_staged_page_still_passes(self):
+        self.ok("new", "project", "p1")
+        self.git("add", "projects/p1.md")
+        r = self.pre_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("simulated", r.stdout + r.stderr)
+        # the reindex did not run: index.md is not staged
+        self.assertEqual(self.git("diff", "--cached", "--name-only").stdout, "projects/p1.md\n")
+
+
 class PostCommit(HookCase):
     def setUp(self):
         super().setUp()
         self.remote = self.sb.root / "remote.git"
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remote)], check=True,
-                       env=self.sb.environ())
+        self.sb.empty_repo(self.remote, bare=True)
         self.git("remote", "add", "origin", str(self.remote))
         self.git("push", "-q", "origin", "main")
 
     def remote_head(self) -> str:
-        return subprocess.run(["git", "--git-dir", str(self.remote), "rev-parse", "main"],
-                              capture_output=True, text=True, check=True,
-                              env=self.sb.environ()).stdout.strip()
+        return self.sb.run(["git", "--git-dir", self.remote, "rev-parse", "main"],
+                           check=True).stdout.strip()
 
     def head(self) -> str:
         return self.git("rev-parse", "HEAD").stdout.strip()
 
     def other_clone(self) -> Path:
         clone = self.sb.root / "clone"
-        subprocess.run(["git", "clone", "-q", str(self.remote), str(clone)], check=True,
-                       env=self.sb.environ())
+        self.sb.run(["git", "clone", "-q", self.remote, clone], check=True)
         for k, v in (("user.name", "o"), ("user.email", "o@example.invalid")):
-            subprocess.run(["git", "-C", str(clone), "config", k, v], check=True)
+            self.sb.git(clone, "config", k, v)
         return clone
 
     def push_from_clone(self, name: str):
@@ -232,7 +259,7 @@ class PostCommit(HookCase):
             f"---\ntitle: {name}\nkind: resource\nstatus: active\ncreated: {DAY}\n"
             f"updated: {DAY}\nowner: me\n---\n", encoding="utf-8")
         for cmd in (["add", "-A"], ["commit", "-qm", f"other {name}"], ["push", "-q", "origin", "main"]):
-            subprocess.run(["git", "-C", str(clone), *cmd], check=True, env=self.sb.environ())
+            self.sb.git(clone, *cmd)
 
     def test_a_plain_push(self):
         self.ok("new", "project", "p1", "--status", "active")
@@ -289,6 +316,39 @@ class PostCommit(HookCase):
         self.ok("new", "project", "p1", "--status", "active")
         r = self.ok("commit", "-m", "p1", "projects/p1.md")
         self.assertIn("refused: for a test", r.stderr)
+
+    def post_commit_inproc(self):
+        """`brain hook post-commit` in this process, its detached warm recorded
+        and not started (so none outlives the test). (exit code, warm argvs)."""
+        started = []
+
+        def setup(b):
+            real_run = b._run
+
+            def run(cmd, timeout=None, **kw):
+                if kw.pop("detach", False):
+                    started.append(cmd[-2:])
+                    return b.RunResult("ok", "", "")
+                return real_run(cmd, timeout, **kw)
+            b._run = run
+        r = self.sb.brain("hook", "post-commit", extra=self.env, cwd=self.store, setup=setup)
+        return r, started
+
+    def test_a_detached_head_pushes_nothing(self):
+        self.ok("new", "project", "p1", "--status", "active")
+        self.git("add", "projects/p1.md")
+        self.git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "projects: 1 file")
+        remote = self.remote_head()
+        self.git("checkout", "-q", "--detach")
+        r, started = self.post_commit_inproc()
+        self.assertEqual((r.returncode, r.stdout, quiet(r.stderr)), (0, "", ""))
+        self.assertEqual(self.remote_head(), remote)               # nothing pushed
+        self.assertNotEqual(self.remote_head(), self.head())
+        self.assertEqual(started, [["activity", "--warm"]])        # only the warm
+        self.git("checkout", "-q", "main")
+        r, _ = self.post_commit_inproc()                            # on a branch it pushes
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.remote_head(), self.head())
 
     def test_the_hook_never_force_pushes(self):
         text = (Path(__file__).resolve().parent.parent / "brain.py").read_text(encoding="utf-8")

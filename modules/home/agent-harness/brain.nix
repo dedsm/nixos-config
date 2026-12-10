@@ -7,9 +7,29 @@ let
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   jq = "${pkgs.jq}/bin/jq";
 
-  # The skill's source: SKILL.md (the mechanism), brain.py (the CLI) and
-  # templates/ (the canonical manual + store scaffold).
+  # The skill's source: SKILL.md (the mechanism), brain.py (the CLI),
+  # templates/ (the canonical manual + store scaffold) and tests/. Only the
+  # test checks below take it whole; what gets installed comes from the
+  # per-file paths that follow.
   skillDir = ./skills/brain;
+
+  # What the home generation installs from the skill: the CLI's only inputs
+  # (brain.py and the canonical template) and SKILL.md. Each is its own store
+  # path, so editing a test, a schema or a doc changes none of them: neither
+  # the CLI nor the home generation rebuilds (SKILL.md, though, is copied into
+  # the generation, so editing it rebuilds that, not the CLI).
+  skillMd = builtins.path {
+    name = "brain-SKILL.md";
+    path = ./skills/brain/SKILL.md;
+  };
+  brainPy = builtins.path {
+    name = "brain.py";
+    path = ./skills/brain/brain.py;
+  };
+  templates = builtins.path {
+    name = "brain-templates";
+    path = ./skills/brain/templates;
+  };
 
   # `brain` CLI — deterministic frontmatter tooling for the ~/brain store
   # (schema/check/reindex/query + the constrained writers new/set/done). Stdlib
@@ -18,19 +38,15 @@ let
   # the commit gate (`brain hook pre-commit`); it must only ever change via this
   # repo.
   #
-  # The fast tests (tests/test_fast_*.py: no git, no dstask, no git-crypt, which
-  # the fixture also stubs out on a dev machine) run first, so a red fast test
-  # fails the rebuild. The slow tier is `tests` below.
+  # No test runs here: a system rebuild must not pay for the suite. The suite
+  # is `checks.<system>.brain` (and the fast tier alone `brain-fast`, both in
+  # flake.nix); this build only proves the binary parses and starts.
   cli = pkgs.runCommandLocal "brain-cli" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    cp -R ${skillDir} src
-    chmod -R u+w src
-    (cd src && HOME=$TMPDIR PYTHONDONTWRITEBYTECODE=1 \
-      python3 -m unittest discover -s tests -p 'test_fast_*.py')
-    install -Dm755 ${skillDir}/brain.py $out/bin/brain
+    install -Dm755 ${brainPy} $out/bin/brain
     # `brain sync` refreshes the store from the canonical template; bake in
     # where this build's template lives (BRAIN_TEMPLATE_DIR still overrides).
     substituteInPlace $out/bin/brain \
-      --replace-fail '@brainTemplateDir@' '${skillDir}/templates'
+      --replace-fail '@brainTemplateDir@' '${templates}'
     # git and dstask are baked in too: an agent's hook has none of the user's
     # profile on PATH. BRAIN_GIT / BRAIN_DSTASK still override, and a
     # placeholder left unsubstituted counts as absent (so PATH is used).
@@ -41,6 +57,8 @@ let
     # binary, so they always name the build that installed them.
     substituteInPlace $out/bin/brain --replace-fail '@self@' "$out/bin/brain"
     patchShebangs $out/bin/brain
+    # Smoke check: it parses, imports and builds its argument parser.
+    HOME=$TMPDIR $out/bin/brain --help >/dev/null
   '';
 
   # What the agent should do about `brain health --hook`'s output. Shared by
@@ -222,16 +240,22 @@ let
       touch $out
     '';
 
-  # Every test, fast and slow: `nix build .#checks.<system>.brain` (flake.nix).
-  # The slow tier drives real git history, the real dstask against a temp
-  # DSTASK_GIT_REPO, and (from the encryption work on) git-crypt and gnupg. All
-  # of it runs in the sandbox with HOME=$TMPDIR, no system git config and a git
-  # identity of its own; each test also builds its own isolated environment
-  # (tests/fixture.py). GNUPGHOME stays short because gpg-agent's socket path
-  # must fit sun_path (104 bytes on macOS): the GPG test fails, never skips,
-  # when the agent cannot start.
-  tests =
-    pkgs.runCommandLocal "brain-tests"
+  # The test suite, run by the parallel runner (tests/prun.py) on every core
+  # the builder grants: `nix build .#checks.<system>.brain` (flake.nix) runs
+  # every test, fast and slow; `.#checks.<system>.brain-fast` only the fast
+  # tier (no git, no dstask, no git-crypt, no gnupg: the fixture stubs them
+  # out). The slow tier drives real git history, the real dstask against a
+  # temp DSTASK_GIT_REPO, and (from the encryption work on) git-crypt and
+  # gnupg. All of it runs in the sandbox with HOME=$TMPDIR, no system git
+  # config and a git identity of its own; each test also builds its own
+  # isolated environment (tests/fixture.py). GNUPGHOME stays short because
+  # gpg-agent's socket path must fit sun_path (104 bytes on macOS): the GPG
+  # test fails, never skips, when the agent cannot start. Nothing here is a
+  # dependency of the CLI: a red check never blocks a rebuild, so run it
+  # before committing (docs/brain-skill.md, "Writing tests").
+  mkTests =
+    name: runnerArgs:
+    pkgs.runCommandLocal name
       {
         nativeBuildInputs = [
           pkgs.python3
@@ -256,19 +280,23 @@ let
         cp ${../../../docs/brain-skill.md} docs/brain-skill.md
         export BRAIN_DOCS_DIR=$PWD/docs
         cd src
-        python3 -m unittest discover -s tests -p 'test_*.py' -v
+        python3 tests/prun.py -j "''${NIX_BUILD_CORES:-1}" --times none ${runnerArgs}
         # The SessionStart hooks' and the notify wrapper's own tests (built above;
         # a failure fails this check).
         test -e ${hookTests}
         test -e ${notifyTests}
         touch $out
       '';
+  tests = mkTests "brain-tests" "";
+  fastTests = mkTests "brain-tests-fast" "--fast";
 in
 {
   inherit
-    skillDir
+    skillMd
+    templates
     cli
     tests
+    fastTests
     hookTests
     notifyTests
     ;

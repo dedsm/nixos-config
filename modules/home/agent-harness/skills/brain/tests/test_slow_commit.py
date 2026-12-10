@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import unittest
 
-from fixture import SandboxCase, git_dates, load_brain, require_tools, tclock
+from fixture import SandboxCase, budget, git_dates, load_brain, require_tools, tclock
 
 DAY = "2026-12-09"
 CLI = load_brain().TEMPLATE_VERSION     # the stamp every fixture store carries
 
 
+@budget(2, "each test commits through the real gate and both hooks (about 0.5 s a commit: the CLI, the pre-commit reindex and check, the post-commit shim)")
 class CommitCase(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -59,6 +60,7 @@ class Paths(CommitCase):
         self.ok("commit", "-m", "drop", str(self.store / p))
         self.assertFalse(self.tracked(p))
 
+    @budget(2.5, "three commits through the real gate and both hooks: two pages, then both together")
     def test_git_rm_alongside_a_path_that_changed(self):
         gone = self.new_committed("project", "p1")
         kept = self.new_committed("project", "p2")
@@ -133,6 +135,52 @@ class Paths(CommitCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(self.tracked("projects/p2.md"))
         self.assertTrue(self.tracked("projects/p3.md"))
+
+
+class Refusals(CommitCase):
+    """Each refusal: exit 1, the reason, and nothing committed or staged that
+    was not before (the outside-a-repository one is test_fast_gate's)."""
+
+    def state(self):
+        return (self.git("rev-parse", "HEAD").stdout,
+                self.git("diff", "--cached", "--name-only").stdout,
+                self.git("status", "--porcelain").stdout)
+
+    def refused(self, *args, why, cwd=None):
+        before = self.state()
+        r = self.b("commit", *args, cwd=cwd)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertIn(why, r.stderr)
+        self.assertEqual(self.state(), before)
+        return r
+
+    def test_another_sessions_staged_change_stays_staged_and_nothing_commits(self):
+        self.ok("new", "project", "mine")
+        self.ok("new", "project", "theirs")
+        self.git("add", "projects/theirs.md")
+        r = self.refused("projects/mine.md", why="other changes are already staged — most "
+                         "likely another session's, so they are not yours to commit:\n"
+                         "  projects/theirs.md\nLeave them alone")
+        self.assertNotIn("projects/mine.md", r.stderr)
+        self.assertEqual(self.git("diff", "--cached", "--name-only").stdout,
+                         "projects/theirs.md\n")
+
+    def test_nothing_to_commit(self):
+        self.ok("new", "project", "p1")
+        self.ok("commit", "projects/p1.md")
+        self.refused("projects/p1.md", why="nothing to commit — none of the given paths changed")
+
+    def test_log_md_and_log_together(self):
+        self.ok("log", "typed by hand")
+        log = (self.store / "log.md").read_bytes()
+        self.refused("--log", "and this too", "log.md", why="pass log.md OR --log, not both")
+        self.assertEqual((self.store / "log.md").read_bytes(), log)
+
+    def test_dot_is_the_whole_store(self):
+        self.ok("new", "project", "p1")
+        for cwd in (self.store, self.store / "projects"):
+            arg = "." if cwd == self.store else ".."
+            self.refused(arg, cwd=cwd, why=f"{arg} is the whole store — name the files to commit")
 
 
 class VersionSkew(CommitCase):
@@ -224,50 +272,41 @@ class VersionSkew(CommitCase):
 
 
 class GeneratedMessage(CommitCase):
-    def msg(self):
-        return self.git("log", "-1", "--format=%B").stdout.strip()
+    """The message forms themselves are test_fast_commit_msg's; here, one pass
+    end to end: what `brain commit` writes without -m, each a full match of
+    the generated grammar, and an explicit message kept as given."""
 
-    def test_one_bucket(self):
-        self.ok("new", "project", "p1")
-        self.ok("commit", "projects/p1.md")
-        self.assertEqual(self.subject(), "projects: 1 file")
+    @budget(5, "six commits, one per generated form, in one test instead of six")
+    def test_the_generated_forms_end_to_end(self):
+        b = load_brain()
 
-    def test_two_buckets(self):
+        def committed(*args, subject):
+            self.ok("commit", *args)
+            self.assertEqual(self.subject(), subject)
+            self.assertTrue(b.is_generated_message(
+                self.git("log", "-1", "--format=%B").stdout.strip()), subject)
+
         self.ok("new", "project", "p1")
+        committed("projects/p1.md", subject="projects: 1 file")
+        self.ok("new", "project", "p2")
         self.ok("new", "goal", "g1")
-        self.ok("commit", "projects/p1.md", "goals/g1.md")
-        self.assertEqual(self.subject(), "goals: 1 file; projects: 1 file")
-
-    def test_root_files_count_as_store(self):
+        committed("projects/p2.md", "goals/g1.md", subject="goals: 1 file; projects: 1 file")
         (self.store / "README.md").write_text("changed\n", encoding="utf-8")
-        self.ok("commit", "README.md")
-        self.assertEqual(self.subject(), "store: 1 file")
-
-    def test_log_only_and_log_suffix(self):
-        self.ok("commit", "--log", "did a thing")
-        self.assertEqual(self.subject(), "log")
+        committed("README.md", subject="store: 1 file")
+        committed("--log", "did a thing", subject="log")
         self.ok("new", "resource", "r1")
         self.ok("new", "resource", "r2")
-        self.ok("commit", "--log", "added two", "resources/r1.md", "resources/r2.md")
-        self.assertEqual(self.subject(), "resources: 2 files, log")
+        committed("--log", "added two", "resources/r1.md", "resources/r2.md",
+                  subject="resources: 2 files, log")
         self.assertIn(f"- {DAY} — added two", self.git("show", "HEAD:log.md").stdout)
-
-    def test_log_md_as_a_path_is_the_log_part(self):
         self.ok("log", "typed by hand")
-        self.ok("new", "project", "p1")
-        self.ok("commit", "projects/p1.md", "log.md")
-        self.assertEqual(self.subject(), "projects: 1 file, log")
+        self.ok("new", "project", "p3")
+        committed("projects/p3.md", "log.md", subject="projects: 1 file, log")
 
     def test_explicit_message_is_kept(self):
         self.ok("new", "project", "p1")
         self.ok("commit", "-m", "my words", "projects/p1.md")
         self.assertEqual(self.subject(), "my words")
-
-    def test_generated_messages_full_match(self):
-        b = __import__("fixture").load_brain()
-        self.ok("new", "project", "p1")
-        self.ok("commit", "projects/p1.md")
-        self.assertTrue(b.is_generated_message(self.msg()))
 
 
 if __name__ == "__main__":

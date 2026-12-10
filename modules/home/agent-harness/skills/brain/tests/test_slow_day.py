@@ -10,12 +10,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import unittest
 
 import fake_dstask
 import schemacheck
-from fixture import HERE, SKILL, T0, SandboxCase, require_tools, tclock
+from fixture import HERE, SKILL, T0, SandboxCase, budget, require_tools, tclock
 from workload import DAY, fm, task
 
 GOLDEN = HERE / "golden"
@@ -77,8 +76,7 @@ class Remote(WorkloadStore):
     def setUp(self):
         super().setUp()
         bare = self.sb.root / "origin.git"
-        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True,
-                       env=self.sb.environ())
+        self.sb.empty_repo(bare, bare=True)
         self.sb.git(self.store, "remote", "add", "origin", str(bare))
         self.sb.git(self.store, "push", "-q", "-u", "origin", "main")
         self.log = self.sb.root / "git.log"
@@ -100,6 +98,7 @@ class Remote(WorkloadStore):
     def logged(self):
         return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
 
+    @budget(1.5, "four `brain day` runs and a fetching `brain health`, git through a logging wrapper")
     def test_day_never_fetches_and_reports_the_last_fetch(self):
         doc = json.loads(self.ok("day", "--json").stdout)
         self.assertTrue(self.logged(), "git was not reached through BRAIN_GIT")
@@ -137,13 +136,12 @@ class RealDstask(SandboxCase):
         require_tools("dstask", "git")
         store = self.sb.mkstore("wp4ctx")
         repo = self.sb.root / "dstask"
-        env = self.sb.environ({"DSTASK_GIT_REPO": str(repo)})
+        env = {"DSTASK_GIT_REPO": str(repo)}
         for k, v in (("user.name", "t"), ("user.email", "t@example.invalid")):
-            subprocess.run(["git", "config", "--global", k, v], env=env, check=True)
+            self.sb.run(["git", "config", "--global", k, v], check=True)
 
         def dstask(*args, input_text=None):
-            r = subprocess.run(["dstask", *args], input=input_text, capture_output=True,
-                               text=True, env=env, timeout=60)
+            r = self.sb.run(["dstask", *args], input_text=input_text, extra=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return r.stdout
         dstask("add", "first", "+owed", "+pat-doe", input_text="y\n")
@@ -161,6 +159,7 @@ class RealDstask(SandboxCase):
                          ["first", "second"])
 
 
+@budget(1.5, "goals made with the CLI, then the staged gate (`brain check --staged`) run two or three times over real git")
 class StagedGate(WorkloadStore):
     def staged_check(self):
         r = self.b("check", "--staged")

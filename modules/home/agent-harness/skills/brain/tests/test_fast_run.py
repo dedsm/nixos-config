@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 import fake_dstask
-from fixture import BRAIN_PY, SandboxCase, calls_by_function, load_brain
+from fixture import BRAIN_PY, SandboxCase, budget, calls_by_function, load_brain
 
 PY = sys.executable
 
@@ -44,6 +44,7 @@ class Run(unittest.TestCase):
         self.assertEqual((state, out), ("unavailable", ""))
         self.assertIn("not found", detail)
 
+    @budget(2, "waits out a real 0.5 s timeout of a real process")
     def test_timeout_is_reported(self):
         t0 = time.monotonic()
         r = self.b._run([PY, "-c", "import time; time.sleep(30)"], 0.5)

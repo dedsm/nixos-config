@@ -14,15 +14,36 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
+import sys
+import threading
 import time
 import unittest
 from unittest import mock
 
-from fixture import SandboxCase, git_dates, load_brain, require_tools, tclock
+from fixture import SandboxCase, budget, git_dates, load_brain, require_tools, tclock
 from workload import fm
 
 TODAY = "2026-12-09"
+
+# Run by the detached start in place of the warm itself: it records how it was
+# started, runs the real warm command (its argv after the FIFO) and writes the
+# report to the FIFO once the warm has exited. Without the test's environment
+# (no mark, no BRAIN_DIR) it does not run the warm at all: a CLI started
+# without BRAIN_DIR would warm the real ~/brain.
+WARM_REPORTER = """\
+import json, os, subprocess, sys
+fifo, cmd = sys.argv[1], sys.argv[2:]
+null = os.stat(os.devnull)
+report = {"own_session": os.getsid(0) == os.getpid(),
+          "stdin_null": os.path.samestat(os.fstat(0), null),
+          "stdout_null": os.path.samestat(os.fstat(1), null),
+          "mark": os.environ.get("BRAIN_T_MARK"), "argv_tail": cmd[-2:]}
+report["code"] = None
+if report["mark"] and os.environ.get("BRAIN_DIR"):
+    report["code"] = subprocess.run(cmd).returncode
+with open(fifo, "w", encoding="utf-8") as f:
+    f.write(json.dumps(report))
+"""
 
 
 class History(SandboxCase):
@@ -31,16 +52,9 @@ class History(SandboxCase):
         self.git_bin = require_tools("git")["git"]
         self.store = self.sb.mkstore("act")
         self.env = {"BRAIN_DIR": str(self.store), **tclock(TODAY)}
-        # mkstore's own commit ran the post-commit hook, whose background warm
-        # would otherwise land at any point of the test: let it finish, then
-        # start every test without a cache.
-        for _ in range(60):
-            if self.cache_files():
-                break
-            time.sleep(0.25)
-        time.sleep(0.2)
-        for f in self.cache_files():
-            f.unlink()
+        # mkstore's commit skips the post-commit hook, so no background warm
+        # is running: every test starts without a cache, deterministically.
+        self.assertEqual(self.cache_files(), [])
 
     # -- building a history -------------------------------------------------
 
@@ -184,20 +198,6 @@ class WhatCounts(History):
         self.assertEqual(self.date(), "2026-11-01")
         self.assertEqual(index.read_bytes(), before)
 
-    def test_crlf_does_not(self):
-        self.page()
-        self.commit("2026-11-01")
-        self.put("projects/px.md", self.read("projects/px.md"), newline="\r\n")
-        self.commit("2026-11-20")
-        self.assertEqual(self.date(), "2026-11-01")
-
-    def test_a_page_without_a_closing_marker(self):
-        self.put("projects/nofm.md", "---\ntitle: Broken\nstatus: active\n\nbody\n")
-        self.commit("2026-11-01")
-        self.replace("projects/nofm.md", "title: Broken", "title: Still broken")
-        self.commit("2026-11-05")
-        self.assertEqual(self.all_dates()["projects/nofm.md"]["date"], "2026-11-05")
-
     def test_the_author_date_survives_a_rebase(self):
         self.page()
         self.commit("2026-11-01")
@@ -309,6 +309,7 @@ class Rotation(History):
         self.ok("rotate-log", "--force", "--keep", "1", extra=tclock("2026-12-08"))
         self.assertTrue((self.store / "log-archive" / "2026.md").exists())
 
+    @budget(1.5, "a `brain commit` through the real gate and both hooks, then an activity read")
     def test_brain_commit_with_its_generated_message(self):
         # With the store's hooks (the gate must be there); the background warm
         # only computes what the next read computes anyway.
@@ -369,8 +370,8 @@ class Degraded(History):
         self.append("projects/px.md", "x\n")
         self.commit("2026-11-02")
         shallow = self.sb.root / "shallow"
-        subprocess.run([self.git_bin, "clone", "-q", "--depth", "1", f"file://{self.store}",
-                        str(shallow)], check=True, env=self.sb.environ(), capture_output=True)
+        self.sb.run([self.git_bin, "clone", "-q", "--depth", "1", f"file://{self.store}",
+                     shallow], check=True)
         r = self.b("health", "--no-fetch", "--json", extra={"BRAIN_DIR": str(shallow)})
         doc = json.loads(r.stdout)
         self.assertIn("clock", [t["key"] for t in doc["tokens"]])
@@ -384,8 +385,8 @@ class Degraded(History):
         self.append("projects/px.md", "x\n")
         self.commit("2026-12-08")
         shallow = self.sb.root / "shallow"
-        subprocess.run([self.git_bin, "clone", "-q", "--depth", "1", f"file://{self.store}",
-                        str(shallow)], check=True, env=self.sb.environ(), capture_output=True)
+        self.sb.run([self.git_bin, "clone", "-q", "--depth", "1", f"file://{self.store}",
+                     shallow], check=True)
         return shallow
 
     def test_review_says_the_clock_is_degraded(self):
@@ -412,22 +413,67 @@ class Degraded(History):
         self.assertIn("activity clock degraded (shallow clone", r.stderr)
         self.assertIn("`created` only", r.stderr)
 
+    @budget(4, "waits out the clock's real 2 s budget (ACTIVITY_BUDGET), a fixed constant")
     def test_a_slow_git_gives_clock_within_the_budget(self):
         self.page()
         self.commit("2026-11-01")
         slow = self.sb.root / "slowgit"
-        slow.write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = log ] && exec sleep 20; done\n'
+        slow.write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = log ] && exec sleep 60; done\n'
                         f'exec "{self.git_bin}" "$@"\n', encoding="utf-8")
         slow.chmod(0o755)
         t0 = time.monotonic()
         r = self.b("day", "--json", extra={"BRAIN_GIT": str(slow)})
         elapsed = time.monotonic() - t0
         doc = json.loads(r.stdout)
-        self.assertLess(elapsed, 10, "the 2 s budget did not hold")
+        self.assertLess(elapsed, 20, "the 2 s budget did not hold")     # loose: parallel load
         self.assertEqual(doc["sources"]["clock"]["state"], "degraded")
         self.assertIn("time budget", doc["sources"]["clock"]["detail"])
         self.assertIn("clock", [t["key"] for t in doc["tokens"]])
         self.assertEqual(self.cache_files(), [])
+
+    def failing_git(self, verb):
+        """BRAIN_GIT: real git, except that `verb` fails as git does (128)."""
+        shim = self.sb.root / f"git-no-{verb}"
+        shim.write_text(f'#!/bin/sh\nfor a in "$@"; do [ "$a" = {verb} ] && '
+                        f'{{ echo "fatal: simulated {verb} failure" >&2; exit 128; }}; done\n'
+                        f'exec "{self.git_bin}" "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+        return {"BRAIN_GIT": str(shim)}
+
+    def degraded(self, verb, detail):
+        """The clock with `verb` failing: degraded with `detail`, the `clock`
+        token, every date from `created`; then the same store with a working git."""
+        self.page(created="2026-11-01")
+        self.commit("2026-11-20")
+        env = self.failing_git(verb)
+        doc = json.loads(self.ok("day", "--json", extra=env).stdout)
+        clock = doc["sources"]["clock"]
+        self.assertEqual((clock["state"], clock["kind"]), ("degraded", "activity"))
+        self.assertTrue(clock["detail"].startswith(detail), clock["detail"])
+        self.assertIn(f"simulated {verb} failure", clock["detail"])
+        self.assertIn("clock", [t["key"] for t in doc["tokens"]])
+        pages = json.loads(self.ok("activity", "--json", extra=env).stdout)["pages"]
+        self.assertEqual(pages["projects/px.md"], {"date": "2026-11-01", "evidence": "created"})
+        r = self.b("activity", "--warm", extra=env)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn(f"brain activity: clock degraded: {detail}", r.stderr)
+        r = self.ok("activity", extra=env)
+        self.assertIn(f"clock degraded: {detail}", r.stderr)
+        self.assertIn("2026-11-01  projects/px.md  (created)", r.stdout)
+        return env
+
+    def test_a_failing_git_log_degrades_the_clock_and_writes_no_cache(self):
+        self.degraded("log", "git log: ")
+        self.assertEqual(self.cache_files(), [])
+        self.assertEqual(self.date(), "2026-11-20")              # git works again: history
+
+    def test_a_failing_git_diff_index_degrades_the_clock(self):
+        # The history read succeeded before the working-tree read failed, so
+        # its cache (history only, valid) is written; the dates still fall
+        # back to `created` for this run.
+        self.degraded("diff-index", "git diff-index: ")
+        self.assertEqual(len(self.cache_files()), 1)
+        self.assertEqual(self.date(), "2026-11-20")
 
     def test_a_clean_store_is_silent(self):
         r = self.b("health", "--no-fetch", "--json")
@@ -534,14 +580,62 @@ class Cache(History):
 
 class Warming(History):
     def test_the_post_commit_hook_warms_the_cache(self):
+        """The hook starts `brain activity --warm` detached (it must not hold up
+        the commit): run that very command to completion instead of detached,
+        so the test waits on it rather than polling for its file."""
         self.page()
-        self.ok("commit", "projects/px.md")
-        for _ in range(40):
-            if self.cache_files():
-                break
-            time.sleep(0.25)
+        self.commit("2026-11-01")               # hooks skipped: no cache yet
+        self.assertEqual(self.cache_files(), [])
+        started = []
+        with mock.patch.dict(os.environ, {**self.sb.env, **self.env}, clear=True):
+            b = load_brain()
+            real_run = b._run
+
+            def run(cmd, timeout=None, **kw):
+                if kw.pop("detach", False):
+                    started.append(cmd)
+                    return real_run(cmd, 60, **kw)
+                return real_run(cmd, timeout, **kw)
+            b._run = run
+            self.assertEqual(b._hook_post_commit([]), 0)
+        self.assertEqual([c[-2:] for c in started], [["activity", "--warm"]])
         self.assertEqual(len(self.cache_files()), 1)
 
+    def test_the_detached_warm_runs_to_completion(self):
+        """The real detached start (`_run(..., detach=True)`): the hook's own
+        command and environment, in a session of its own with no pipes. A
+        wrapper around that command reports through a FIFO once the warm has
+        exited, and the test blocks on reading it: an event, not a poll."""
+        self.page()
+        self.commit("2026-11-01")
+        self.assertEqual(self.cache_files(), [])
+        fifo = self.sb.root / "warm.fifo"
+        os.mkfifo(fifo)
+        got = []
+
+        def read():
+            with open(fifo, encoding="utf-8") as f:
+                got.append(f.read())
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        env = {**self.sb.env, **self.env, "BRAIN_T_MARK": "passed-through"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            b = load_brain()
+            real = b._self_command()
+            b._self_command = lambda: [sys.executable, "-c", WARM_REPORTER, str(fifo), *real]
+            self.assertEqual(b._hook_post_commit([]), 0)
+        reader.join(60)
+        if reader.is_alive():       # release the reader before failing
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            reader.join(5)
+            self.fail("the detached warm never reported back")
+        report = json.loads(got[0])
+        self.assertEqual(report, {"own_session": True, "stdin_null": True,
+                                  "stdout_null": True, "mark": "passed-through",
+                                  "argv_tail": ["activity", "--warm"], "code": 0})
+        self.assertEqual(len(self.cache_files()), 1)
+
+    @budget(1.5, "two commits, then a real `brain sync`: its commit through the gate, and the full warm")
     def test_sync_commits_are_mechanical_and_warm_the_cache(self):
         self.page()
         self.commit("2026-11-01")

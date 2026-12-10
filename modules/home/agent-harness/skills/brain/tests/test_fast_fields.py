@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fixture import TEMPLATES, SandboxCase, load_brain, quiet, tclock
+from fixture import TEMPLATES, SandboxCase, budget, load_brain, quiet, tclock
 
 DAY = "2026-12-09"
 
@@ -383,6 +383,7 @@ class Writers(StoreCase):
         self.ok("tag", slug, "+series")
         self.ok("set", slug, "with", with_)
 
+    @budget(0.4, "seven fields, each set, normalized, checked and unset: 31 in-process CLI runs")
     def test_set_and_unset_round_trip_every_plain_field(self):
         self.ok("new", "project", "p1", "--status", "active")
         self.ok("new", "goal", "g1")
@@ -612,6 +613,11 @@ class TagKeepsReferences(StoreCase):
     def test_other_tag_changes_on_a_named_person_are_fine(self):
         self.series()
         self.ok("tag", "pat-doe", "+example-tag")
+        self.assertRegex(self.read("resources/pat-doe.md"),
+                         r"(?m)^tags: \[example-tag, person\]$")
+        self.ok("tag", "pat-doe", "-example-tag")
+        self.assertRegex(self.read("resources/pat-doe.md"), r"(?m)^tags: \[person\]$")
+        self.assertEqual(self.b("check").returncode, 0)
 
 
 class Personal(StoreCase):
