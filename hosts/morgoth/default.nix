@@ -7,6 +7,21 @@
   home-manager.users.david = {
     imports = [ ../../users/david/darwin.nix ];
     programs.git.includes = [
+      # Glopros work: commit as daviddesousa@glopros.com. The key is the
+      # personal one from shared.nix, whose UID list carries that address, so
+      # the signature verifies against the commit email; signing is restated
+      # so these repos stay signed whatever the global default becomes.
+      {
+        condition = "gitdir:~/Develop/Glopros/";
+        contents = {
+          user = {
+            email = "daviddesousa@glopros.com";
+            signingkey = "8655217C8614EB611CF2259DF287187DBA42E303";
+          };
+          commit.gpgsign = true;
+          tag.gpgsign = true;
+        };
+      }
       {
         path = "~/Develop/Carv/.gitconfig";
         condition = "gitdir:~/Develop/Carv/";
