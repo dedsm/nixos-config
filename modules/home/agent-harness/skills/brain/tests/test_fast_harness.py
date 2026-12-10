@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import pathlib
 import subprocess
+import sys
+import tempfile
 import unittest
 
 import fake_dstask
@@ -42,6 +45,29 @@ class SchemaCheck(unittest.TestCase):
     def test_unsupported_keyword_fails_closed(self):
         errs = schemacheck.check(1, {"type": "integer", "minimum": 3})
         self.assertTrue(errs and "unsupported" in errs[0])
+
+    def run_cli(self, instance: str):
+        """`schemacheck.py SCHEMA < INSTANCE`, as the acceptance blocks run it."""
+        here = pathlib.Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "schema.json"
+            path.write_text(json.dumps(SCHEMA))
+            return subprocess.run([sys.executable, str(here / "schemacheck.py"), str(path)],
+                                  input=instance, capture_output=True, text=True)
+
+    def test_the_command_line_prints_ok_for_a_valid_document(self):
+        r = self.run_cli(json.dumps({"schema": "brain.example/1", "items": []}))
+        self.assertEqual((r.returncode, r.stdout), (0, "ok\n"))
+
+    def test_the_command_line_fails_on_a_violation(self):
+        r = self.run_cli("{}")
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("ok", r.stdout.split())
+        self.assertIn("missing required key 'schema'", r.stdout)
+
+    def test_the_command_line_fails_on_input_that_is_not_json(self):
+        r = self.run_cli("")
+        self.assertEqual(r.returncode, 1)
 
 
 class FakeDstask(SandboxCase):

@@ -134,7 +134,11 @@ class StagedConfig(StoreCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("brain.toml invalid (1 error(s)) — run brain config --check", r.stdout)
         self.put("brain.toml", "")
-        self.assertEqual(self.b("health", "--no-fetch").returncode, 0)
+        # TODO(WP6): assert exit 0 again once the activity clock is built. Until
+        # then the seam's `clock` is the one token a clean config leaves.
+        r = self.b("health", "--no-fetch", "--json")
+        self.assertEqual((r.returncode, [t["key"] for t in json.loads(r.stdout)["tokens"]]),
+                         (1, ["clock"]), r.stderr)
 
 
 class StagedFields(StoreCase):

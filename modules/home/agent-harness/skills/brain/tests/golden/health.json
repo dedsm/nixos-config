@@ -1,0 +1,124 @@
+{
+  "schema": "brain.health/1",
+  "date": "2026-12-09",
+  "ok": false,
+  "tokens": [
+    {
+      "key": "overdue",
+      "class": "workload",
+      "count": 1,
+      "detail": "1 overdue",
+      "remedy": "re-date it or finish it: brain day"
+    },
+    {
+      "key": "quiet",
+      "class": "workload",
+      "count": 1,
+      "detail": "1 gone quiet",
+      "remedy": "touch it or park it: brain set <page> status planned"
+    },
+    {
+      "key": "goals",
+      "class": "workload",
+      "count": 1,
+      "detail": "1 goal(s) orphaned",
+      "remedy": "give the goal live work or re-plan it: brain review"
+    },
+    {
+      "key": "owed",
+      "class": "workload",
+      "count": 1,
+      "detail": "1 owed, oldest 8d",
+      "remedy": "answer or renegotiate it: brain day"
+    },
+    {
+      "key": "due_soon",
+      "class": "workload",
+      "count": 1,
+      "detail": "1 due soon",
+      "remedy": "plan it: brain day"
+    },
+    {
+      "key": "limit",
+      "class": "workload",
+      "count": 1,
+      "detail": "active 3>1",
+      "remedy": "park one: brain set <page> status planned"
+    },
+    {
+      "key": "dstask_unmatched",
+      "class": "store",
+      "count": 1,
+      "detail": "1 open task(s) carry no person tag: follow up",
+      "remedy": "add the person's tag: dstask <id> modify +<tag>"
+    },
+    {
+      "key": "clock",
+      "class": "store",
+      "count": 1,
+      "detail": "activity clock degraded (activity clock not built)",
+      "remedy": "build it: brain activity --warm"
+    }
+  ],
+  "issues": [
+    {
+      "key": "overdue",
+      "detail": "1 overdue"
+    },
+    {
+      "key": "quiet",
+      "detail": "1 gone quiet"
+    },
+    {
+      "key": "goals",
+      "detail": "1 goal(s) orphaned"
+    },
+    {
+      "key": "owed",
+      "detail": "1 owed, oldest 8d"
+    },
+    {
+      "key": "due_soon",
+      "detail": "1 due soon"
+    },
+    {
+      "key": "limit",
+      "detail": "active 3>1"
+    },
+    {
+      "key": "dstask_unmatched",
+      "detail": "1 open task(s) carry no person tag: follow up"
+    },
+    {
+      "key": "clock",
+      "detail": "activity clock degraded (activity clock not built)"
+    }
+  ],
+  "sources": {
+    "dstask": {
+      "state": "ok",
+      "detail": null
+    },
+    "git": {
+      "state": "ok",
+      "detail": null
+    },
+    "clock": {
+      "state": "degraded",
+      "kind": "activity",
+      "detail": "activity clock not built"
+    },
+    "encryption": {
+      "state": "off",
+      "detail": null
+    },
+    "remote": {
+      "state": "off",
+      "detail": null,
+      "fetched_at": null,
+      "behind": null,
+      "ahead": null
+    }
+  },
+  "hook": "1 open task(s) carry no person tag: follow up — add the person's tag: dstask <id> modify +<tag>\nactivity clock degraded (activity clock not built) — build it: brain activity --warm\nWorkload: 1 overdue · 1 quiet · 1 goal(s) orphaned · 1 owed past 3d · 1 due soon · active 3/1 — run brain day"
+}

@@ -49,3 +49,33 @@ def check(instance, schema: dict, path: str = "$") -> list:
         for i, item in enumerate(instance):
             errors.extend(check(item, schema["items"], f"{path}[{i}]"))
     return errors
+
+
+def main(argv: list) -> int:
+    """`schemacheck.py SCHEMA < INSTANCE`: print `ok` (exit 0) or each violation (exit 1)."""
+    import json
+    import sys
+
+    if len(argv) != 2:
+        print("usage: schemacheck.py SCHEMA.json < INSTANCE.json", file=sys.stderr)
+        return 2
+    with open(argv[1], encoding="utf-8") as f:
+        schema = json.load(f)
+    try:
+        instance = json.load(sys.stdin)
+    except ValueError as e:
+        print(f"$: not JSON: {e}")
+        return 1
+    errors = check(instance, schema)
+    if not errors:
+        print("ok")
+        return 0
+    for line in errors:
+        print(line)
+    return 1
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main(sys.argv))

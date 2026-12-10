@@ -13,6 +13,10 @@ hand-listed reference files) is preserved.
 
 _(none)_
 
+## Horizon (beyond the quarter)
+
+_(none)_
+
 ## Areas (ongoing)
 
 _(none)_
@@ -23,7 +27,10 @@ _(none)_
 
 ## Maps of Content
 
-_(none)_
+- [[goals]] — `active` — the quarter's judgment — the ordering and NOT-doing list `brain review` can't generate
+- [[now]] — `active` — why the current ordering — the judgment `brain review` can't generate
+- [[orgs]] — `active` — Directory of organisations — employers, clients, vendors, counterparties, and where they appear
+- [[people]] — `active` — Directory of people — who they are, how to reach them, where they appear
 
 ## Resources
 

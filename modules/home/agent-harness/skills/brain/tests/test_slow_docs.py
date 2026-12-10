@@ -34,6 +34,12 @@ class BrainSkillDoc(unittest.TestCase):
                      "--defaults", "--check", "--page"):
             self.assertIn(name, self.text, name)
 
+    def test_the_day_verb_the_contracts_and_horizon_are_named(self):
+        for name in ("brain day", "`brain.day/1`", "`brain.health/1`", "--due-within", "--horizon",
+                     "`TOKEN_TABLE`", "show-open --", "`BRAIN_GIT`", "`BRAIN_DSTASK`", "`horizon`",
+                     "--hook", "--notify", "--class"):
+            self.assertIn(name, self.text, name)
+
     def test_the_shape_tags_are_named(self):
         for tag in ("series", "perf-review", "evidence"):
             self.assertIn(f"`{tag}`", self.text, tag)

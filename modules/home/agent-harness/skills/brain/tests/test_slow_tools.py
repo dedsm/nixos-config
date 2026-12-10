@@ -16,7 +16,7 @@ SOCKET_PATH_MAX = 103
 
 
 class RealDstask(SandboxCase):
-    def test_open_tasks_through_run(self):
+    def test_open_tasks_through_the_reader(self):
         require_tools("dstask", "git")
         repo = self.sb.root / "dstask"
         env = self.sb.environ({"DSTASK_GIT_REPO": str(repo)})
@@ -27,9 +27,11 @@ class RealDstask(SandboxCase):
                            capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with mock.patch.dict(os.environ, env, clear=True):
-            tasks = load_brain()._dstask_open()
-        self.assertEqual([t["summary"] for t in tasks], ["example task"])
-        self.assertEqual(tasks[0]["tags"], ["project-x"])
+            b = load_brain()
+            read = b._dstask_read(b._default_config())
+        self.assertEqual(read.state, "ok", read.detail)
+        self.assertEqual([t["summary"] for t in read.tasks], ["example task"])
+        self.assertEqual(read.tasks[0]["tags"], ["project-x"])
 
 
 class GpgAgent(SandboxCase):

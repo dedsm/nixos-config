@@ -1,0 +1,2506 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.day/1",
+  "description": "The document `brain day --json` prints. Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "config",
+    "sources",
+    "limits",
+    "summary",
+    "pick",
+    "sections",
+    "tokens"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.day/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "version",
+        "cli_version"
+      ]
+    },
+    "config": {
+      "type": "object",
+      "required": [
+        "ok",
+        "errors"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "required": [
+        "dstask",
+        "git",
+        "clock",
+        "encryption",
+        "remote"
+      ],
+      "properties": {
+        "dstask": {
+          "type": "object",
+          "required": [
+            "state",
+            "detail"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "git": {
+          "type": "object",
+          "required": [
+            "state",
+            "detail"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "clock": {
+          "type": "object",
+          "required": [
+            "state",
+            "kind",
+            "detail"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "activity",
+                null
+              ]
+            }
+          }
+        },
+        "encryption": {
+          "type": "object",
+          "required": [
+            "state",
+            "detail"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "remote": {
+          "type": "object",
+          "required": [
+            "state",
+            "fetched_at",
+            "behind",
+            "ahead"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "fetched_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "behind": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ahead": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "count",
+          "max",
+          "over",
+          "items"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "max": {
+            "type": "integer"
+          },
+          "over": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "overdue",
+        "owed",
+        "owed_alert",
+        "due_lead",
+        "due_soon",
+        "meetings_today",
+        "quiet",
+        "waiting",
+        "blocked",
+        "unscheduled",
+        "sensitive",
+        "over_limits",
+        "first_pick",
+        "more",
+        "balance",
+        "line"
+      ],
+      "properties": {
+        "overdue": {
+          "type": "integer"
+        },
+        "owed": {
+          "type": "integer"
+        },
+        "owed_alert": {
+          "type": "integer"
+        },
+        "due_lead": {
+          "type": "integer"
+        },
+        "due_soon": {
+          "type": "integer"
+        },
+        "meetings_today": {
+          "type": "integer"
+        },
+        "quiet": {
+          "type": "integer"
+        },
+        "waiting": {
+          "type": "integer"
+        },
+        "blocked": {
+          "type": "integer"
+        },
+        "unscheduled": {
+          "type": "integer"
+        },
+        "sensitive": {
+          "type": "integer"
+        },
+        "over_limits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "first_pick": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "more": {
+          "type": "object",
+          "required": [
+            "overdue",
+            "owed_alert",
+            "due_lead",
+            "meeting_today",
+            "focus",
+            "owed",
+            "due_soon",
+            "quiet"
+          ],
+          "properties": {
+            "overdue": {
+              "type": "integer"
+            },
+            "owed_alert": {
+              "type": "integer"
+            },
+            "due_lead": {
+              "type": "integer"
+            },
+            "meeting_today": {
+              "type": "integer"
+            },
+            "focus": {
+              "type": "integer"
+            },
+            "owed": {
+              "type": "integer"
+            },
+            "due_soon": {
+              "type": "integer"
+            },
+            "quiet": {
+              "type": "integer"
+            }
+          }
+        },
+        "balance": {
+          "type": "object",
+          "required": [
+            "deep_on",
+            "others_quiet",
+            "owed_alert",
+            "line"
+          ],
+          "properties": {
+            "deep_on": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "others_quiet": {
+              "type": "integer"
+            },
+            "owed_alert": {
+              "type": "integer"
+            },
+            "line": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "line": {
+          "type": "string"
+        }
+      }
+    },
+    "pick": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "rank",
+          "reason",
+          "item"
+        ],
+        "properties": {
+          "rank": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "overdue",
+              "owed_alert",
+              "due_lead",
+              "meeting_today",
+              "focus",
+              "owed",
+              "due_soon",
+              "quiet"
+            ]
+          },
+          "item": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sections": {
+      "type": "object",
+      "required": [
+        "overdue",
+        "owed",
+        "due_soon",
+        "meetings",
+        "prepare",
+        "in_flight",
+        "quiet",
+        "waiting",
+        "blocked",
+        "horizon",
+        "unscheduled"
+      ],
+      "properties": {
+        "overdue": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "owed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "due_soon": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "meetings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "prepare": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "in_flight": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "quiet": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "waiting": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "blocked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "horizon": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "unscheduled": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "path",
+              "title",
+              "kind",
+              "status",
+              "attention",
+              "next",
+              "people",
+              "date",
+              "days_until",
+              "age_days",
+              "quiet_days",
+              "quiet_threshold",
+              "threshold_source",
+              "next_milestone",
+              "task",
+              "sensitive",
+              "flags"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "milestone",
+                  "task",
+                  "meeting",
+                  "review"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attention": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quiet_threshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threshold_source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "default",
+                  "built-in",
+                  "brain.toml",
+                  "local.toml",
+                  "ancestor",
+                  "page",
+                  "flag",
+                  null
+                ]
+              },
+              "next_milestone": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "task": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "due_today",
+                    "in_lead",
+                    "in_window",
+                    "owed_alert",
+                    "over_threshold",
+                    "stalled",
+                    "orphaned",
+                    "blocked",
+                    "focus",
+                    "tracking",
+                    "over_limit",
+                    "carried",
+                    "planned_past",
+                    "sensitive",
+                    "unscheduled"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "tokens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "class",
+          "count",
+          "detail",
+          "remedy"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "store",
+              "workload"
+            ]
+          },
+          "count": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "remedy": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

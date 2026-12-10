@@ -12,12 +12,14 @@ Subcommands:
   reindex   regenerate index.md's generated region and the people/orgs
             directories' generated "Where they appear" column from the pages
   q         structured query over frontmatter (status/overdue/stale/tag/kind,
-            --under PAGE for everything below a page through `parent`)
+            --due-within N, --under PAGE for everything below a page through `parent`)
   links     lint internal links (broken/ambiguous wikilinks are errors, relative
             markdown paths warn); --to PAGE lists the pages linking to PAGE
   mv        move/rename a page and rewrite [[references]] across the store
             (--event adopts an authored note filed in raw/ as an event page)
-  review    read-only briefing: goals, focus, attention, blocked, overdue, unverified, dstask
+  review    read-only briefing: goals, horizon, focus, attention, blocked, overdue, unverified, dstask
+  day       the daily view: a ranked pick list, limits, owed and due-soon work (--json:
+            brain.day/1; never fetches, never writes)
   new       create a schema-perfect page in the right bucket
   set       set one frontmatter field (validated), stamping dates
   unset     remove one optional frontmatter field (never a required one)
@@ -29,7 +31,8 @@ Subcommands:
   capture   append a timestamped entry to raw/inbox.md (or a raw file from stdin)
   log       prepend a dated activity entry to log.md (date from the system clock)
   rotate-log  move log.md's older tail into log-archive/YYYY.md (mechanical)
-  health    one-line store vitals; exits non-zero when something needs attention
+  health    store vitals and workload tokens; exits non-zero when something needs attention
+            (--json: brain.health/1; --hook: the SessionStart text; --notify; --class)
   sync      mechanical template refresh + stamp (stops before stamping when a
             registered judgment migration is pending — finish via /brain --sync)
   version   print CLI/store template version; --stamp writes .brain-version
@@ -282,6 +285,10 @@ ISSUE_KEY_ENTRY = re.compile(r"^[A-Z]{2,5}-\d{1,5}\b")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 GEN_BEGIN = "<!-- BEGIN generated: run `brain reindex` — hand edits here are overwritten -->"
 GEN_END = "<!-- END generated -->"
+# A generated region: `<!-- BEGIN generated: <what> -->` … `<!-- END generated -->`. The
+# index's own marker fits it. The state lint and the milestone reader skip regions (their
+# text is the CLI's, not the author's); the link lint still reads them.
+GEN_REGION_RE = re.compile(r"<!-- BEGIN generated:[^\n]*?-->.*?<!-- END generated -->", re.DOTALL)
 
 
 # --------------------------------------------------------------------------
@@ -434,13 +441,34 @@ def _git_verb(cmd: list) -> str | None:
     return None
 
 
+# The tools the CLI runs by bare name. Each resolves as its environment override
+# (BRAIN_GIT, BRAIN_DSTASK), then the path the Nix build bakes in, then PATH: an
+# agent's hook has none of the user's profile, and a placeholder the build did not
+# substitute counts as absent.
+_GIT = "@git@"
+_DSTASK = "@dstask@"
+_BAKED_TOOLS = {"git": "_GIT", "dstask": "_DSTASK"}
+
+
+def _tool(name: str) -> str:
+    """The command that runs `name` (git or dstask)."""
+    override = os.environ.get(f"BRAIN_{name.upper()}")
+    if override:
+        return override
+    baked = globals()[_BAKED_TOOLS[name]]
+    return baked if not baked.startswith("@") else name
+
+
 def _run(cmd: list, timeout: float | None = None, *, input_text: str | None = None,
          env: dict | None = None) -> RunResult:
     """The one subprocess call in the CLI (a test enforces it). A timeout is
     reported as `timeout`, never as empty output. Every git verb that records
-    a commit passes here, so this is where the test clock is refused."""
+    a commit passes here, so this is where the test clock is refused. A bare
+    `git` or `dstask` runs the tool `_tool` resolves."""
     if _git_verb(cmd) in GIT_COMMIT_VERBS:
         _refuse_test_clock()
+    if cmd and cmd[0] in _BAKED_TOOLS:
+        cmd = [_tool(cmd[0]), *cmd[1:]]
     try:
         p = subprocess.run(cmd, input=input_text, capture_output=True, text=True,
                            timeout=timeout, env=env)
@@ -465,6 +493,29 @@ def is_valid_date(value: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _add_months(d: datetime.date, n: int) -> datetime.date:
+    """`d` plus `n` months, the day clamped to the target month's last day
+    (Jan 31 + 1 month = Feb 28 or 29)."""
+    index = d.year * 12 + (d.month - 1) + n
+    year, month = divmod(index, 12)
+    month += 1
+    last = (datetime.date(year + (month == 12), month % 12 + 1, 1)
+            - datetime.timedelta(days=1)).day
+    return datetime.date(year, month, min(d.day, last))
+
+
+def _add_cadence(d: datetime.date, spec: str) -> datetime.date:
+    """`d` plus a cadence: `Nd`, `Nw` or `Nm` (months clamp to the month end).
+    ValueError for anything else."""
+    m = re.fullmatch(r"(\d+)([dwm])", spec or "")
+    if not m:
+        raise ValueError(f"'{spec}' is not a cadence (Nd, Nw or Nm)")
+    n, unit = int(m.group(1)), m.group(2)
+    if unit == "m":
+        return _add_months(d, n)
+    return d + datetime.timedelta(days=n * (7 if unit == "w" else 1))
 
 
 def slug_of(path: Path) -> str:
@@ -1618,7 +1669,8 @@ def _state_lint(text: str, only_lines: set | None = None) -> list:
     raw = text.split("\n")
     # Verbatim regions blanked: a tracker dump pasted into a fenced block, an
     # example in inline code and an HTML comment are all quotation, not claims.
-    clean = _lintable(text).split("\n")
+    # Generated regions too: their text is the CLI's, not the author's.
+    clean = _lintable(_blank_generated(text)).split("\n")
 
     hits, section = [], ""
     for n, (raw_line, line) in enumerate(zip(raw, clean), 1):
@@ -2131,8 +2183,8 @@ def validate_page(page: Page, required_fm: bool, extra: frozenset | None = None,
     if timeline and f.get("status") == "active" and not f.get("started"):
         warnings.append(f"{r}: status active but no 'started' date")
     if f.get("kind") == "goal" and f.get("status") in LIVE_STATUSES and not f.get("due"):
-        warnings.append(f"{r}: live goal with no 'due' — a goal is a quarterly "
-                        f"outcome; due is the quarter end")
+        warnings.append(f"{r}: live goal with no 'due' — due is the end of its "
+                        f"horizon (the quarter, half or year)")
     # v16: areas are the durable layer above goals. A goal that names no area
     # can't be found by `brain q --under <area>` — which is how leaving a job
     # or dropping a responsibility becomes one query instead of a hunt.
@@ -2299,6 +2351,18 @@ def cmd_check(args) -> int:
             errs = errs + state
         else:
             warns = warns + state
+        # Dated milestones: a line that starts like a date but is not
+        # `- [ ] YYYY-MM-DD — <text>` would be silently ignored by every date
+        # reader. On a line this commit adds it is an error; elsewhere a warning.
+        if page.has_fm and page.fields.get("kind") in WORK_KINDS:
+            mtext = blob if blob is not None else _read_text_or_none(path)
+            added = _staged_added_lines(str(relp)) if args.staged else None
+            for lineno, why in _milestone_findings(mtext or ""):
+                msg = f"{relp}:{lineno}: {why}"
+                if added is not None and lineno in added:
+                    errs = errs + [msg]
+                else:
+                    warns = warns + [msg]
         all_errors += errs
         all_warnings += warns
 
@@ -2338,6 +2402,7 @@ def cmd_check(args) -> int:
             # `repos:` edit is not this commit's conflict.
             pages_here = [pg for pg in _pages_at(source) if pg.has_fm]
             all_errors += _cycle_errors(pages_here)
+            all_errors += _horizon_errors(pages_here)
             all_errors += _ref_findings(pages_here)
             perrs, pwarns = _personal_findings(source, pages_here)
             all_errors += perrs
@@ -2465,16 +2530,39 @@ def _staged_pages() -> list:
 # --------------------------------------------------------------------------
 
 
+def _select_quarter(pages: list) -> list:
+    return [p for p in pages if _horizon_of(p) == "quarter"]
+
+
+def _select_horizon(pages: list) -> list:
+    """Goals planned beyond the quarter, and every goal below one (so a year
+    goal shows the quarter goals that serve it)."""
+    keep = {p.slug for p in pages if _horizon_of(p) != "quarter"}
+    grew = True
+    while grew:
+        grew = False
+        for p in pages:
+            if p.slug not in keep and _parent_slug(p) in keep:
+                keep.add(p.slug)
+                grew = True
+    return [p for p in pages if p.slug in keep]
+
+
+# (title, buckets, statuses, selector): the selector narrows a section's candidate
+# pages (None = all of them).
 SECTIONS = [
-    ("Goals (this quarter)", ["goals"], ["idea", "planned", "active", "blocked"]),
-    ("Areas (ongoing)", ["areas"], None),
-    ("Projects (end-stated)", ["projects"], ["idea", "planned", "active", "blocked"]),
-    ("Maps of Content", ["mocs"], None),
-    ("Resources", ["resources"], None),
+    ("Goals (this quarter)", ["goals"], ["idea", "planned", "active", "blocked"],
+     _select_quarter),
+    ("Horizon (beyond the quarter)", ["goals"], ["idea", "planned", "active", "blocked"],
+     _select_horizon),
+    ("Areas (ongoing)", ["areas"], None, None),
+    ("Projects (end-stated)", ["projects"], ["idea", "planned", "active", "blocked"], None),
+    ("Maps of Content", ["mocs"], None, None),
+    ("Resources", ["resources"], None, None),
     # archive/ pages belong here whatever their status says (`mv` warns on the
     # mismatch; a page that is invisible in every section would be worse).
     ("Archive", ["goals", "projects", "areas", "mocs", "resources", "archive"],
-     ["done", "archived"]),
+     ["done", "archived"], None),
 ]
 
 
@@ -2527,12 +2615,14 @@ def cmd_reindex(args) -> int:
 
     dup = _dup_stems()
     blocks = []
-    for title, buckets, statuses in SECTIONS:
+    for title, buckets, statuses, select in SECTIONS:
         lines = [f"## {title}", ""]
         # Candidate pages for this section, and the set of slugs present, so a
         # child whose parent is filtered out still appears (as a top-level line).
         candidates = [pg for b in buckets for pg in pages_by_bucket.get(b, [])
                       if in_section(pg, statuses, b)]
+        if select is not None:
+            candidates = select(candidates)
         present = {pg.slug for pg in candidates}
         for page in candidates:
             if not page.fields.get("summary"):
@@ -2542,11 +2632,14 @@ def cmd_reindex(args) -> int:
             parent = _parent_slug(page)
             if parent and parent in present:
                 continue  # emitted under its parent below
-            lines.append(_index_line(page, ambiguous=dup))
             emitted += 1
-            for child in candidates:
-                if _parent_slug(child) == page.slug:
-                    lines.append(_index_line(child, indent=1, ambiguous=dup))
+
+            def emit(pg, depth, seen):
+                lines.append(_index_line(pg, indent=depth, ambiguous=dup))
+                for child in candidates:
+                    if _parent_slug(child) == pg.slug and child.path not in seen:
+                        emit(child, depth + 1, seen | {child.path})
+            emit(page, 0, {page.path})
         if emitted == 0:
             lines.append("_(none)_")
         blocks.append("\n".join(lines))
@@ -2720,6 +2813,10 @@ def cmd_query(args) -> int:
         cutoff = datetime.date.fromisoformat(now) - datetime.timedelta(days=args.stale)
         stale_before = cutoff.isoformat()
 
+    near: dict = {}
+    limit = (_today() + datetime.timedelta(days=args.due_within)).isoformat() \
+        if args.due_within is not None else None
+
     under = None
     if args.under:
         root = parse_page(resolve_page(args.under))
@@ -2752,6 +2849,16 @@ def cmd_query(args) -> int:
                 continue
         if args.attention and f.get("attention") != args.attention:
             continue
+        if limit is not None:
+            if f.get("status") in ("done", "archived"):
+                continue
+            due = f.get("due")
+            dates = ([str(due)] if due and is_valid_date(str(due)) else []) \
+                + [d for d, _ in _dated_milestones(page)]
+            dates = [d for d in dates if now <= d <= limit]
+            if not dates:
+                continue
+            near[page.path] = min(dates)
         if args.unverified is not None:
             if not is_live_work(page):
                 continue
@@ -2769,14 +2876,15 @@ def cmd_query(args) -> int:
                 continue
         rows.append(page)
 
-    rows.sort(key=lambda p: (p.fields.get("due") or "9999-99-99", p.slug))
+    rows.sort(key=lambda p: (near.get(p.path) or p.fields.get("due") or "9999-99-99", p.slug))
     if args.json:
         import json  # noqa: PLC0415 — only the JSON paths pay the import
         print(json.dumps([page_json(p) for p in rows], indent=2))
         return 0
     for p in rows:
         f = p.fields
-        due = f"due {f['due']}" if f.get("due") else ""
+        date = near.get(p.path) or f.get("due")
+        due = f"due {date}" if date else ""
         print(f"{f.get('status',''):8} {due:14} {page_ref(p)} — "
               f"{f.get('summary') or f.get('title') or ''}")
     if not rows:
@@ -2832,7 +2940,9 @@ _PROJECT_BODY = """
 """
 
 _GOAL_BODY = """
-<!-- 2-4 lines: the quarterly outcome, and why it earns one of the 3-5 slots. REWRITE. -->
+<!-- 2-4 lines: the outcome by `due`, and why it earns its place: a quarter goal is one
+     of the 3-5 live slots; a half or year goal (`horizon`) is the longer outcome
+     the quarter goals under it serve. REWRITE. -->
 <!-- TODO: fill -->
 
 **Next:** <!-- one concrete action; mirror it into the `next` field -->
@@ -2843,13 +2953,15 @@ _GOAL_BODY = """
 
 ## Success criteria
 
-<!-- REWRITE IN PLACE. Falsifiable — each line checkable true/false at quarter
-     end: "shipped X", "p95 under Y", not "made progress on X". -->
+<!-- REWRITE IN PLACE. Falsifiable — each line checkable true/false at `due`:
+     "shipped X", "p95 under Y", not "made progress on X". -->
 
 ## Milestones
 
 <!-- APPEND, then check off. `- [ ]` checkbox lines: review counts checked vs
-     total from here at read time — never store a percentage anywhere. -->
+     total from here at read time — never store a percentage anywhere. A dated one,
+     `- [ ] 2027-03-31 — <text>` (a real date, an em dash, the text), is due like a
+     `due` date: it shows in `brain day` and goes overdue. -->
 
 ## Decisions
 
@@ -3081,6 +3193,11 @@ def cmd_new(args) -> int:
         fields["started"] = today()
     if status == "done":
         fields["finished"] = today()
+    horizon = getattr(args, "horizon", None)
+    if horizon:
+        if kind != "goal":
+            die("--horizon applies to `new goal` (only a goal reaches beyond the quarter)")
+        fields["horizon"] = horizon
     for opt in ("summary", "due", "parent"):
         v = getattr(args, opt, None)
         if v:
@@ -3123,6 +3240,8 @@ def cmd_new(args) -> int:
     body = f"# {title}\n{skeleton}"
     page = Page(path, fields, list(fields.keys()), body, has_fm=True)
     errs, _ = validate_page(page, required_fm=True)
+    if kind == "goal":
+        errs += _horizon_findings(page)
     if errs:
         die("refusing to write invalid page:\n  " + "\n  ".join(errs))
     write_page(page)
@@ -3172,6 +3291,17 @@ def _store_findings(page: Page) -> list:
     out += [e for e, loop in zip(_cycle_errors(pages), _parent_cycles(pages))
             if any(rel(p.path) == me for p in loop)]
     return out
+
+
+def _horizon_findings(page: Page) -> list:
+    """The nesting errors saving `page` would ADD (a goal that does not reach less
+    far than the goal above it, or a parent no longer reaching further than a
+    child): what is already wrong in the store does not block an unrelated edit."""
+    me = rel(page.path)
+    on_disk = [pg for pg in _pages_at("worktree") if pg.has_fm]
+    before = set(_horizon_errors(on_disk, only={me}))
+    after = _horizon_errors([pg for pg in on_disk if rel(pg.path) != me] + [page], only={me})
+    return [e for e in after if e not in before]
 
 
 def cmd_set(args) -> int:
@@ -3225,6 +3355,8 @@ def cmd_set(args) -> int:
     errs, _ = validate_page(page, required_fm=True)
     if field in ("with", "subject", "parent"):
         errs += _store_findings(page)
+    if field in ("horizon", "parent") and page.fields.get("kind") == "goal":
+        errs += _horizon_findings(page)
     if errs:
         die("refusing to write invalid page:\n  " + "\n  ".join(errs))
     write_page(page)
@@ -3312,6 +3444,10 @@ def cmd_unset(args) -> int:
         page.order.remove(field)
     page.fields["updated"] = today()
     errs, _ = validate_page(page, required_fm=True)
+    # Unsetting a goal's horizon makes it a quarter goal: the nesting rule holds
+    # here exactly as in `set` and `new` (an error in every mode, §D5).
+    if field in ("horizon", "parent") and page.fields.get("kind") == "goal":
+        errs += _horizon_findings(page)
     if errs:
         die("refusing to write invalid page:\n  " + "\n  ".join(errs))
     write_page(page)
@@ -3544,7 +3680,27 @@ def cmd_mv(args) -> int:
           + (f" ({total} link(s) rewritten in {len(rewritten)} file(s): "
              f"{', '.join(rewritten)})" if rewritten else " (no links to rewrite)"))
     cmd_reindex(argparse.Namespace(check=False))
+    if moved.has_fm and new_slug != old_slug:
+        _retag_hints(moved, old_slug, new_slug)
     return 0
+
+
+def _retag_hints(page: Page, old: str, new: str) -> None:
+    """A person or series without a `dstask_tag` is known to dstask by its
+    filename stem, so renaming it orphans the tag on its open tasks: print the
+    command that retags each (this CLI never edits dstask)."""
+    if not (has_tag(page, PERSON_TAG) or has_tag(page, SERIES_TAG)) \
+            or page.fields.get("dstask_tag"):
+        return
+    cfg, _ = _state_config()
+    read = _dstask_read(cfg)
+    if read.state == "unavailable":
+        print(f"note: dstask could not be read ({read.detail}) — tasks tagged +{old} need "
+              f"`dstask <id> modify -{old} +{new}`", file=sys.stderr)
+        return
+    for t in read.tasks:
+        if old in (t.get("tags") or []):
+            print(f"dstask {t.get('id')} modify -{old} +{new}")
 
 
 # --------------------------------------------------------------------------
@@ -3586,17 +3742,57 @@ def _log_dates() -> list:
             if (m := re.match(r"^- (\d{4}-\d{2}-\d{2}) ", ln))]
 
 
-def _dstask_open() -> list:
-    """Open dstask tasks. dstask emits JSON when stdout isn't a TTY."""
-    state, out, _ = _run(["dstask"], 10)
-    if state != "ok":
-        return []
+class DstaskRead(NamedTuple):
+    """What the dstask reader found: a state (ok | unavailable | off | skipped |
+    absent), why when it is not ok, and the open tasks (empty unless ok)."""
+    state: str
+    detail: str | None
+    tasks: list
+
+
+DSTASK_OPEN = ("pending", "active", "paused")
+_NO_DATE_PREFIX = "0001-"
+
+
+def _dstask_repo() -> Path:
+    return Path(os.environ.get("DSTASK_GIT_REPO") or Path.home() / ".dstask")
+
+
+def _dstask_read(cfg: Config, skip: bool = False) -> DstaskRead:
+    """The open dstask tasks through `<dstask> show-open --`, tri-state plus
+    `absent`: the `--` bypasses an active context; a failure, a timeout or
+    output that is not a JSON list is `unavailable` with its reason, never "no
+    tasks"; no binary (or, without a BRAIN_DSTASK override, no repository)
+    is `absent`. `tasks.enabled = false` (local.toml) is `off`."""
+    if skip:
+        return DstaskRead("skipped", "--no-dstask", [])
+    if not cfg["tasks.enabled"]:
+        return DstaskRead("off", "local.toml", [])
+    if not os.environ.get("BRAIN_DSTASK") and not _dstask_repo().is_dir():
+        return DstaskRead("absent", f"no dstask repository at {_dstask_repo()}", [])
+    r = _run(["dstask", "show-open", "--"], cfg["tasks.timeout_seconds"])
+    if r.state == "unavailable" and r.returncode is None and "not found" in r.detail:
+        return DstaskRead("absent", r.detail, [])
+    if r.state != "ok":
+        return DstaskRead("unavailable", r.detail or "dstask failed", [])
+    import json  # noqa: PLC0415
     try:
-        import json
-        data = json.loads(out)
+        data = json.loads(r.stdout)
     except ValueError:
-        return []
-    return [t for t in data if t.get("status") in ("pending", "active")]
+        return DstaskRead("unavailable", "dstask output is not JSON", [])
+    if not isinstance(data, list):
+        return DstaskRead("unavailable", "dstask output is not JSON (a list of tasks)", [])
+    return DstaskRead("ok", None, [t for t in data if isinstance(t, dict)
+                                   and t.get("status") in DSTASK_OPEN])
+
+
+def _task_date(value) -> str | None:
+    """The calendar date of a dstask timestamp as written (its own offset, so
+    the date the user saw), None for dstask's `0001-01-01` "unset"."""
+    s = str(value or "")
+    if not s or s.startswith(_NO_DATE_PREFIX) or not is_valid_date(s[:10]):
+        return None
+    return s[:10]
 
 
 def _inbox_count() -> int:
@@ -3625,14 +3821,21 @@ def _quiet_days(p: Page) -> int | None:
 _CHECKBOX_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\]", re.M)
 
 
+def _blank_generated(text: str) -> str:
+    """`text` with every generated region emptied but its newlines kept, so
+    line numbers hold: the state lint and the milestone reader judge what the
+    author wrote, not what the CLI generated."""
+    return GEN_REGION_RE.sub(lambda m: re.sub(r"[^\n]", "", m.group(0)), text)
+
+
 def _milestones(page: Page) -> tuple | None:
     """(done, total) over the checkbox lines under the body's '## Milestones'
     heading, or None when the section or its checkboxes don't exist — so
     callers omit the figure rather than print 0/0. Counted at read time and
     never written back: a stored percentage is a second copy that rots.
-    Verbatim regions are blanked first, so an example checkbox in a comment
-    or code fence is not a milestone."""
-    body = _lintable(page.body)
+    Verbatim regions and generated regions are blanked first, so an example
+    checkbox in a comment or code fence is not a milestone."""
+    body = _lintable(_blank_generated(page.body))
     m = re.search(r"^##\s+Milestones\s*$", body, re.M)
     if m is None:
         return None
@@ -3644,6 +3847,113 @@ def _milestones(page: Page) -> tuple | None:
     if not boxes:
         return None
     return sum(1 for b in boxes if b.strip()), len(boxes)
+
+
+# A dated milestone: `- [ ] YYYY-MM-DD — <text>`, a real date, an em dash, text.
+_MS_BOX = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s*(.*)$")
+_MS_STRICT = re.compile(r"(\d{4}-\d{2}-\d{2}) — (\S.*)$")
+# Something that starts like a date: year first or year last, any separator.
+_MS_DATELIKE = re.compile(r"(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})(?!\d)")
+MILESTONE_FORM = "- [ ] YYYY-MM-DD — <text>"
+
+
+def _milestone_scan(text: str) -> list:
+    """Every checkbox line under `## Milestones` in `text` (a whole page or a
+    body), as dicts: line (1-based in `text`), ticked, date and text for a
+    well-formed dated one, `near` (the raw line) for one that starts like a
+    date but is not well formed, neither for an undated one. Verbatim and
+    generated regions are skipped."""
+    blanked = _blank_generated(text)
+    clean = _lintable(blanked).split("\n")
+    raw = blanked.split("\n")
+    out, inside = [], False
+    for n, (c, r) in enumerate(zip(clean, raw), 1):
+        if re.match(r"^##\s+Milestones\s*$", c):
+            inside = True
+            continue
+        if re.match(r"^#{1,2}\s", c):
+            inside = False
+            continue
+        if not inside:
+            continue
+        box = _MS_BOX.match(c)
+        if not box:
+            continue
+        rbox = _MS_BOX.match(r)
+        rest = (rbox.group(2) if rbox else box.group(2)).rstrip()
+        entry = {"line": n, "ticked": box.group(1).strip() != "", "date": None, "text": None,
+                 "near": None}
+        strict = _MS_STRICT.match(rest)
+        if strict and is_valid_date(strict.group(1)):
+            entry["date"], entry["text"] = strict.group(1), strict.group(2).strip()
+        elif _MS_DATELIKE.match(rest):
+            entry["near"] = r.strip()
+        out.append(entry)
+    return out
+
+
+def _milestone_findings(text: str, only_lines: set | None = None) -> list:
+    """(line, message) for each milestone line that starts like a date but is
+    not `- [ ] YYYY-MM-DD — <text>`; `only_lines` (a staged diff's added
+    lines) restricts the verdict to those lines."""
+    return [(e["line"], f"milestone line not understood: {e['near']!r} — a dated milestone "
+                        f"reads `{MILESTONE_FORM}`: a real date, an em dash, then the text "
+                        f"(or drop the date)")
+            for e in _milestone_scan(text)
+            if e["near"] and (only_lines is None or e["line"] in only_lines)]
+
+
+def _dated_milestones(page: Page) -> list:
+    """(date, text) of the unticked dated milestones on a work page."""
+    if page.fields.get("kind") not in WORK_KINDS:
+        return []
+    return [(e["date"], e["text"]) for e in _milestone_scan(page.body)
+            if e["date"] and not e["ticked"]]
+
+
+def _milestone_id(path: str, date: str, text: str) -> str:
+    import hashlib  # noqa: PLC0415
+    return f"{path}#m-{date}-{hashlib.sha1(text.encode('utf-8')).hexdigest()[:8]}"
+
+
+# --------------------------------------------------------------------------
+# Horizon — how far ahead a goal reaches (design D5)
+# --------------------------------------------------------------------------
+
+HORIZONS = ("quarter", "half", "year")
+
+
+def _horizon_of(page: Page) -> str:
+    v = page.fields.get("horizon")
+    return v if v in HORIZONS else "quarter"
+
+
+def _horizon_errors(pages: list, only: set | None = None) -> list:
+    """An error for every live goal under a goal whose horizon is not longer
+    than its own — in every mode, a v19 goal-under-goal pair included (all of
+    which have the default, equal, horizon). `only` (store-relative paths)
+    keeps the pairs that involve one of those pages."""
+    index = _RefIndex(pages)
+    out = []
+    for child in pages:
+        f = child.fields
+        if f.get("kind") != "goal" or f.get("status") in ("done", "archived"):
+            continue
+        parent = index.parent_of(child)
+        if parent is None or parent.fields.get("kind") != "goal":
+            continue
+        hc, hp = _horizon_of(child), _horizon_of(parent)
+        if HORIZONS.index(hp) > HORIZONS.index(hc):
+            continue
+        if only is not None and not {rel(child.path), rel(parent.path)} & only:
+            continue
+        longer = HORIZONS.index(hc) + 1
+        remedy = (f"`brain set {parent.slug} horizon {HORIZONS[longer]}` or re-parent the child"
+                  if longer < len(HORIZONS) else "re-parent the child")
+        out.append(f"{rel(child.path)}: horizon nesting — goal [[{page_ref(child)}]] ({hc}) "
+                   f"sits under goal [[{page_ref(parent)}]] ({hp}), and a parent goal must "
+                   f"reach further than its child: {remedy}")
+    return out
 
 
 def _parent_match(child, page) -> bool:
@@ -3672,14 +3982,16 @@ def _descendants(root, pages: list) -> list:
 
 
 def _goal_rollup(pages: list, stall_days: int) -> list:
-    """The goals layer, derived entirely at read time. Per live goal: its live
+    """The goals layer, derived entirely at read time. Per live quarter goal (a
+    half- or year-horizon goal is planned beyond the quarter: it has its own
+    `day` section, and is never orphaned or stalled): its live
     children (WORK_KINDS pages whose `parent` names it), milestone counts and
     the two week-plan flags — ORPHANED (no live child to move it) and STALLED
     (the goal and every live child quiet beyond `quiet.goal_stall` days; one
     touched page anywhere in the tree clears it)."""
     live = [p for p in pages if p.fields.get("status") in LIVE_STATUSES]
     out = []
-    for g in (p for p in live if p.fields.get("kind") == "goal"):
+    for g in (p for p in live if p.fields.get("kind") == "goal" and _horizon_of(p) == "quarter"):
         children = [c for c in live
                     if c is not g and c.fields.get("kind") in WORK_KINDS
                     and _parent_match(c, g)]
@@ -3748,16 +4060,17 @@ def _collect(stale_flag: int | None, cfg: Config) -> dict:
         if pg.has_fm:
             pages.append(pg)
     live = [p for p in pages if is_live_work(p)]
-    now = today()
     undigested, drifted = _raw_digests(pages)
     index = _RefIndex(pages)
-    quiet = []
+    act = _activity(pages, cfg, _today())
+    quiet, thresholds = [], {}
     for p in live:
-        q = _quiet_days(p)
-        if q is None:
-            continue
+        if p.fields.get("kind") == "goal":
+            continue                      # a goal is stalled or orphaned, never quiet
         thr = _resolve_field(p, "quiet_days", cfg, index, flag=stale_flag)
-        if not thr.never and q > thr.value:
+        thresholds[rel(p.path)] = thr
+        q = _activity_days(p, act)
+        if q is not None and not thr.never and q > thr.value:
             quiet.append((p, q))
     grace = cfg["verify.grace_days"]
 
@@ -3770,10 +4083,9 @@ def _collect(stale_flag: int | None, cfg: Config) -> dict:
         "working": [p for p in live if not p.fields.get("attention")],
         "tracking": [p for p in live if p.fields.get("attention") == "tracking"],
         "blocked": [p for p in pages if p.fields.get("status") == "blocked"],
-        "overdue": [p for p in pages
-                    if (d := p.fields.get("due")) and is_valid_date(str(d))
-                    and d < now and p.fields.get("status") not in ("done", "archived")],
         "quiet": sorted(quiet, key=lambda t: -t[1]),
+        "thresholds": thresholds,
+        "activity": act,
         # Never verified, and at least `verify.grace_days` old (0 = at once).
         "unverified": [p for p in live if not p.fields.get("verified")
                        and ((age := days_since(p.fields.get("created") or "")) is None
@@ -3784,6 +4096,684 @@ def _collect(stale_flag: int | None, cfg: Config) -> dict:
         "unreadable": unreadable,
         "pages": pages,
     }
+
+
+# --------------------------------------------------------------------------
+# The state: one pass over pages, dates, limits, dstask and activity (design M4)
+#
+# `_state` is what `day`, `health` and the SessionStart hook read, so they cannot
+# disagree. It never writes, and it never fetches unless asked to.
+# --------------------------------------------------------------------------
+
+class Activity(NamedTuple):
+    """What the activity clock found: `ok` or `degraded` (with why), and the date
+    of each page's last activity as {store-relative path: (YYYY-MM-DD, evidence)}."""
+    state: str
+    detail: str | None
+    dates: dict
+
+
+def _activity(pages: list, cfg: Config, as_of) -> Activity:
+    """The activity clock's seam. Until the clock is built the source is
+    degraded, so quiet falls back to `verified`/`updated` and the balance stays
+    empty; the `clock` token says so."""
+    return Activity("degraded", "activity clock not built", {})
+
+
+def _activity_days(page: Page, act: Activity) -> int | None:
+    """Days since `page` last saw activity: the clock's date when it has one,
+    else the `verified`/`updated` fallback."""
+    hit = act.dates.get(rel(page.path)) if act.state == "ok" else None
+    if hit:
+        d = days_since(hit[0])
+        if d is not None:
+            return d
+    return _quiet_days(page)
+
+
+# token -> (class, remedy). The one table every consumer reads: Nix holds no token
+# knowledge. Its order is the order tokens are reported in. A new workload token
+# needs a section in `day` that shows its items (a test holds the two together).
+TOKEN_TABLE = {
+    "version_drift": ("store", "run `brain sync`"),
+    "overdue": ("workload", "re-date it or finish it: brain day"),
+    "quiet": ("workload", "touch it or park it: brain set <page> status planned"),
+    "goals": ("workload", "give the goal live work or re-plan it: brain review"),
+    "unverified": ("store", "check its claims, then brain set <page> verified <today>"),
+    "inbox": ("store", "process it: /brain"),
+    "log_quiet": ("store", "log what moved: brain log"),
+    "log_size": ("store", "run `brain rotate-log`"),
+    "undigested": ("store", "digest it: brain new resource <slug> --digest-of <file>"),
+    "digest_drift": ("store", "run `brain check`"),
+    "unreadable": ("store", "fix or move the file: brain check"),
+    "links": ("store", "run `brain links`"),
+    "now_rot": ("store", "rewrite mocs/now.md"),
+    "behind": ("store", "git -C ~/brain pull --rebase before writing"),
+    "ahead": ("store", "push: git -C ~/brain push"),
+    "config": ("store", "run `brain config --check`"),
+    "owed": ("workload", "answer or renegotiate it: brain day"),
+    "due_soon": ("workload", "plan it: brain day"),
+    "limit": ("workload", "park one: brain set <page> status planned"),
+    "dstask": ("store", "check dstask and DSTASK_GIT_REPO"),
+    "dstask_unmatched": ("store", "add the person's tag: dstask <id> modify +<tag>"),
+    "clock": ("store", "build it: brain activity --warm"),
+    "hooks": ("store", "run `brain hooks --install`"),
+}
+TOKEN_ORDER = {k: i for i, k in enumerate(TOKEN_TABLE)}
+# The workload tokens' segments in the Workload line, in this order.
+FLAG_ORDER = ("overdue", "due_today", "in_lead", "in_window", "owed_alert", "over_threshold",
+              "stalled", "orphaned", "blocked", "focus", "tracking", "over_limit", "carried",
+              "planned_past", "sensitive", "unscheduled")
+REASONS = ("overdue", "owed_alert", "due_lead", "meeting_today", "focus", "owed", "due_soon",
+           "quiet")
+SENSITIVE_TAGS = (SERIES_TAG, PERF_REVIEW_TAG, EVIDENCE_TAG)
+LIMIT_GROUPS = ("focus", "active", "tracking")
+_ITEM_BLANK = {
+    "type": "page", "id": None, "path": None, "title": None, "kind": None, "status": None,
+    "attention": None, "next": None, "people": [], "date": None, "days_until": None,
+    "age_days": None, "quiet_days": None, "quiet_threshold": None, "threshold_source": None,
+    "next_milestone": None, "task": None, "sensitive": False, "flags": [],
+}
+
+
+def _item(**kw) -> dict:
+    """A day item with every key present (the contract: none is ever absent)."""
+    d = {k: (list(v) if isinstance(v, list) else v) for k, v in _ITEM_BLANK.items()}
+    d.update(kw)
+    d["flags"] = [f for f in FLAG_ORDER if f in set(d["flags"])]
+    return d
+
+
+def _source_class(source: str) -> str:
+    """The layer a resolved value came from, without its detail (`ancestor
+    areas/x` -> `ancestor`, `brain.toml quiet.ordinary` -> `brain.toml`)."""
+    return source.split(" ", 1)[0]
+
+
+def _is_sensitive(page: Page) -> bool:
+    return bool(set(page.fields.get("tags") or []) & set(SENSITIVE_TAGS))
+
+
+def _page_item(p: Page, ctx: dict, flags=(), **kw) -> dict:
+    """The day item for a page: its identity, the figures that rank it (quiet
+    days and threshold) and the flags every section shares."""
+    f = p.fields
+    flagset = set(flags)
+    att, status = f.get("attention"), f.get("status")
+    if att in ("focus", "tracking"):
+        flagset.add(att)
+    if status == "blocked":
+        flagset.add("blocked")
+    sens = _is_sensitive(p)
+    if sens:
+        flagset.add("sensitive")
+    r = rel(p.path)
+    if r in ctx["over_pages"]:
+        flagset.add("over_limit")
+    fields = {
+        "type": "review" if has_tag(p, PERF_REVIEW_TAG) else "page",
+        "id": r, "path": r, "title": f.get("title") or p.slug,
+        "kind": f.get("kind"), "status": status, "attention": att,
+        "next": f.get("next") or None, "sensitive": sens, "flags": list(flagset),
+    }
+    if is_live_work(p) and f.get("kind") != "goal":
+        thr = ctx["thresholds"].get(r)
+        fields["quiet_days"] = _activity_days(p, ctx["activity"])
+        if thr is not None:
+            fields["quiet_threshold"] = thr.value
+            fields["threshold_source"] = _source_class(thr.source)
+    fields.update(kw)
+    return _item(**fields)
+
+
+def _valid_due(p: Page) -> str | None:
+    """The page's `due` as an ISO date string, or None when unset or invalid."""
+    due = p.fields.get("due")
+    return str(due) if due and is_valid_date(str(due)) else None
+
+
+def _days_until(date: str | None) -> int | None:
+    return None if date is None else (datetime.date.fromisoformat(date) - _today()).days
+
+
+def _due_state(date: str, lead: int, window: int) -> dict | None:
+    """How a dated item stands today: `days_until` and its flags, or None when
+    it is neither overdue nor inside the listing. The listing reaches as far as
+    the longer of the window and the lead; a lead of 0 never pushes."""
+    days = (datetime.date.fromisoformat(date) - _today()).days
+    if days < 0:
+        return {"days_until": days, "flags": ["overdue"]}
+    if days > max(window, lead):
+        return None
+    flags = []
+    if days == 0:
+        flags.append("due_today")
+    if lead > 0 and days <= lead:
+        flags.append("in_lead")
+    if days <= window:
+        flags.append("in_window")
+    return {"days_until": days, "flags": flags}
+
+
+def _date_items(pages: list, tasks: list, cfg: Config, index: _RefIndex, ctx: dict) -> list:
+    """Every dated item still open — a page's `due`, an unticked dated milestone
+    and a task's `due` — as day items carrying their due state, soonest first.
+    One pass, so `day`, `q` and the tokens agree on what is overdue."""
+    window = cfg["due.window_days"]
+    out = []
+
+    def add(item, date, lead, planned=False):
+        st = _due_state(date, lead, window)
+        if st is None:
+            return
+        flags = set(item["flags"]) | set(st["flags"])
+        if planned and "overdue" in flags:
+            flags.add("planned_past")
+        item.update(date=date, days_until=st["days_until"], flags=[f for f in FLAG_ORDER if f in flags])
+        item["_lead"] = lead
+        out.append(item)
+
+    for p in pages:
+        f = p.fields
+        if f.get("status") in ("done", "archived"):
+            continue
+        lead = None
+        due = f.get("due")
+        if due and is_valid_date(str(due)):
+            lead = _resolve_field(p, "lead_days", cfg, index).value
+            add(_page_item(p, ctx), str(due), lead, f.get("status") == "planned")
+        for date, text in _dated_milestones(p):
+            if lead is None:
+                lead = _resolve_field(p, "lead_days", cfg, index).value
+            item = _page_item(p, ctx, type="milestone", id=_milestone_id(rel(p.path), date, text),
+                              title=text, next=None, quiet_days=None, quiet_threshold=None,
+                              threshold_source=None)
+            add(item, date, lead, f.get("status") == "planned")
+    for t in tasks:
+        due = _task_date(t.get("due"))
+        if due:
+            add(ctx["task_item"](t), due, cfg["due.lead_days"])
+    out.sort(key=lambda i: (i["date"], i["id"]))
+    return out
+
+
+def _limit_groups(pages: list, cfg: Config) -> list:
+    """(key, max, [paths]) for each limit group: the pages its selectors count,
+    a page counting in every group that selects it."""
+    out = []
+    for key in LIMIT_GROUPS:
+        kinds = cfg[f"limits.{key}.kinds"]
+        statuses = cfg[f"limits.{key}.statuses"]
+        attentions = cfg[f"limits.{key}.attentions"]
+        owner = cfg[f"limits.{key}.owner"]
+        items = []
+        for p in pages:
+            f = p.fields
+            if f.get("kind") not in kinds or f.get("status") not in statuses:
+                continue
+            if (f.get("attention") or "none") not in attentions:
+                continue
+            mine = (f.get("owner") or "me") == "me"
+            if (owner == "me" and not mine) or (owner == "other" and mine):
+                continue
+            items.append(rel(p.path))
+        out.append((key, cfg[f"limits.{key}.max"], sorted(items)))
+    return out
+
+
+def _person_tags(pages: list) -> dict:
+    """{dstask tag: [person slugs]} from person pages (the tag is their
+    `dstask_tag`, else the filename stem) and series (their tag stands for the
+    people they are `with`)."""
+    out: dict = {}
+    for p in pages:
+        if has_tag(p, PERSON_TAG):
+            out.setdefault(str(p.fields.get("dstask_tag") or p.slug), []).append(p.slug)
+        elif has_tag(p, SERIES_TAG):
+            who = [_ref_target(r).rsplit("/", 1)[-1] for r in _ref_values(p.fields.get("with"))]
+            out.setdefault(str(p.fields.get("dstask_tag") or p.slug), []).extend(who)
+    return out
+
+
+def _owed_threshold(people: list, persons: dict, cfg: Config, index: _RefIndex) -> int:
+    """Days an owed task may age before it alerts: the smallest non-zero
+    `owed_alert_days` among its people (a person without one takes the store's),
+    else the store's. 0 = never."""
+    store = cfg["tasks.owed_alert_days"]
+    values = []
+    for slug in people:
+        page = persons.get(slug)
+        values.append(_resolve_field(page, "owed_alert_days", cfg, index).value
+                      if page is not None else store)
+    nonzero = [v for v in values if v > 0]
+    if nonzero:
+        return min(nonzero)
+    return 0 if values else store
+
+
+def _task_age(t: dict) -> int | None:
+    created = _task_date(t.get("created"))
+    return None if created is None else days_since(created)
+
+
+def _balance(ctx: dict, cfg: Config, counted: list, quiet_paths: set, owed_alert: list) -> dict:
+    """The depth line (design M4): non-empty when a counted page had activity in
+    the last `quiet.focus` days and another counted page is quiet or an owed task
+    is past its alert. Empty with the clock degraded or `quiet.focus = 0`."""
+    empty = {"deep_on": [], "others_quiet": 0, "owed_alert": 0, "line": None}
+    window = cfg["quiet.focus"]
+    act = ctx["activity"]
+    if act.state != "ok" or window == 0:
+        return empty
+    deep, ages = [], []
+    for p in counted:
+        d = _activity_days(p, act)
+        if d is not None and d <= window:
+            deep.append(p)
+            ages.append(d)
+    others = len([p for p in counted if rel(p.path) in quiet_paths and p not in deep])
+    if not deep or not (others or owed_alert):
+        return empty
+    when = "today" if min(ages) == 0 else f"{min(ages)}d ago"
+    line = f"deep on {', '.join(p.slug for p in deep)} (active {when})"
+    if others:
+        line += f" · {others} other counted page{'s' if others != 1 else ''} quiet"
+    if owed_alert:
+        line += f" · {len(owed_alert)} owed past {min(t['threshold'] for t in owed_alert)}d"
+    return {"deep_on": [rel(p.path) for p in deep], "others_quiet": others,
+            "owed_alert": len(owed_alert), "line": line}
+
+
+def _pick(candidates: list, cfg: Config) -> tuple:
+    """The pick list from ranked candidates [(reason, sort key, item)]: each item
+    once at its best reason; `day.pick_max` places, `day.focus_reserve` of them
+    kept for focus work (capped by how many focus items there are). Returns
+    (pick, more) where `more` counts what did not fit, by reason."""
+    seen, ranked = set(), []
+    for reason, key, item in sorted(candidates, key=lambda c: (REASONS.index(c[0]), c[1], c[2]["id"])):
+        if item["id"] in seen:
+            continue
+        seen.add(item["id"])
+        ranked.append((reason, item))
+    pick_max, reserve = cfg["day.pick_max"], cfg["day.focus_reserve"]
+    focus = [c for c in ranked if c[0] == "focus"]
+    reserved = {id(c[1]) for c in focus[:min(reserve, len(focus))]}
+    room = pick_max - len(reserved)
+    chosen = set(reserved)
+    for reason, item in ranked:
+        if len(chosen) - len(reserved) >= room:
+            break
+        chosen.add(id(item))
+    pick = [{"rank": 0, "reason": r, "item": i} for r, i in ranked if id(i) in chosen]
+    for n, entry in enumerate(pick, 1):
+        entry["rank"] = n
+    more = {r: 0 for r in REASONS}
+    for r, i in ranked:
+        if id(i) not in chosen:
+            more[r] += 1
+    return pick, more
+
+
+def _has_store() -> bool:
+    d = brain_dir()
+    try:
+        return d.is_dir() and any(d.iterdir())
+    except OSError:
+        return False
+
+
+def _git_source() -> dict:
+    d = brain_dir()
+    if not (d / ".git").exists():
+        return {"state": "off", "detail": "not a git repository"}
+    r = _run(["git", "-C", str(d), "rev-parse", "--git-dir"], 5)
+    if r.state != "ok":
+        return {"state": "unavailable", "detail": r.detail or "git failed"}
+    return {"state": "ok", "detail": None}
+
+
+def _fetched_at() -> str | None:
+    """When the store last fetched, from FETCH_HEAD's mtime (local time with its
+    offset), or None if it never has."""
+    try:
+        mt = (brain_dir() / ".git" / "FETCH_HEAD").stat().st_mtime
+    except OSError:
+        return None
+    return datetime.datetime.fromtimestamp(mt).astimezone().isoformat(timespec="seconds")
+
+
+def _remote_source(remote: dict | None, git_ok: bool) -> dict:
+    off = {"state": "off", "detail": None, "fetched_at": None, "behind": None, "ahead": None}
+    if not git_ok or remote is None:
+        return off
+    fetched = _fetched_at()
+    return {"state": "ok" if fetched else "stale", "detail": None, "fetched_at": fetched,
+            "behind": remote["behind"], "ahead": remote["ahead"]}
+
+
+def _token(key: str, count: int, detail: str, line: str | None = None) -> dict:
+    cls, remedy = TOKEN_TABLE[key]
+    return {"key": key, "class": cls, "count": count, "detail": detail, "remedy": remedy,
+            "line": line or detail}
+
+
+def _empty_state(cfg: Config) -> dict:
+    """The document of a machine with no store: every source off, nothing to say."""
+    off = {"state": "off", "detail": "no store"}
+    return {
+        "store": None, "config": {"ok": True, "errors": []}, "tokens": [], "limits": [],
+        "sources": {"dstask": dict(off), "git": dict(off),
+                    "clock": {"state": "off", "kind": None, "detail": "no store"},
+                    "encryption": dict(off),
+                    "remote": {"state": "off", "detail": "no store", "fetched_at": None,
+                               "behind": None, "ahead": None}},
+        "summary": {"overdue": 0, "owed": 0, "owed_alert": 0, "due_lead": 0, "due_soon": 0,
+                    "meetings_today": 0, "quiet": 0, "waiting": 0, "blocked": 0,
+                    "unscheduled": 0, "sensitive": 0, "over_limits": [], "first_pick": None,
+                    "more": {r: 0 for r in REASONS},
+                    "balance": {"deep_on": [], "others_quiet": 0, "owed_alert": 0, "line": None},
+                    "line": "no brain store"},
+        "pick": [],
+        "sections": {k: [] for k in ("overdue", "owed", "due_soon", "meetings", "prepare",
+                                      "in_flight", "quiet", "waiting", "blocked", "horizon",
+                                      "unscheduled")},
+        "pages": [],
+    }
+
+
+def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = None,
+           no_dstask: bool = False, config_unavailable: str | None = None) -> dict:
+    """Everything `day`, `health` and the hook report, in one pass: the store
+    tokens (as v19's `health` found them), the workload (dated items, owed and
+    waiting tasks, quiet and stalled work, limits), the sources it read, and the
+    ranked pick list. Nothing is written; `fetch` is the only network access and
+    only `health` asks for it."""
+    if not _has_store():
+        return _empty_state(cfg)
+    tokens: list = []
+    sv = store_version()
+    if sv != TEMPLATE_VERSION:
+        seen = "unstamped" if sv is None else f"v{sv}"
+        tokens.append(_token("version_drift",
+                             1, f"store {seen} < cli v{TEMPLATE_VERSION} — run brain sync"))
+    has_git = (brain_dir() / ".git").is_dir()
+    if has_git and _hooks_problems():
+        tokens.append(_token("hooks", 1, "commit gate not installed — run brain hooks --install"))
+    errors = [str(e) for e in list(cfg.errors) + list(cfg.local_errors)]
+    if config_unavailable:
+        tokens.append(_token("config", 1, f"{config_unavailable} — run brain check"))
+        errors = [config_unavailable]
+    elif errors:
+        which = BRAIN_TOML if cfg.errors else "local.toml"
+        tokens.append(_token("config", len(errors),
+                             f"{which} invalid ({len(errors)} error(s)) — run brain config --check"))
+
+    d = _collect(stale_flag, cfg)
+    pages, act = d["pages"], d["activity"]
+    index = _RefIndex(pages)
+    live = [p for p in pages if is_live_work(p)]
+    groups = _limit_groups(pages, cfg)
+    over_pages = {r for key, mx, items in groups if mx > 0 and len(items) > mx for r in items}
+    ctx = {"thresholds": d["thresholds"], "activity": act, "over_pages": over_pages}
+
+    # -- dstask: open tasks, owed and waiting ---------------------------------
+    read = _dstask_read(cfg, skip=no_dstask)
+    owed_tag, waiting_tag = cfg["tasks.owed_tag"], cfg["tasks.waiting_tag"]
+    tag_map = _person_tags(pages)
+    persons = {p.slug: p for p in pages if has_tag(p, PERSON_TAG)}
+
+    def task_item(t, owed=False):
+        tags = [str(x) for x in (t.get("tags") or [])]
+        people = sorted({s for tag in tags for s in tag_map.get(tag, ())})
+        age = _task_age(t)
+        item = _item(type="task", id=f"dstask:{t.get('uuid')}", title=t.get("summary") or "",
+                     status=t.get("status"), people=people, age_days=age,
+                     task={"uuid": t.get("uuid"), "id": t.get("id"), "tags": tags,
+                           "project": t.get("project") or "", "priority": t.get("priority") or ""})
+        return item
+
+    ctx["task_item"] = task_item
+    owed, waiting, unmatched = [], [], []
+    for t in read.tasks:
+        tags = [str(x) for x in (t.get("tags") or [])]
+        is_owed = bool(owed_tag) and owed_tag in tags
+        is_waiting = bool(waiting_tag) and waiting_tag in tags
+        if not (is_owed or is_waiting):
+            continue
+        item = task_item(t)
+        if not item["people"]:
+            unmatched.append(item)
+        if is_waiting:
+            waiting.append(item)
+        if is_owed:
+            thr = _owed_threshold(item["people"], persons, cfg, index)
+            item["task_threshold"] = thr
+            age = item["age_days"]
+            if thr > 0 and age is not None and age > thr:
+                item["flags"] = [f for f in FLAG_ORDER if f in set(item["flags"]) | {"owed_alert"}]
+            owed.append(item)
+    owed.sort(key=lambda i: (-(i["age_days"] or 0), i["id"]))
+    waiting.sort(key=lambda i: (-(i["age_days"] or 0), i["id"]))
+    owed_alert = [dict(threshold=i["task_threshold"], age=i["age_days"]) for i in owed
+                  if "owed_alert" in i["flags"]]
+    for i in owed:
+        i.pop("task_threshold", None)
+
+    # -- dated items ------------------------------------------------------------
+    dated = _date_items(pages, read.tasks, cfg, index, ctx)
+    overdue = [i for i in dated if "overdue" in i["flags"]]
+    due_soon = [i for i in dated if "overdue" not in i["flags"]]
+    in_lead = [i for i in due_soon if "in_lead" in i["flags"]]
+    for i in dated:
+        i.pop("_lead", None)
+
+    # -- quiet and goals --------------------------------------------------------
+    quiet_pages = [p for p, q in d["quiet"]]
+    quiet_items = [_page_item(p, ctx, flags=["over_threshold"]) for p in quiet_pages]
+    quiet_items.sort(key=lambda i: (-(i["quiet_days"] or 0), i["id"]))
+    goal_items = []
+    for g in d["goals"]:
+        flags = (["stalled"] if g["stalled"] else []) + (["orphaned"] if g["orphaned"] else [])
+        if flags:
+            goal_items.append(_page_item(g["page"], ctx, flags=flags,
+                                         quiet_days=g["quiet"]))
+    goal_items.sort(key=lambda i: i["id"])
+
+    # -- in flight, blocked, unscheduled, horizon ---------------------------------
+    by_path = {rel(p.path): p for p in pages}
+    flight_paths = set()
+    for key, mx, items in groups:
+        if key != "tracking" or (mx > 0 and len(items) > mx):
+            flight_paths.update(items)
+    in_flight = [_page_item(by_path[r], ctx) for r in sorted(flight_paths)]
+    in_flight.sort(key=lambda i: (not (i["attention"] == "focus" and i["next"]), i["id"]))
+    blocked = [_page_item(p, ctx) for p in sorted(pages, key=lambda p: rel(p.path))
+               if p.fields.get("status") == "blocked"]
+    unscheduled = [
+        _page_item(p, ctx, flags=["unscheduled"]) for p in sorted(pages, key=lambda p: rel(p.path))
+        if p.fields.get("kind") in WORK_KINDS and p.fields.get("status") == "planned"
+        and not (p.fields.get("due") and is_valid_date(str(p.fields["due"])))
+        and not _dated_milestones(p)]
+    horizon = []
+    for p in pages:
+        if p.fields.get("kind") != "goal" or p.fields.get("status") not in LIVE_STATUSES \
+                or _horizon_of(p) == "quarter":
+            continue
+        due = _valid_due(p)
+        upcoming = sorted(_dated_milestones(p))
+        horizon.append(_page_item(
+            p, ctx, date=due, days_until=_days_until(due),
+            next_milestone=({"date": upcoming[0][0], "text": upcoming[0][1]} if upcoming else None)))
+    horizon.sort(key=lambda i: (i["date"] or "9999-99-99", i["id"]))
+
+    # -- tokens from the workload --------------------------------------------------
+    stale_note = f" >{stale_flag}d" if stale_flag is not None else ""
+    if overdue:
+        tokens.append(_token("overdue", len(overdue), f"{len(overdue)} overdue"))
+    if quiet_pages:
+        tokens.append(_token("quiet", len(quiet_pages), f"{len(quiet_pages)} gone quiet{stale_note}",
+                             f"{len(quiet_pages)} quiet"))
+    stalled = sum(1 for g in d["goals"] if g["stalled"])
+    orphaned = sum(1 for g in d["goals"] if g["orphaned"])
+    if stalled or orphaned:
+        parts = [f"{stalled} goal(s) stalled"] if stalled else []
+        if orphaned:
+            parts.append(f"{orphaned} orphaned" if stalled else f"{orphaned} goal(s) orphaned")
+        tokens.append(_token("goals", stalled + orphaned, ", ".join(parts)))
+    if d["unverified"]:
+        tokens.append(_token("unverified", len(d["unverified"]),
+                             f"{len(d['unverified'])} never verified"))
+    if owed_alert:
+        oldest = max(a["age"] for a in owed_alert)
+        tokens.append(_token(
+            "owed", len(owed_alert), f"{len(owed_alert)} owed, oldest {oldest}d",
+            f"{len(owed_alert)} owed past {min(a['threshold'] for a in owed_alert)}d"))
+    if in_lead:
+        tokens.append(_token("due_soon", len(in_lead), f"{len(in_lead)} due soon"))
+    over = [(key, len(items), mx) for key, mx, items in groups if mx > 0 and len(items) > mx]
+    if over:
+        tokens.append(_token("limit", len(over), ", ".join(f"{k} {n}>{m}" for k, n, m in over),
+                             " · ".join(f"{k} {n}/{m}" for k, n, m in over)))
+
+    pending, oldest_in = _inbox_count(), _inbox_oldest_days()
+    # An undated pending line (hand-added, not via `capture`) can't age-gate —
+    # flag it rather than letting it hide behind the missing timestamp.
+    if pending and (oldest_in is None or oldest_in >= HEALTH_INBOX_AGE_DAYS):
+        age = f"oldest {oldest_in}d" if oldest_in is not None else "age unknown"
+        tokens.append(_token("inbox", pending, f"inbox {pending} pending ({age})"))
+    dates = _log_dates()
+    last_log = days_since(dates[0]) if dates else None
+    if last_log is not None and last_log > HEALTH_LOG_QUIET_DAYS:
+        tokens.append(_token("log_quiet", 1, f"last log entry {last_log}d ago"))
+    try:
+        loglines = (brain_dir() / "log.md").read_text(encoding="utf-8").splitlines()
+    except (FileNotFoundError, UnicodeDecodeError, OSError):
+        loglines = []
+    if len(loglines) > LOG_MAX_LINES:
+        _, log_groups, _ = _log_entry_groups(loglines)
+        # Only nag when rotate-log can actually act (it keeps a floor of ~20
+        # entries) — otherwise the flag would loop forever with a no-op remedy.
+        if len(log_groups) > 20:
+            tokens.append(_token("log_size", 1,
+                                 f"log.md {len(loglines)} lines — run brain rotate-log"))
+    # Fresh captures get a week to be digested, like the inbox gets three days:
+    # the flag is for material that is being re-read raw, not for today's paste.
+    old_raw = [r for r, _, age in d["undigested"] if age is None or age > HEALTH_DIGEST_AGE_DAYS]
+    if old_raw:
+        tokens.append(_token("undigested", len(old_raw),
+                             f"{len(old_raw)} heavy raw file(s) undigested (see brain review)"))
+    if d["digest_drift"]:
+        tokens.append(_token("digest_drift", len(d["digest_drift"]),
+                             f"{len(d['digest_drift'])} digest source(s) changed — run brain check"))
+    if d["unreadable"]:
+        tokens.append(_token("unreadable", len(d["unreadable"]),
+                             f"{len(d['unreadable'])} unreadable page(s): "
+                             + ", ".join(d["unreadable"][:3])))
+    # The gate blocks NEW broken links at commit time; this catches the ones
+    # that predate the gate, or slipped in past a --no-verify it can't stop.
+    lerrs, _ = _link_lint()
+    if lerrs:
+        tokens.append(_token("links", len(lerrs), f"{len(lerrs)} broken link(s) — run brain links"))
+    now_fault = _now_health()
+    if now_fault:
+        tokens.append(_token("now_rot", 1, now_fault))
+
+    git = _git_source()
+    remote = _remote_state(fetch=fetch) if git["state"] == "ok" else None
+    if remote:
+        if remote["behind"]:
+            tokens.append(_token("behind", remote["behind"],
+                                 f"{remote['behind']} commit(s) behind remote — "
+                                 f"git -C ~/brain pull --rebase before writing"))
+        if remote["ahead"]:
+            tokens.append(_token("ahead", remote["ahead"], f"{remote['ahead']} unpushed commit(s)"))
+
+    tagged = bool(owed_tag or waiting_tag)
+    if tagged and read.state in ("unavailable", "absent"):
+        tokens.append(_token("dstask", 1, f"dstask {read.state}: {read.detail}"))
+    if unmatched:
+        tokens.append(_token(
+            "dstask_unmatched", len(unmatched),
+            f"{len(unmatched)} open task(s) carry no person tag: "
+            + ", ".join(i["title"] for i in unmatched[:3])))
+    if act.state == "degraded":
+        tokens.append(_token("clock", 1, f"activity clock degraded ({act.detail})"))
+    tokens.sort(key=lambda t: TOKEN_ORDER[t["key"]])
+
+    sources = {
+        "dstask": {"state": read.state, "detail": read.detail},
+        "git": git,
+        "clock": {"state": act.state, "kind": "activity", "detail": act.detail},
+        "encryption": {"state": "off", "detail": None},
+        "remote": _remote_source(remote, git["state"] == "ok"),
+    }
+
+    # -- limits, summary, pick ----------------------------------------------------
+    limits = [{"key": key, "count": len(items), "max": mx, "over": len(items) > mx,
+               "items": items} for key, mx, items in groups if mx > 0]
+    counted = [by_path[r] for r in sorted({r for _, _, items in groups for r in items})]
+    sections = {
+        "overdue": overdue, "owed": owed, "due_soon": due_soon, "meetings": [], "prepare": [],
+        "in_flight": in_flight, "quiet": quiet_items + goal_items, "waiting": waiting,
+        "blocked": blocked, "horizon": horizon, "unscheduled": unscheduled,
+    }
+    candidates = [("overdue", i["date"], i) for i in overdue]
+    candidates += [("owed_alert", -(i["age_days"] or 0), i) for i in owed if "owed_alert" in i["flags"]]
+    candidates += [("due_lead", i["date"], i) for i in in_lead]
+    # Focus picks rank by due date (undated last), then id (§D6 rank 5).
+    for p in live:
+        if p.fields.get("attention") == "focus" and p.fields.get("next"):
+            due = _valid_due(p)
+            item = _page_item(p, ctx, date=due, days_until=_days_until(due))
+            candidates.append(("focus", due or "9999-99-99", item))
+    candidates += [("owed", -(i["age_days"] or 0), i) for i in owed if "owed_alert" not in i["flags"]]
+    candidates += [("due_soon", i["date"], i) for i in due_soon if "in_lead" not in i["flags"]]
+    candidates += [("quiet", -(i["quiet_days"] or 0), i) for i in quiet_items]
+    pick, more = _pick(candidates, cfg)
+
+    seen_sensitive = {i["id"] for sec in sections.values() for i in sec if i["sensitive"]}
+    summary = {
+        "overdue": len(overdue), "owed": len(owed), "owed_alert": len(owed_alert),
+        "due_lead": len(in_lead), "due_soon": len(due_soon), "meetings_today": 0,
+        "quiet": len(quiet_pages), "waiting": len(waiting), "blocked": len(blocked),
+        "unscheduled": len(unscheduled), "sensitive": len(seen_sensitive),
+        "over_limits": [k for k, _, _ in over], "first_pick": pick[0]["item"]["id"] if pick else None,
+        "more": more,
+        "balance": _balance(ctx, cfg, counted, {rel(p.path) for p in quiet_pages}, owed_alert),
+    }
+    summary["line"] = _summary_line(summary, limits, pick)
+    return {
+        "store": {"path": str(brain_dir()), "version": sv, "cli_version": TEMPLATE_VERSION},
+        "config": {"ok": not errors, "errors": errors},
+        "tokens": tokens, "limits": limits, "sources": sources, "summary": summary,
+        "pick": pick, "sections": sections, "pages": pages,
+        # Internal, for `review`: the page pass and the dstask read behind the
+        # sections, so the briefing reads the same state (never in a document).
+        "collect": d, "dstask": read,
+    }
+
+
+def _limit_segments(limits: list) -> list:
+    return [f"{g['key']} {g['count']}/{g['max']}" + (" ⚠" if g["over"] else "") for g in limits]
+
+
+def _summary_line(s: dict, limits: list, pick: list) -> str:
+    """The ready-made prompt line. It names no sensitive item, only counts."""
+    segs = _limit_segments(limits)
+    if s["overdue"]:
+        segs.append(f"{s['overdue']} overdue")
+    if s["owed"]:
+        segs.append(f"{s['owed']} owed" + (" ⚠" if s["owed_alert"] else ""))
+    if s["due_lead"]:
+        segs.append(f"{s['due_lead']} due soon")
+    if s["meetings_today"]:
+        segs.append(f"{s['meetings_today']} meeting{'s' if s['meetings_today'] != 1 else ''} today")
+    if s["quiet"]:
+        segs.append(f"{s['quiet']} quiet")
+    first = pick[0]["item"] if pick else None
+    if first and first["next"] and not first["sensitive"]:
+        segs.append(f"next: {first['next']}")
+    return " · ".join(segs) if segs else "nothing pending"
 
 
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -3933,26 +4923,84 @@ def _fmt_goal(g: dict, width: int) -> str:
     return "\n".join(lines)
 
 
+def _horizon_days(p: Page) -> int | None:
+    due = str(p.fields.get("due") or "")
+    return (datetime.date.fromisoformat(due) - _today()).days if is_valid_date(due) else None
+
+
+def _horizon_json(p: Page, next_milestone: dict | None = None) -> dict:
+    ms = _milestones(p)
+    return dict(page_json(p), horizon=_horizon_of(p), days_until=_horizon_days(p),
+                milestones=None if ms is None else {"done": ms[0], "total": ms[1]},
+                next_milestone=next_milestone)
+
+
+def _fmt_horizon(p: Page, width: int, next_milestone: dict | None = None) -> str:
+    f = p.fields
+    bits = f"{page_ref(p):{width}} {f.get('status',''):8} · {_horizon_of(p)}"
+    if f.get("due"):
+        d = _horizon_days(p)
+        bits += f" · due {f['due']}" + (f" ({d}d)" if d is not None else "")
+    ms = _milestones(p)
+    if ms:
+        bits += f" · milestones {ms[0]}/{ms[1]}"
+    if next_milestone:
+        bits += f" · next milestone {next_milestone['date']} — {next_milestone['text']}"
+    line = bits
+    if f.get("next"):
+        line += f"\n{' ' * 4}→ {f['next']}"
+    return line
+
+
+_PAGE_JSON_BLANK = dict.fromkeys(("ref", "slug", "title", "kind", "status", "attention",
+                                   "progress", "next", "due", "updated", "verified", "summary"))
+
+
+def _review_dated_json(item: dict, by_path: dict) -> dict:
+    """An overdue day item in review's JSON: the page's v19 keys (for a milestone,
+    its page's; none for a task) with the item's type, id, title and date."""
+    page = by_path.get(item["path"]) if item["path"] else None
+    out = page_json(page) if page is not None else dict(_PAGE_JSON_BLANK)
+    out.update(type=item["type"], id=item["id"], date=item["date"],
+               days_until=item["days_until"])
+    if item["type"] in ("milestone", "task"):
+        out["title"] = out["summary"] = item["title"]
+    if item["type"] == "task":
+        out["task"] = item["task"]
+    return out
+
+
 def cmd_review(args) -> int:
     if args.since is not None:
         return _review_window(args)
-    d = _collect(args.stale, _config_or_defaults())
+    cfg = _config_or_defaults()
+    # The same state `day` and `health` read (§D6): overdue covers pages, dated
+    # milestones and task due dates, and dstask is read once with its state.
+    S = _state(cfg, _today(), fetch=False, stale_flag=args.stale)
+    d = S.get("collect") or _collect(args.stale, cfg)     # no store: an empty pass
+    by_path = {rel(p.path): p for p in d["pages"]}
+    horizon = [(by_path[i["path"]], i["next_milestone"]) for i in S["sections"]["horizon"]]
+    overdue = S["sections"]["overdue"]
+    dsrc = S["sources"]["dstask"]
+    tasks = S["dstask"].tasks if "dstask" in S else []
     if args.json:
         import json
         print(json.dumps({
             "date": today(),
             "focus_pointer": d["focus_pointer"],
             "goals": [_goal_json(g) for g in d["goals"]],
+            "horizon": [_horizon_json(p, nm) for p, nm in horizon],
             **{k: [page_json(p) for p in d[k]]
-               for k in ("focus", "working", "tracking", "blocked", "overdue",
-                         "unverified")},
+               for k in ("focus", "working", "tracking", "blocked", "unverified")},
+            "overdue": [_review_dated_json(i, by_path) for i in overdue],
             "quiet": [dict(page_json(p), quiet_days=n) for p, n in d["quiet"]],
             "oversized": [dict(page_json(p), lines=n) for p, n in d["oversized"]],
             "unreadable": d["unreadable"],
             "undigested": [{"path": r, "kib": k, "age_days": a}
                            for r, k, a in d["undigested"]],
             "digest_drift": [page_json(p) for p in d["digest_drift"]],
-            "dstask_open": len(_dstask_open()),
+            "dstask_open": len(tasks),
+            "dstask": {"state": dsrc["state"], "detail": dsrc["detail"]},
             "inbox_pending": _inbox_count(),
         }, indent=2))
         return 0
@@ -3967,15 +5015,21 @@ def cmd_review(args) -> int:
         out += ["", f"Goals ({len(d['goals'])})"]
         out += [f"  {_fmt_goal(g, w)}" for g in d["goals"]]
 
+    if horizon:
+        out += ["", f"Horizon ({len(horizon)})"]
+        out += [f"  {_fmt_horizon(p, w, nm)}" for p, nm in horizon]
+
     for title, key in (("Focus", "focus"), ("Working", "working"),
                        ("Tracking", "tracking")):
         if d[key]:
             out += ["", f"{title} ({len(d[key])})"]
             out += [f"  {_fmt(p, w)}" for p in d[key]]
 
-    for title, key in (("Blocked", "blocked"), ("Overdue", "overdue")):
-        out += ["", f"{title} ({len(d[key])})"]
-        out += [f"  {_fmt(p, w)}" for p in d[key]] or ["  (none)"]
+    out += ["", f"Blocked ({len(d['blocked'])})"]
+    out += [f"  {_fmt(p, w)}" for p in d["blocked"]] or ["  (none)"]
+    out += ["", f"Overdue ({len(overdue)})"]
+    out += [f"  {_fmt(by_path[i['path']], w)}" if i["type"] in ("page", "review")
+            else f"  {_item_line(i)}" for i in overdue] or ["  (none)"]
 
     over = f" > {args.stale}d" if args.stale is not None else ""
     out += ["", f"Gone quiet{over} ({len(d['quiet'])})"]
@@ -4010,7 +5064,8 @@ def cmd_review(args) -> int:
     if recent:
         out += ["", f"Log (last {len(recent)})"] + [f"  {ln[2:]}" for ln in recent]
 
-    tasks = _dstask_open()
+    if dsrc["state"] not in ("ok", "off"):
+        out += ["", f"dstask {dsrc['state']}" + (f": {dsrc['detail']}" if dsrc["detail"] else "")]
     if tasks:
         out += ["", f"dstask ({len(tasks)} open)"]
         out += [f"  {t.get('id'):>3}  {'+' + ' +'.join(t.get('tags') or []):16} "
@@ -4259,7 +5314,8 @@ def cmd_rotate_log(args) -> int:
 
 
 # --------------------------------------------------------------------------
-# health — one line of store vitals, built to be surfaced ambiently
+# health — store vitals and a workload summary, built to be surfaced ambiently
+# (one line per store token, plus one Workload line under --hook)
 #
 # Everything here is a pull-only signal somewhere else (review, check, the
 # version note); health exists because none of those are seen unless someone
@@ -4324,122 +5380,254 @@ def _remote_state(fetch: bool) -> dict | None:
         return None
 
 
-def cmd_health(args) -> int:
-    if not brain_dir().is_dir():
-        return 0  # no store on this machine — never nag, never fail
-
-    issues = []  # (key, one human-readable segment)
-
-    sv = store_version()
-    if sv != TEMPLATE_VERSION:
-        seen = "unstamped" if sv is None else f"v{sv}"
-        issues.append(("version_drift",
-                       f"store {seen} < cli v{TEMPLATE_VERSION} — run brain sync"))
-
-    if (brain_dir() / ".git").is_dir() and _hooks_problems():
-        issues.append(("hooks", "commit gate not installed — run brain hooks --install"))
-
-    # An invalid or unreadable config is itself a finding, and the run goes on
-    # with the built-in values: health never fails on the store's own mistakes.
+def _state_config() -> tuple:
+    """(config, why it is unavailable). An unreadable config file is itself a
+    finding and the run goes on with the built-in values: health and day never
+    fail on the store's own mistakes."""
     try:
-        cfg = _load_config()
+        return _load_config(), None
     except ConfigUnavailable as e:
-        cfg = _default_config()
-        issues.append(("config", f"{e} — run brain check"))
-    else:
-        if cfg.errors or cfg.local_errors:
-            which = BRAIN_TOML if cfg.errors else "local.toml"
-            issues.append(("config", f"{which} invalid ({len(cfg.errors + cfg.local_errors)} "
-                                     f"error(s)) — run brain config --check"))
-    d = _collect(args.stale, cfg)
-    if d["overdue"]:
-        issues.append(("overdue", f"{len(d['overdue'])} overdue"))
-    if d["quiet"]:
-        over = f" >{args.stale}d" if args.stale is not None else ""
-        issues.append(("quiet", f"{len(d['quiet'])} gone quiet{over}"))
-    if d["unverified"]:
-        issues.append(("unverified", f"{len(d['unverified'])} never verified"))
+        return _default_config(), str(e)
 
-    stalled = sum(1 for g in d["goals"] if g["stalled"])
-    orphaned = sum(1 for g in d["goals"] if g["orphaned"])
-    if stalled or orphaned:
-        parts = [f"{stalled} goal(s) stalled"] if stalled else []
-        if orphaned:
-            parts.append(f"{orphaned} orphaned" if stalled
-                         else f"{orphaned} goal(s) orphaned")
-        issues.append(("goals", ", ".join(parts)))
 
-    pending, oldest = _inbox_count(), _inbox_oldest_days()
-    # An undated pending line (hand-added, not via `capture`) can't age-gate —
-    # flag it rather than letting it hide behind the missing timestamp.
-    if pending and (oldest is None or oldest >= HEALTH_INBOX_AGE_DAYS):
-        age = f"oldest {oldest}d" if oldest is not None else "age unknown"
-        issues.append(("inbox", f"inbox {pending} pending ({age})"))
+def _public_token(t: dict) -> dict:
+    return {k: t[k] for k in ("key", "class", "count", "detail", "remedy")}
 
-    dates = _log_dates()
-    last_log = days_since(dates[0]) if dates else None
-    if last_log is not None and last_log > HEALTH_LOG_QUIET_DAYS:
-        issues.append(("log_quiet", f"last log entry {last_log}d ago"))
 
-    log = brain_dir() / "log.md"
+def _store_line(t: dict) -> str:
+    """One store token as a line: its detail, with the remedy when the detail
+    does not already carry one."""
+    return t["detail"] if " — " in t["detail"] else f"{t['detail']} — {t['remedy']}"
+
+
+def _workload_line(tokens: list) -> str | None:
+    segs = [t["line"] for t in tokens if t["class"] == "workload"]
+    return f"Workload: {' · '.join(segs)} — run brain day" if segs else None
+
+
+def _personal_pointer() -> str | None:
+    """The line telling a session where the owner's standing instructions are,
+    when PERSONAL.md says something the template's stub does not."""
+    path = brain_dir() / PERSONAL_FILE
     try:
-        loglines = log.read_text(encoding="utf-8").splitlines()
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
-        loglines = []
-    if len(loglines) > LOG_MAX_LINES:
-        _, groups, _ = _log_entry_groups(loglines)
-        # Only nag when rotate-log can actually act (it keeps a floor of ~20
-        # entries) — otherwise the flag would loop forever with a no-op remedy.
-        if len(groups) > 20:
-            issues.append(("log_size",
-                           f"log.md {len(loglines)} lines — run brain rotate-log"))
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    tdir = template_dir()
+    stub = _read_text_or_none(tdir / PERSONAL_FILE) if tdir else None
+    if not text.strip() or text == stub:
+        return None
+    return f"Brain owner's instructions: {path} — read before writing to the store"
 
-    # Fresh captures get a week to be digested, like the inbox gets three days:
-    # the flag is for material that is being re-read raw, not for today's paste.
-    old_raw = [r for r, _, age in d["undigested"]
-               if age is None or age > HEALTH_DIGEST_AGE_DAYS]
-    if old_raw:
-        issues.append(("undigested", f"{len(old_raw)} heavy raw file(s) undigested "
-                                     f"(see brain review)"))
-    if d["digest_drift"]:
-        issues.append(("digest_drift",
-                       f"{len(d['digest_drift'])} digest source(s) changed — run brain check"))
 
-    if d["unreadable"]:
-        issues.append(("unreadable",
-                       f"{len(d['unreadable'])} unreadable page(s): "
-                       + ", ".join(d["unreadable"][:3])))
+def _hook_text(tokens: list, pointer: bool = True) -> str:
+    """What a SessionStart hook prints: each store token as a line with its
+    remedy, then at most one Workload line (information the agent mentions only
+    when asked), then the PERSONAL.md pointer. Counts only for anything
+    sensitive: the tokens carry no names."""
+    lines = [_store_line(t) for t in tokens if t["class"] == "store"]
+    wl = _workload_line(tokens)
+    if wl:
+        lines.append(wl)
+    if pointer:
+        ptr = _personal_pointer()
+        if ptr:
+            lines.append(ptr)
+    return "\n".join(lines)
 
-    # The gate blocks NEW broken links at commit time; this catches the ones
-    # that predate the gate, or slipped in past a --no-verify it can't stop.
-    lerrs, _ = _link_lint()
-    if lerrs:
-        issues.append(("links", f"{len(lerrs)} broken link(s) — run brain links"))
 
-    now_fault = _now_health()
-    if now_fault:
-        issues.append(("now_rot", now_fault))
+def cmd_health(args) -> int:
+    try:
+        return _health(args)
+    except Exception as e:  # noqa: BLE001 — the contract: exit 2, nothing on stdout
+        print(f"brain health: internal error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
 
-    remote = _remote_state(fetch=not args.no_fetch)
-    if remote:
-        if remote["behind"]:
-            issues.append(("behind",
-                           f"{remote['behind']} commit(s) behind remote — "
-                           f"git -C ~/brain pull --rebase before writing"))
-        if remote["ahead"]:
-            issues.append(("ahead", f"{remote['ahead']} unpushed commit(s)"))
 
+def _health(args) -> int:
+    cfg, unavailable = _state_config()
+    S = _state(cfg, _today(), fetch=not args.no_fetch, stale_flag=args.stale,
+               config_unavailable=unavailable)
+    if S["store"] is None:
+        # no store on this machine — never nag, never fail
+        if args.json:
+            import json  # noqa: PLC0415
+            print(json.dumps({"schema": "brain.health/1", "date": today(), "ok": True,
+                              "tokens": [], "issues": [], "sources": S["sources"], "hook": ""},
+                             indent=2))
+        return 0
+    toks = [t for t in S["tokens"] if not args.cls or t["class"] == args.cls]
+    hook = _hook_text(toks, pointer=not args.cls)
     if args.json:
-        import json
+        import json  # noqa: PLC0415 — only the JSON paths pay the import
         print(json.dumps({
-            "date": today(), "ok": not issues,
-            "issues": [{"key": k, "detail": s} for k, s in issues],
+            "schema": "brain.health/1", "date": today(), "ok": not toks,
+            "tokens": [_public_token(t) for t in toks],
+            "issues": [{"key": t["key"], "detail": t["detail"]} for t in toks],
+            "sources": S["sources"], "hook": hook,
         }, indent=2))
-        return 1 if issues else 0
-    if issues:
-        print(" | ".join(s for _, s in issues))
-        return 1
-    return 0  # clean: print nothing, so ambient consumers stay silent
+    elif args.notify:
+        ordered = sorted(toks, key=lambda t: t["class"] != "workload")
+        if ordered:
+            print("\n".join(t["detail"] for t in ordered))
+    elif args.hook:
+        if hook:
+            print(hook)
+    else:
+        text = _hook_text(toks, pointer=False)
+        if text:
+            print(text)
+    return 1 if toks else 0  # clean: print nothing, so ambient consumers stay silent
+
+
+# --------------------------------------------------------------------------
+# day — the daily place to pick (design M4)
+# --------------------------------------------------------------------------
+
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _day_doc(S: dict) -> dict:
+    now = _now()
+    return {
+        "schema": "brain.day/1", "date": today(),
+        "generated_at": now.astimezone().isoformat(timespec="seconds"),
+        "store": S["store"], "config": S["config"], "sources": S["sources"],
+        "limits": S["limits"], "summary": S["summary"], "pick": S["pick"],
+        "sections": S["sections"], "tokens": [_public_token(t) for t in S["tokens"]],
+    }
+
+
+def _when(item: dict) -> str:
+    d = item["days_until"]
+    if d is None:
+        return ""
+    return "today" if d == 0 else (f"in {d}d" if d > 0 else f"{-d}d ago")
+
+
+def _item_line(item: dict, label: str | None = None) -> str:
+    bits = [item["title"]]
+    if item["type"] == "milestone":
+        bits[0] = f"{item['title']} (milestone of {item['path']})"
+    if item["type"] == "task" and item["people"]:
+        bits.append(", ".join(item["people"]))
+    if item["date"]:
+        bits.append(f"due {item['date']} ({_when(item)})")
+    if item["type"] == "task" and item["age_days"] is not None and not item["date"]:
+        bits.append(f"{item['age_days']}d old")
+    if item["quiet_days"] is not None and "over_threshold" in item["flags"]:
+        bits.append(f"quiet {item['quiet_days']}d > {item['quiet_threshold']}d")
+    for flag in ("stalled", "orphaned", "over_limit", "owed_alert"):
+        if flag in item["flags"]:
+            bits.append(flag.replace("_", " "))
+    nm = item["next_milestone"]
+    if nm:
+        bits.append(f"next milestone {nm['date']} — {nm['text']}")
+    line = " · ".join(bits)
+    if item["next"]:
+        line += f" → {item['next']}"
+    return f"{label:<11} {line}" if label else line
+
+
+def _sources_line(sources: dict) -> str | None:
+    parts = [f"{name} {s['state']}" + (f" ({s['detail']})" if s.get("detail") else "")
+             for name, s in sources.items()
+             if s["state"] not in ("ok", "off") or (s["state"] == "off" and s.get("detail"))]
+    return " · ".join(parts) or None
+
+
+_FULL_SECTIONS = (
+    ("overdue", "Overdue"), ("owed", "Owed"), ("due_soon", "Due soon"),
+    ("meetings", "Meetings"), ("prepare", "To prepare"), ("in_flight", "In flight"),
+    ("quiet", "Gone quiet"), ("waiting", "Waiting on others"), ("blocked", "Blocked"),
+    ("unscheduled", "Unscheduled"), ("horizon", "Horizon"),
+)
+
+
+def _counts_line(doc: dict, window: int) -> str | None:
+    """What the short view leaves out, counted (§D6): pick overflow, dated work
+    due within the window that is not in the pick, waiting with the oldest age,
+    blocked, and planned work with no date (which never goes quiet, §D5)."""
+    s, sec = doc["summary"], doc["sections"]
+    picked = {p["item"]["id"] for p in doc["pick"]}
+    segs = [f"{v} more {k.replace('_', ' ')}" for k, v in s["more"].items()
+            if v and k not in ("due_lead", "due_soon")]
+    due = [i for i in sec["due_soon"] if i["id"] not in picked]
+    if due:
+        # The listing reaches as far as the longer of the window and an item's
+        # lead (§D5), so the label names the reach actually counted.
+        reach = max([window] + [i["days_until"] for i in due if i["days_until"] is not None])
+        segs.append(f"{len(due)} due within {reach}d")
+    if sec["waiting"]:
+        oldest = max((i["age_days"] or 0) for i in sec["waiting"])
+        segs.append(f"{len(sec['waiting'])} waiting ({oldest}d)")
+    if sec["blocked"]:
+        segs.append(f"{len(sec['blocked'])} blocked")
+    if sec["unscheduled"]:
+        segs.append(f"{len(sec['unscheduled'])} unscheduled")
+    return "+ " + " · ".join(segs) if segs else None
+
+
+def _day_text(doc: dict, full: bool = False, window: int = 14) -> str:
+    if doc["store"] is None:
+        return doc["summary"]["line"]
+    s = doc["summary"]
+    d = datetime.date.fromisoformat(doc["date"])
+    version = doc["store"]["version"]
+    head = (f"brain day — {_WEEKDAYS[d.weekday()]} {doc['date']}"
+            f" · store {f'v{version}' if version is not None else 'unstamped'}"
+            f" · dstask {doc['sources']['dstask']['state']}")
+    fetched = doc["sources"]["remote"]["fetched_at"]
+    if fetched:
+        head += f" · fetched {fetched[11:16]}"
+    out = [head]
+    segs = _limit_segments(doc["limits"])
+    if segs:
+        out.append(" · ".join(segs))
+    if s["balance"]["line"]:
+        out.append(s["balance"]["line"])
+    out += ["", "Pick"]
+    if doc["pick"]:
+        out += [f"  {p['rank']}. " + _item_line(p["item"], p["reason"].replace("_", " "))
+                for p in doc["pick"]]
+    else:
+        out.append("  nothing to pick")
+    counts = _counts_line(doc, window)
+    if counts:
+        out += ["", counts]
+    if full:
+        for key, title in _FULL_SECTIONS:
+            items = doc["sections"][key]
+            if items:
+                out += ["", f"{title} ({len(items)})"]
+                out += [f"  {_item_line(i)}" for i in items]
+        if doc["tokens"]:
+            out += ["", "Tokens"]
+            out += [f"  {t['key']} [{t['class']}] {t['detail']} — {t['remedy']}"
+                    for t in doc["tokens"]]
+    sl = _sources_line(doc["sources"])
+    if sl:
+        out += ["", sl]
+    if not full:
+        out += ["", "brain day --full for everything"]
+    return "\n".join(out)
+
+
+def cmd_day(args) -> int:
+    try:
+        cfg, unavailable = _state_config()
+        S = _state(cfg, _today(), fetch=False, no_dstask=args.no_dstask,
+                   config_unavailable=unavailable)
+        doc = _day_doc(S)
+        if args.json:
+            import json  # noqa: PLC0415
+            print(json.dumps(doc, indent=2))
+        else:
+            print(_day_text(doc, full=args.full, window=cfg["due.window_days"]))
+        return 0
+    except Exception as e:  # noqa: BLE001
+        print(f"brain day: internal error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
 
 
 # --------------------------------------------------------------------------
@@ -5778,6 +6966,18 @@ def cmd_sync(args) -> int:
 # CLI
 # --------------------------------------------------------------------------
 
+def _days_arg(value: str) -> int:
+    """A count of days: a whole number, 0 or more (a negative one is a usage
+    error, never an empty answer)."""
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number of days, got {value!r}")
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {n}")
+    return n
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="brain", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -5820,6 +7020,9 @@ def main() -> int:
     q.add_argument("--tag")
     q.add_argument("--overdue", action="store_true", help="due before today and not done")
     q.add_argument("--due-before", metavar="YYYY-MM-DD")
+    q.add_argument("--due-within", type=_days_arg, metavar="DAYS",
+                   help="dated today through DAYS from now (a due date or an unticked "
+                        "dated milestone), soonest first; overdue and done are left out")
     q.add_argument("--attention", choices=ATTENTIONS)
     q.add_argument("--stale", type=int, metavar="DAYS",
                    help="live work updated more than DAYS ago (add --all for every kind)")
@@ -5853,6 +7056,8 @@ def main() -> int:
     n.add_argument("--summary")
     n.add_argument("--next", help="the single next concrete move")
     n.add_argument("--due")
+    n.add_argument("--horizon", choices=HORIZONS,
+                   help="goals only: how far ahead the goal reaches (default quarter)")
     n.add_argument("--parent")
     n.add_argument("--tags", help="comma-separated")
     shape = n.add_mutually_exclusive_group()
@@ -5908,14 +7113,30 @@ def main() -> int:
     rl.add_argument("--force", action="store_true", help="rotate even under the threshold")
     rl.set_defaults(func=cmd_rotate_log)
 
+    dy = sub.add_parser("day", help="the daily view: what to pick up, and what is owed, due "
+                                    "or over its limit (read-only; never fetches)")
+    dy.add_argument("--json", action="store_true", help="the brain.day/1 document")
+    dy.add_argument("--full", action="store_true", help="every section, not just the pick list")
+    dy.add_argument("--no-dstask", action="store_true", help="do not read dstask")
+    dy.set_defaults(func=cmd_day)
+
     h = sub.add_parser("health",
-                       help="one-line store vitals; exit 1 when something needs attention")
+                       help="store vitals and workload tokens; exit 1 when something needs "
+                            "attention (2 on an internal error)")
     h.add_argument("--stale", type=int, default=None, metavar="DAYS",
                    help="gone-quiet threshold for every page, overriding brain.toml and "
                         "the pages' own `quiet_days` (default: each page's own)")
     h.add_argument("--no-fetch", action="store_true",
                    help="skip the remote ahead/behind check's fetch")
-    h.add_argument("--json", action="store_true")
+    h.add_argument("--json", action="store_true", help="the brain.health/1 document")
+    h.add_argument("--class", dest="cls", choices=("store", "workload"),
+                   help="only tokens of this class")
+    out_mode = h.add_mutually_exclusive_group()
+    out_mode.add_argument("--hook", action="store_true",
+                          help="the SessionStart text: store lines, one Workload line, the "
+                               "PERSONAL.md pointer")
+    out_mode.add_argument("--notify", action="store_true",
+                          help="every token, workload first, for a notification")
     h.set_defaults(func=cmd_health)
 
     cg = sub.add_parser("config", help="the effective settings and where each comes from")

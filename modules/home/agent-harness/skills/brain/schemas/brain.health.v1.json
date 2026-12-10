@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.health/1",
+  "description": "The document `brain health --json` prints. `issues` keeps v19's shape; `sources` has the shape it has in brain.day/1.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "ok",
+    "tokens",
+    "issues",
+    "sources",
+    "hook"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.health/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "tokens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "class",
+          "count",
+          "detail",
+          "remedy"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "store",
+              "workload"
+            ]
+          },
+          "count": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "remedy": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "detail"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "required": [
+        "dstask",
+        "git",
+        "clock",
+        "encryption",
+        "remote"
+      ],
+      "properties": {
+        "dstask": {
+          "type": "object",
+          "required": [
+            "state",
+            "detail"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "git": {
+          "type": "object",
+          "required": [
+            "state",
+            "detail"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "clock": {
+          "type": "object",
+          "required": [
+            "state",
+            "kind",
+            "detail"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "activity",
+                null
+              ]
+            }
+          }
+        },
+        "encryption": {
+          "type": "object",
+          "required": [
+            "state",
+            "detail"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "remote": {
+          "type": "object",
+          "required": [
+            "state",
+            "fetched_at",
+            "behind",
+            "ahead"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable",
+                "off",
+                "skipped",
+                "degraded",
+                "absent",
+                "locked",
+                "uninitialised",
+                "stale"
+              ]
+            },
+            "fetched_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "behind": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ahead": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "hook": {
+      "type": "string"
+    }
+  }
+}

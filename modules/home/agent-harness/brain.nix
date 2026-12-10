@@ -31,19 +31,120 @@ let
     # where this build's template lives (BRAIN_TEMPLATE_DIR still overrides).
     substituteInPlace $out/bin/brain \
       --replace-fail '@brainTemplateDir@' '${skillDir}/templates'
+    # git and dstask are baked in too: an agent's hook has none of the user's
+    # profile on PATH. BRAIN_GIT / BRAIN_DSTASK still override, and a
+    # placeholder left unsubstituted counts as absent (so PATH is used).
+    substituteInPlace $out/bin/brain \
+      --replace-fail '@git@' '${pkgs.git}/bin/git' \
+      --replace-fail '@dstask@' '${pkgs.dstask}/bin/dstask'
     # The commit-hook shims `brain hooks --install` writes exec this very
     # binary, so they always name the build that installed them.
     substituteInPlace $out/bin/brain --replace-fail '@self@' "$out/bin/brain"
     patchShebangs $out/bin/brain
   '';
 
-  # `brain health`'s one line, plus what the agent should do about it. Shared
-  # by both harnesses' SessionStart hooks; only the skill's invocation differs.
-  # (The other half of each hook, `brain where --hook`, is plain text the CLI
-  # writes itself — nothing harness-specific lives in it.)
+  # What the agent should do about `brain health --hook`'s output. Shared by
+  # both harnesses' SessionStart hooks; only the skill's invocation differs. The
+  # CLI owns every token, its class and its remedy (see `brain health --json`):
+  # nothing here knows one. (The other half of each hook, `brain where --hook`,
+  # is plain text the CLI writes itself — nothing harness-specific lives in it.)
   healthContext =
     syncHint:
-    ''"~/brain store health (from `brain health`): " + $m + "\nOffer its remedy (e.g. \"run brain sync\" -> offer ${syncHint}; oversized log -> offer brain rotate-log) in your first reply, even if the user asked about something else. If they decline or ignore it, drop it for the rest of the session - never nag twice."'';
+    ''"~/brain store health (lines below come from `brain health --hook`):\n" + $m + "\nOffer the remedy of a store issue once in your first reply (a sync issue: offer ${syncHint}), even if the user asked about something else. If they decline or ignore it, drop it for the rest of the session - never nag twice. The Workload line is information: mention it only if the user asks about their work."'';
+
+  # `brain health --hook`, run the way both SessionStart hooks run it. Exit 2 is
+  # the CLI's "internal error" (nothing on stdout), so a crash is not mistaken
+  # for a clean store: it, or a token exit with no text, becomes one line the
+  # session is shown. The hook itself still exits 0 (fail-open for the session).
+  healthRun = brain: ''
+    out=$(${brain} health --hook 2>/dev/null); hrc=$?
+    if [ "$hrc" -ge 2 ] || { [ "$hrc" -eq 1 ] && [ -z "$out" ]; }; then
+      out='brain health failed — run: brain health'
+    fi
+  '';
+
+  # The two SessionStart hooks, as functions of the `brain` binary they run so
+  # `hookTests` can drive them with a fake one. The installed hooks (below) pass
+  # the CLI built here.
+  mkClaudeHealthHook =
+    brain:
+    pkgs.writeShellScript "claude-brain-health" ''
+      input=
+      [ -t 0 ] || input=$(cat 2>/dev/null) || true
+      dir=$(printf '%s' "$input" | ${jq} -r '.cwd // empty' 2>/dev/null) || true
+      sid=$(printf '%s' "$input" | ${jq} -r '.session_id // empty' 2>/dev/null) || true
+      [ -n "$dir" ] || dir=$PWD
+      ${healthRun brain}
+      ws=$(${brain} where --hook --dir "$dir" ''${sid:+--session "claude-code:$sid"} 2>/dev/null) || true
+      if [ -n "$out$ws" ]; then
+        ${jq} -n --arg m "$out" --arg w "$ws" '
+          ([ (if $m != "" then (${healthContext "/brain --sync"}) else empty end),
+             (if $w != "" then $w else empty end) ] | join("\n\n")) as $ctx
+          | ($m | split("\n") | map(select(startswith("Brain owner") | not)) | join("\n")) as $news
+          | (if $news != "" then { systemMessage: ("brain health: " + $news) } else {} end)
+          + { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: $ctx } }'
+      fi
+      exit 0
+    '';
+
+  mkAntigravityHealthHook =
+    brain:
+    pkgs.writeShellScript "antigravity-brain-health" ''
+      input=
+      [ -t 0 ] || input=$(cat 2>/dev/null) || true
+      dir=$(printf '%s' "$input" | ${jq} -r '.cwd // .workspaceRoot // .workspace_root // .workspacePath // empty' 2>/dev/null) || true
+      sid=$(printf '%s' "$input" | ${jq} -r '.sessionId // .session_id // .conversationId // .conversation_id // empty' 2>/dev/null) || true
+      [ -n "$dir" ] || dir=$PWD
+      ${healthRun brain}
+      ws=$(${brain} where --hook --dir "$dir" ''${sid:+--session "antigravity:$sid"} 2>/dev/null) || true
+      if [ -n "$out$ws" ]; then
+        ${jq} -n --arg m "$out" --arg w "$ws" '{ injectSteps: (
+          [ (if $m != "" then (${healthContext "to run the brain skill with --sync"}) else empty end),
+            (if $w != "" then $w else empty end) ]
+          | map({ systemMessage: { systemMessage: . } })) }'
+      else
+        echo '{}'
+      fi
+      exit 0
+    '';
+
+  # Both hooks against a fake `brain` whose `health --hook` crashes (exit 2),
+  # exits 1 with no text, or is clean: a broken run must reach the session as
+  # the failure line, never as silence. Part of `tests` (the flake check).
+  fakeBrain =
+    name: health:
+    pkgs.writeShellScript "fake-brain-${name}" ''
+      [ "$1" = health ] || exit 0
+      ${health}
+    '';
+  hookTests =
+    let
+      crash = fakeBrain "crash" "echo boom >&2; exit 2";
+      tokenless = fakeBrain "tokenless" "exit 1";
+      clean = fakeBrain "clean" "exit 0";
+    in
+    pkgs.runCommandLocal "brain-hook-tests" { nativeBuildInputs = [ pkgs.jq ]; } ''
+      fail='brain health failed — run: brain health'
+      # failed NAME CLAUDE-HOOK ANTIGRAVITY-HOOK: both hooks exit 0 and carry the line.
+      failed() {
+        got=$(echo '{}' | "$2") || { echo "$1: claude hook exited non-zero"; exit 1; }
+        printf '%s' "$got" | jq -e --arg f "$fail" \
+          '(.systemMessage | contains($f)) and (.hookSpecificOutput.additionalContext | contains($f))' \
+          >/dev/null || { echo "$1: claude hook output: $got"; exit 1; }
+        got=$(echo '{}' | "$3") || { echo "$1: antigravity hook exited non-zero"; exit 1; }
+        printf '%s' "$got" | jq -e --arg f "$fail" \
+          '.injectSteps[0].systemMessage.systemMessage | contains($f)' \
+          >/dev/null || { echo "$1: antigravity hook output: $got"; exit 1; }
+      }
+      failed crash ${mkClaudeHealthHook crash} ${mkAntigravityHealthHook crash}
+      failed tokenless ${mkClaudeHealthHook tokenless} ${mkAntigravityHealthHook tokenless}
+      # Clean: silent in Claude Code, `{}` in Antigravity.
+      got=$(echo '{}' | ${mkClaudeHealthHook clean})
+      [ -z "$got" ] || { echo "clean: claude hook output: $got"; exit 1; }
+      got=$(echo '{}' | ${mkAntigravityHealthHook clean})
+      [ "$got" = '{}' ] || { echo "clean: antigravity hook output: $got"; exit 1; }
+      touch $out
+    '';
 
   # Every test, fast and slow: `nix build .#checks.<system>.brain` (flake.nix).
   # The slow tier drives real git history, the real dstask against a temp
@@ -80,25 +181,35 @@ let
         export BRAIN_DOCS_DIR=$PWD/docs
         cd src
         python3 -m unittest discover -s tests -p 'test_*.py' -v
+        # The SessionStart hooks' own test (built above; a failure fails this check).
+        test -e ${hookTests}
         touch $out
       '';
 in
 {
-  inherit skillDir cli tests;
+  inherit
+    skillDir
+    cli
+    tests
+    hookTests
+    ;
 
-  # Claude Code SessionStart hook: surface `brain health` — one deterministic
-  # line of store vitals (version drift, overdue, gone-quiet, aged inbox, quiet
-  # log, oversized log, now.md rot, ahead/behind remote) — at the start of every
-  # session. No model in the loop, silent when the store is clean or absent, and
-  # fail-open (always exits 0) so a broken store can't block a session.
+  # Claude Code SessionStart hook: surface `brain health --hook` — deterministic
+  # text: a line per store issue with its remedy, one Workload line, and the
+  # PERSONAL.md pointer (the tokens are in `brain health --json`) — at the start
+  # of every session. No model in the loop, silent when the store is clean or
+  # absent, and fail-open (always exits 0) so a broken store can't block a
+  # session; a crashed `brain health` is said, never silent (`healthRun`).
   #
   # The output is JSON rather than plain text because the two audiences need
   # different channels: a SessionStart hook's plain stdout is only added to
   # Claude's *context*, so the user never sees the flag until Claude's first
   # reply. `systemMessage` is rendered to the user directly, while
   # `hookSpecificOutput.additionalContext` carries the context injection — so
-  # the flag lands in both places from one run. `brain health`'s line is
+  # the flag lands in both places from one run. `brain health --hook`'s text is
   # arbitrary text, so jq builds the object rather than string interpolation.
+  # The user-facing message leaves out the PERSONAL.md pointer: that line is for
+  # the agent.
   #
   # Since v17 the hook also tells the session which brain page its workspace
   # belongs to (`brain where --hook`): the hook input's `cwd` is resolved to a
@@ -107,23 +218,7 @@ in
   # text goes to the context only — it is instructions for the agent, not news
   # for the user. The script keeps its name: the claude-code module's settings
   # merge keys on its path.
-  claudeHealthHook = pkgs.writeShellScript "claude-brain-health" ''
-    input=
-    [ -t 0 ] || input=$(cat 2>/dev/null) || true
-    dir=$(printf '%s' "$input" | ${jq} -r '.cwd // empty' 2>/dev/null) || true
-    sid=$(printf '%s' "$input" | ${jq} -r '.session_id // empty' 2>/dev/null) || true
-    [ -n "$dir" ] || dir=$PWD
-    out=$(${cli}/bin/brain health 2>/dev/null) || true
-    ws=$(${cli}/bin/brain where --hook --dir "$dir" ''${sid:+--session "claude-code:$sid"} 2>/dev/null) || true
-    if [ -n "$out$ws" ]; then
-      ${jq} -n --arg m "$out" --arg w "$ws" '
-        ([ (if $m != "" then (${healthContext "/brain --sync"}) else empty end),
-           (if $w != "" then $w else empty end) ] | join("\n\n")) as $ctx
-        | (if $m != "" then { systemMessage: ("brain health: " + $m) } else {} end)
-        + { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: $ctx } }'
-    fi
-    exit 0
-  '';
+  claudeHealthHook = mkClaudeHealthHook "${cli}/bin/brain";
 
   # The same for Antigravity, whose SessionStart contract is a JSON object on
   # stdout (`{}` when there is nothing to say) with the text as a step to
@@ -131,30 +226,14 @@ in
   # carries is not documented here, so the directory and session id are read
   # from the likely fields and the directory falls back to the hook's own
   # working directory (UNVERIFIED — see docs/agent-harness.md).
-  antigravityHealthHook = pkgs.writeShellScript "antigravity-brain-health" ''
-    input=
-    [ -t 0 ] || input=$(cat 2>/dev/null) || true
-    dir=$(printf '%s' "$input" | ${jq} -r '.cwd // .workspaceRoot // .workspace_root // .workspacePath // empty' 2>/dev/null) || true
-    sid=$(printf '%s' "$input" | ${jq} -r '.sessionId // .session_id // .conversationId // .conversation_id // empty' 2>/dev/null) || true
-    [ -n "$dir" ] || dir=$PWD
-    out=$(${cli}/bin/brain health 2>/dev/null) || true
-    ws=$(${cli}/bin/brain where --hook --dir "$dir" ''${sid:+--session "antigravity:$sid"} 2>/dev/null) || true
-    if [ -n "$out$ws" ]; then
-      ${jq} -n --arg m "$out" --arg w "$ws" '{ injectSteps: (
-        [ (if $m != "" then (${healthContext "to run the brain skill with --sync"}) else empty end),
-          (if $w != "" then $w else empty end) ]
-        | map({ systemMessage: { systemMessage: . } })) }'
-    else
-      echo '{}'
-    fi
-    exit 0
-  '';
+  antigravityHealthHook = mkAntigravityHealthHook "${cli}/bin/brain";
 
   # The weekly ambient check: health's whole reason to exist is that pull-only
-  # signals were never seen when no session happened. Exit-code contract: health
-  # is silent+0 when clean, prints one line and exits 1 on any breach.
+  # signals were never seen when no session happened. Exit-code contract:
+  # `brain health --notify` is silent+0 when clean, prints every token (workload
+  # first, counts only for anything sensitive) and exits 1 on any breach.
   healthNotify = pkgs.writeShellScript "brain-health-notify" ''
-    out=$(${cli}/bin/brain health 2>/dev/null) && exit 0
+    out=$(${cli}/bin/brain health --notify 2>/dev/null) && exit 0
     [ -n "$out" ] || exit 0
     ${
       if isDarwin then

@@ -116,22 +116,74 @@ class OneWrapper(unittest.TestCase):
 
 
 class DstaskThroughRun(SandboxCase):
-    def _open(self, mode):
+    def _read(self, mode):
         bindir = self.sb.root / f"bin-{mode}"
-        fake_dstask.install(bindir, mode)
-        env = {**self.sb.env, "PATH": f"{bindir}{os.pathsep}{self.sb.env.get('PATH', '')}"}
+        shim = fake_dstask.install(bindir, mode)
+        env = {**self.sb.env, "BRAIN_DSTASK": str(shim)}
         with mock.patch.dict(os.environ, env, clear=True):
-            return load_brain()._dstask_open()
+            b = load_brain()
+            return b._dstask_read(b._default_config())
 
     def test_json(self):
-        tasks = self._open("json")
-        self.assertEqual(len(tasks), 2)
+        r = self._read("json")
+        self.assertEqual((r.state, len(r.tasks)), ("ok", 2))
 
-    def test_failures_are_empty_for_now(self):
-        # WP4 turns these into the tri-state reader; WP1 only reroutes the call.
+    def test_failures_are_unavailable_never_an_empty_list(self):
         for mode in ("exit1", "badjson"):
             with self.subTest(mode=mode):
-                self.assertEqual(self._open(mode), [])
+                r = self._read(mode)
+                self.assertEqual((r.state, r.tasks), ("unavailable", []))
+
+
+class ToolPaths(unittest.TestCase):
+    """git and dstask resolve as: environment override, baked path, PATH."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = load_brain()
+
+    def test_each_placeholder_appears_once_in_the_source(self):
+        text = BRAIN_PY.read_text(encoding="utf-8")
+        self.assertEqual(text.count("@git@"), 1)
+        self.assertEqual(text.count("@dstask@"), 1)
+
+    def test_an_unsubstituted_placeholder_counts_as_absent(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("BRAIN_GIT", None)
+            os.environ.pop("BRAIN_DSTASK", None)
+            self.assertEqual(self.b._tool("git"), "git")
+            self.assertEqual(self.b._tool("dstask"), "dstask")
+
+    def test_baked_then_environment(self):
+        with mock.patch.object(self.b, "_GIT", "/store/x/bin/git"), \
+                mock.patch.object(self.b, "_DSTASK", "/store/y/bin/dstask"):
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("BRAIN_GIT", None)
+                os.environ.pop("BRAIN_DSTASK", None)
+                self.assertEqual(self.b._tool("git"), "/store/x/bin/git")
+                self.assertEqual(self.b._tool("dstask"), "/store/y/bin/dstask")
+            with mock.patch.dict(os.environ, {"BRAIN_GIT": "/o/git", "BRAIN_DSTASK": "/o/d"}):
+                self.assertEqual(self.b._tool("git"), "/o/git")
+                self.assertEqual(self.b._tool("dstask"), "/o/d")
+
+    def test_run_resolves_a_bare_git_and_dstask(self):
+        script = f"#!/bin/sh\necho \"$0:$*\"\n"
+        with mock.patch.dict(os.environ, {}, clear=False):
+            import tempfile  # noqa: PLC0415
+            with tempfile.TemporaryDirectory() as d:
+                fake = os.path.join(d, "fakegit")
+                with open(fake, "w", encoding="utf-8") as fh:
+                    fh.write(script)
+                os.chmod(fake, 0o755)
+                os.environ["BRAIN_GIT"] = fake
+                r = self.b._run(["git", "status", "-s"], 10)
+                self.assertEqual(r.state, "ok")
+                self.assertEqual(r.stdout.strip(), f"{fake}:status -s")
+                # a commit verb is still recognised through the override
+                os.environ.update({"BRAIN_TEST": "1", "BRAIN_TODAY": "2026-12-09"})
+                os.environ.pop("BRAIN_TEST_ALLOW_COMMIT", None)
+                with self.assertRaises(SystemExit):
+                    self.b._run(["git", "commit", "-m", "x"], 10)
 
 
 if __name__ == "__main__":
