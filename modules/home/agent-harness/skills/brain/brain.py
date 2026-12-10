@@ -229,16 +229,16 @@ FIELDS = (
           doc="days an open task owed to this person may age before it alerts; 0 = never"),
     Field("with", "refs", shapes=(SERIES_TAG,), settable=True, ref=PERSON_TAG,
           doc="the people a series is with (person pages, at least one)"),
-    Field("cadence", "pattern", shapes=(SERIES_TAG,), settable=True, pattern=r"\d+[dwm]",
-          doc="how often a series meets: Nd, Nw or Nm; absent = ad hoc"),
+    Field("cadence", "pattern", shapes=(SERIES_TAG,), settable=True, pattern=r"[1-9]\d*[dwm]",
+          doc="how often a series meets: Nd, Nw or Nm (N at least 1); absent = ad hoc"),
     Field("grace_days", "int", shapes=(SERIES_TAG,), settable=True, lo=0, hi=30,
           doc="days a series may run past its next meeting before it is overdue"),
     Field("subject", "ref", shapes=(PERF_REVIEW_TAG, EVIDENCE_TAG), settable=True,
           ref=PERSON_TAG, doc="who a review or its evidence is about: `me` or a person page"),
     Field("dstask_tag", "pattern", shapes=(PERSON_TAG, SERIES_TAG), settable=True,
           pattern=r"[A-Za-z0-9_.-]+", doc="the dstask tag whose tasks belong to this page"),
-    Field("review_cycle", "pattern", shapes=(PERSON_TAG,), settable=True, pattern=r"\d+[dwm]",
-          doc="how often this person is reviewed: Nd, Nw or Nm"),
+    Field("review_cycle", "pattern", shapes=(PERSON_TAG,), settable=True,
+          pattern=r"[1-9]\d*[dwm]", doc="how often this person is reviewed: Nd, Nw or Nm (N at least 1)"),
     Field("review_anchor", "date", shapes=(PERSON_TAG,), settable=True,
           doc="the date a review cycle counts from"),
     Field("summary", core=True, settable=True),
@@ -543,11 +543,12 @@ def _add_months(d: datetime.date, n: int) -> datetime.date:
 
 
 def _add_cadence(d: datetime.date, spec: str) -> datetime.date:
-    """`d` plus a cadence: `Nd`, `Nw` or `Nm` (months clamp to the month end).
-    ValueError for anything else."""
-    m = re.fullmatch(r"(\d+)([dwm])", spec or "")
+    """`d` plus a cadence: `Nd`, `Nw` or `Nm` with N at least 1 (months clamp to
+    the month end). ValueError for anything else, a zero count included: it
+    would never move a date on."""
+    m = re.fullmatch(r"([1-9]\d*)([dwm])", spec or "")
     if not m:
-        raise ValueError(f"'{spec}' is not a cadence (Nd, Nw or Nm)")
+        raise ValueError(f"'{spec}' is not a cadence (Nd, Nw or Nm, N at least 1)")
     n, unit = int(m.group(1)), m.group(2)
     if unit == "m":
         return _add_months(d, n)
@@ -623,7 +624,7 @@ def _limit_keys(group: str, kinds: list, statuses: list, attentions: list) -> li
 _QUIET_OVER = "page or ancestor `quiet_days`"
 _DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 _TAG_PAT = r"[A-Za-z0-9_.-]+"
-_CADENCE_PAT = r"\d+[dwm]"
+_CADENCE_PAT = r"[1-9]\d*[dwm]"    # a zero count never moves a date on: refused
 
 CONFIG_KEYS = tuple(
     _limit_keys("focus", ["goal", "initiative", "project"], ["active", "blocked"], ["focus"])
@@ -674,7 +675,7 @@ CONFIG_KEYS = tuple(
         _ck("reviews.lead_days", "int", 14, "days before a review that preparing it is flagged",
             lo=0, hi=90),
         _ck("reviews.cycle", "str", "", "how often your own review comes round (Nd, Nw, Nm); empty = off",
-            "person `review_cycle`", pattern=_CADENCE_PAT, allow_empty=True, note="Nd, Nw or Nm"),
+            "person `review_cycle`", pattern=_CADENCE_PAT, allow_empty=True, note="Nd, Nw or Nm, N at least 1"),
         _ck("reviews.anchor", "date", None, "the date your own review cycle counts from (set with `cycle`)",
             "person `review_anchor`"),
         _ck("schema.extra_fields", "list", [],
@@ -2085,7 +2086,8 @@ def _near_miss(key: str) -> str | None:
 def _field_findings(page: "Page", extra: frozenset, added: set | None,
                     incomplete_ok: bool) -> tuple:
     """(errors, warnings) from the field registry for one page: shape fields on
-    the wrong shape or malformed, a series without `with`, near-miss and
+    the wrong shape or malformed, a series without `with`, a perf-review
+    without `due`, near-miss and
     unknown keys, and frontmatter lines nothing could read. `added` is the set
     of new-side line numbers a staged commit adds (None outside the gate): an
     unknown key or an unreadable line is an error only on those lines."""
@@ -2108,6 +2110,9 @@ def _field_findings(page: "Page", extra: frozenset, added: set | None,
     if SERIES_TAG in tags and not incomplete_ok and not f.get("with"):
         errors.append(f"{r}: series without 'with' — a series names the people it is with "
                       f"(brain set {page.slug} with <person>)")
+    if PERF_REVIEW_TAG in tags and not incomplete_ok and not f.get("due"):
+        errors.append(f"{r}: perf-review without 'due' — a review page is one per review date "
+                      f"(brain set {page.slug} due YYYY-MM-DD)")
     for key in page.order:
         if key in FIELDS_BY_NAME or key in extra:
             continue
@@ -3333,6 +3338,8 @@ def cmd_new(args) -> int:
             v = getattr(args, opt, None)
             if v is not None:
                 shape_fields[name] = _coerce_field(FIELDS_BY_NAME[name], str(v))
+    if perf and not getattr(args, "due", None):
+        die("--perf-review needs --due YYYY-MM-DD (a review page is one per review date)")
     subject = (getattr(args, "subject", None) or "").strip()
     if (perf or evid) and subject and subject != "me":
         shape_fields["subject"] = _coerce_field(FIELDS_BY_NAME["subject"], subject)
@@ -3817,8 +3824,10 @@ def _link_rewriter(pairs: list):
 
 def _mv_neutral(src: Path) -> int:
     """`brain mv <readable sensitive page> --neutral`: a fresh neutral ID for a
-    series (its folder and every meeting page follow it) or a review or evidence
-    page about a person, with every link rewritten."""
+    series (its folder and every meeting page follow it, wherever they sat) or a
+    review or evidence page about a person, with every link rewritten. A meeting
+    page of a series that already has its neutral ID moves to its one path
+    there (`resources/<id>/<date>-<id>.md`), keeping the ID."""
     pages = [p for p in _pages_at("worktree") if p.has_fm]
     index = _RefIndex(pages)
     page = next((p for p in pages if p.path.resolve() == src.resolve()), None)
@@ -3828,19 +3837,27 @@ def _mv_neutral(src: Path) -> int:
             f"evidence about a person get neutral IDs")
     if kind == "meeting":
         series = index.parent_of(page)
-        die(f"{rel(src)} is a meeting page: its series gets the neutral ID "
-            f"(brain mv {series.slug if series else '<series>'} --neutral), and every meeting "
-            f"page follows it")
-    old = page.slug
-    new = _neutral_id()
-    renames = [(src, brain_dir() / "resources" / f"{new}.md")]
-    meetings = _meetings_of(page, pages, index) if kind == "series" else []
-    for date, m in meetings:
-        if m.path.name != f"{date}-{old}.md" or m.path.parent.name != old:
-            die(f"{rel(m.path)} is not named resources/{old}/<YYYY-MM-DD>-{old}.md — move it "
-                f"there first, then `brain mv {old} --neutral`")
-        renames.append((m.path, brain_dir() / "resources" / new / f"{date}-{new}.md"))
+        if series is None or not NEUTRAL_RE.fullmatch(series.slug):
+            die(f"{rel(src)} is a meeting page: its series gets the neutral ID "
+                f"(brain mv {series.slug if series else '<series>'} --neutral), and every "
+                f"meeting page follows it")
+        # The series is neutral: the meeting page moves to its one path there.
+        old, new = series.slug, series.slug
+        renames = [(src, _meeting_path(page, new))]
+    else:
+        old = page.slug
+        new = _neutral_id()
+        renames = [(src, brain_dir() / "resources" / f"{new}.md")]
+        if kind == "series":
+            # Every meeting page follows, wherever it sat: resources/<id>/<date>-<id>.md.
+            renames += [(m.path, _meeting_path(m, new))
+                        for m in sorted((p for p in pages if p is not page
+                                         and index.parent_of(p) is page), key=lambda p: rel(p.path))]
+    targets = [d for _, d in renames]
     for _, dst in renames:
+        if targets.count(dst) > 1:
+            die(f"two meeting pages would both move to {rel(dst)}: one page per series per "
+                f"date — merge them first")
         if dst.exists():
             die(f"destination already exists: {rel(dst)}")
     pairs = []
@@ -3851,7 +3868,7 @@ def _mv_neutral(src: Path) -> int:
         s.rename(d)
         print(f"renamed {s_rel}.md → {d_rel}.md")
     folder = brain_dir() / "resources" / old
-    if folder.is_dir() and not any(folder.iterdir()):
+    if old != new and folder.is_dir() and not any(folder.iterdir()):
         folder.rmdir()
     apply = _link_rewriter(pairs)
     rewritten, total = [], 0
@@ -3874,8 +3891,22 @@ def _mv_neutral(src: Path) -> int:
     print(f"{total} link(s) rewritten in {len(rewritten)} file(s)"
           + (f": {', '.join(rewritten)}" if rewritten else ""))
     cmd_reindex(argparse.Namespace(check=False))
-    _retag_hints(moved, old, new)
+    if old != new:
+        _retag_hints(moved, old, new)
     return 0
+
+
+def _meeting_path(page: Page, series_id: str) -> Path:
+    """Where a meeting page of the series `series_id` sits (N1):
+    resources/<id>/<date>-<id>.md, the date from its file name, else its
+    `created`. A page with neither cannot be placed: a refusal says so."""
+    date = _meeting_date(page)
+    if date is None and is_valid_date(str(page.fields.get("created") or "")):
+        date = str(page.fields["created"])
+    if date is None:
+        die(f"{rel(page.path)} is a meeting page with no date (none in its file name, no valid "
+            f"`created`): set `created` to the meeting's date, then run this again")
+    return brain_dir() / "resources" / series_id / f"{date}-{series_id}.md"
 
 
 def _refuse_sensitive_move(src: Path) -> None:
@@ -4556,7 +4587,8 @@ def _n1_message(page: Page, index: _RefIndex) -> str:
     if series is not None and has_tag(series, SERIES_TAG):
         if NEUTRAL_RE.fullmatch(series.slug):
             return (f"{head} — a meeting page of [[{series.slug}]] sits at "
-                    f"resources/{series.slug}/<YYYY-MM-DD>-{series.slug}.md")
+                    f"resources/{series.slug}/<YYYY-MM-DD>-{series.slug}.md: "
+                    f"`brain mv {page.slug} --neutral` moves it there")
         return (f"{head} — `brain mv {series.slug} --neutral` renames its series and every "
                 f"meeting page")
     return f"{head} — `brain mv {page.slug} --neutral`"
@@ -4573,7 +4605,8 @@ def _carry_missing(series: Page, st: dict, date: str, page: Page) -> list:
 def _v20_findings(pages: list, staged: bool) -> tuple:
     """(errors, warnings) of the v20 page rules over the store (the index under
     `--staged`): N1 (a sensitive page has a neutral stem), N2 (a sensitive page
-    and the person it names are not committed together), one evidence page per
+    and the person it names, for a meeting page the people its series is with,
+    are not committed together), one evidence page per
     subject, the evidence line form and prepend-only rule, and the carry rule
     (a meeting page carries the open topics of the meetings before it)."""
     errs: list = []
@@ -4594,11 +4627,14 @@ def _v20_findings(pages: list, staged: bool) -> tuple:
 
     if staged and changes and _has_head():
         named: dict = {}
-        for r, (pg, _) in sens.items():
+        for r, (pg, kind) in sens.items():
             if r not in touched:
                 continue
+            # A meeting page names nobody itself, but its path carries the
+            # series' ID: it stands for the people its series is `with`.
+            owner = index.parent_of(pg) if kind == "meeting" else pg
             for name in ("with", "subject"):
-                for ref in _ref_values(pg.fields.get(name)):
+                for ref in _ref_values(owner.fields.get(name) if owner is not None else None):
                     person = index.resolve(ref) if ref.strip() != "me" else None
                     if person is not None and rel(person.path) in changes:
                         named.setdefault(rel(person.path), set()).add(r)
@@ -4620,22 +4656,36 @@ def _v20_findings(pages: list, staged: bool) -> tuple:
         if not judged(r):
             continue
         text = pg.path.read_text(encoding="utf-8") if not staged else (_staged_blob(r) or "")
-        for lineno, ln in _section_lines(text, "Evidence"):
+        lines = _section_lines(text, "Evidence")
+        checked = lines
+        if staged and changes.get(r) == "M":
+            try:
+                old = _evidence_lines(_head_text(r))
+            except GitReadError as e:
+                errs.append(f"{r}: cannot read the committed version, so evidence cannot be "
+                            f"checked as prepend-only: {e}")
+                continue
+            new = [ln for _, ln in lines]
+            if old and new[len(new) - len(old):] != old:
+                errs.append(f"{r}: evidence is prepend-only — an existing line was edited, "
+                            f"removed or moved; new lines go on top (`brain evidence \"…\"`)")
+                kept = set(old)
+                checked = [(n, ln) for n, ln in lines if ln not in kept]
+            else:
+                # Only what this commit adds is judged for its form: a line
+                # already committed cannot be fixed in place (prepend-only).
+                checked = lines[: len(lines) - len(old)]
+        for lineno, ln in checked:
             if not _evidence_line_ok(ln):
                 errs.append(f"{r}:{lineno}: evidence line is not `{EVIDENCE_FORM}`: {ln.strip()!r}")
-        if staged and changes.get(r) == "M":
-            head = _git_store("show", f"HEAD:{r}")
-            if head.state == "ok":
-                old, new = _evidence_lines(head.stdout), _evidence_lines(text)
-                if old and new[len(new) - len(old):] != old:
-                    errs.append(f"{r}: evidence is prepend-only — an existing line was edited, "
-                                f"removed or moved; new lines go on top (`brain evidence \"…\"`)")
 
     cfg = _default_config()
     for series in sorted((p for p in pages if has_tag(p, SERIES_TAG)), key=lambda p: rel(p.path)):
         st = _series_state(series, pages, cfg, index)
         meetings = st["meetings"]
-        latest = meetings[-1][0] if meetings else None
+        # The carry is owed by every page dated after the latest held meeting
+        # other than itself (each planned page after a reschedule, and a page
+        # being marked held); older pages only warn.
         for date, page in meetings:
             r = rel(page.path)
             if not judged(r):
@@ -4647,26 +4697,34 @@ def _v20_findings(pages: list, staged: bool) -> tuple:
             msg = (f"{r}: missing open topic(s) from earlier meetings of [[{series.slug}]]: "
                    f"{lines} — `brain meet {series.slug} --date {date}` restores them; strike a "
                    f"topic (~~text~~) to drop it on purpose")
-            (errs if staged and date == latest else warns).append(msg)
+            held_before = max((d for d, p in st["held"] if p is not page), default=None)
+            (errs if staged and (held_before is None or date > held_before) else warns).append(msg)
     return errs, warns
 
 
 # -- review cycles ----------------------------------------------------------
 
-_CYCLE_RE = re.compile(r"(\d+)([dwm])")
+_CYCLE_RE = re.compile(r"([1-9]\d*)([dwm])")    # _CADENCE_PAT, with groups
 
 
 def _next_cycle_date(anchor: datetime.date, cycle: str, now: datetime.date) -> datetime.date:
     """The smallest `anchor + k·cycle` that is not before `now` (k from 0). Each
     candidate is counted from the anchor, never from the previous one, so a month
-    clamped to a short month does not drag the later dates down."""
-    m = _CYCLE_RE.fullmatch(cycle)
+    clamped to a short month does not drag the later dates down. ValueError for
+    a cycle that is not one (a zero count included), and for any candidate that
+    does not move past the one before it: the loop never spins."""
+    m = _CYCLE_RE.fullmatch(cycle or "")
+    if not m:
+        raise ValueError(f"'{cycle}' is not a review cycle (Nd, Nw or Nm, N at least 1)")
     n, unit = int(m.group(1)), m.group(2)
-    k = 0
+    k, prev = 0, None
     while True:
         d = anchor if k == 0 else _add_cadence(anchor, f"{n * k}{unit}")
         if d >= now:
             return d
+        if prev is not None and d <= prev:
+            raise ValueError(f"review cycle '{cycle}' does not advance from {anchor}")
+        prev = d
         k += 1
 
 
@@ -4697,7 +4755,12 @@ def _review_cycles(pages: list, cfg: Config, index: _RefIndex) -> list:
     out = []
     for subject, person, cycle, anchor in declared:
         anchor = anchor if isinstance(anchor, datetime.date) else datetime.date.fromisoformat(str(anchor))
-        date = _next_cycle_date(anchor, cycle, now)
+        try:
+            date = _next_cycle_date(anchor, str(cycle), now)
+        except ValueError:
+            # Not a cycle (a zero count): `check` and `config --check` report it;
+            # a reader skips it rather than spin on a date that never moves.
+            continue
         half = (_add_cadence(date, cycle) - date).days / 2
         covered = any(abs((d - date).days) <= half for d in reviews.get(subject, []))
         days = (date - now).days
@@ -5674,6 +5737,28 @@ def _clock_git(args: list, deadline: float | None, *, binary: bool = False,
     if r.state == "timeout":
         raise _Overrun()
     return r
+
+
+# The first bytes of every file git-crypt has encrypted.
+CRYPT_HEADER = b"\0GITCRYPT\0"
+
+
+def _head_text(relp: str) -> str:
+    """The text of `relp` as HEAD records it, read through `_blobs` (the reader
+    that decrypts). Raises GitReadError when it cannot be read, or when what
+    comes back is still ciphertext: a check that compares with HEAD must never
+    compare with nothing."""
+    r = _git_store("rev-parse", "--verify", "-q", f"HEAD:{relp}")
+    oid = r.stdout.strip() if r.state == "ok" else ""
+    if not re.fullmatch(r"[0-9a-f]{40,64}", oid):
+        raise GitReadError(f"HEAD:{relp}: {r.detail or 'not in HEAD'}")
+    data = _blobs([(oid, relp)])[oid]
+    if data.startswith(CRYPT_HEADER):
+        raise GitReadError(f"HEAD:{relp} is still encrypted")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise GitReadError(f"HEAD:{relp} is not UTF-8: {e}") from None
 
 
 def _blobs(pairs, deadline: float | None = None) -> dict:
@@ -6734,7 +6819,9 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
 
     seen_sensitive = {i["id"] for sec in sections.values() for i in sec if i["sensitive"]}
     summary = {
-        "overdue": len(overdue), "owed": len(owed), "owed_alert": len(owed_alert),
+        # The whole Overdue section, overdue meetings included: the counts here
+        # are what the prompt line, the pane and the notification show.
+        "overdue": len(sections["overdue"]), "owed": len(owed), "owed_alert": len(owed_alert),
         "due_lead": len(in_lead), "due_soon": len(due_soon),
         "meetings_today": sum(1 for i in meetings if i["days_until"] == 0),
         "quiet": len(quiet_pages), "waiting": len(waiting), "blocked": len(blocked),

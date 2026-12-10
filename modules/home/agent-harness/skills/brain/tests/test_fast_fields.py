@@ -160,6 +160,7 @@ class Validate(StoreCase):
             # Neutral-shaped stems: series and perf-review pages are sensitive (D7).
             rel = f"{'resources' if kind == 'resource' else kind + 's'}/n-0000b{i}.md"
             with_ = 'with:\n  - "[[pat-doe]]"\n' if tags == ["series"] else ""
+            with_ += "due: 2027-01-08\n" if tags == ["perf-review"] else ""
             self.put(rel, fm(kind=kind, tags=tags, extra=with_ + line + "\n"))
             self.assertEqual(self.errs(rel), [], line)
 
@@ -464,7 +465,7 @@ class Writers(StoreCase):
         self.assertIn('"[[pat-doe]]"', self.read("resources/n-0000a1.md"))
 
     def test_subject_takes_me_or_a_person(self):
-        self.ok("new", "resource", "n-0000d1")
+        self.ok("new", "resource", "n-0000d1", "--due", "2027-01-08")
         self.ok("tag", "n-0000d1", "+perf-review")
         self.person()
         self.ok("set", "n-0000d1", "subject", "me")
@@ -513,7 +514,8 @@ class Writers(StoreCase):
         self.put("resources/n-0000a1.md", fm(kind="resource", tags=["series"],
                                              extra="with:\n  - pat-doe\n"))
         self.put("resources/n-0000a2.md", fm(kind="resource", tags=["series"], extra="with: pat-doe\n"))
-        self.put("resources/n-0000d2.md", fm(kind="resource", tags=["perf-review"], extra="subject: pat-doe\n"))
+        self.put("resources/n-0000d2.md", fm(kind="resource", tags=["perf-review"],
+                                             extra="due: 2027-01-08\nsubject: pat-doe\n"))
         self.ok("normalize")
         for rel in ("resources/n-0000a1.md", "resources/n-0000a2.md"):
             self.assertIn('  - "[[pat-doe]]"', self.read(rel), rel)

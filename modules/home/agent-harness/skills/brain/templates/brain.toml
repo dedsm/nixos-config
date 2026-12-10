@@ -91,7 +91,7 @@
 # [reviews]
 # days before a review that preparing it is flagged (0–90)
 # lead_days = 14
-# how often your own review comes round (Nd, Nw, Nm); empty = off (Nd, Nw or Nm)
+# how often your own review comes round (Nd, Nw, Nm); empty = off (Nd, Nw or Nm, N at least 1)
 # cycle = ""
 # the date your own review cycle counts from (set with `cycle`) (a TOML date)
 # anchor = (unset)

@@ -250,14 +250,13 @@ class Cadence(WorkloadCase):
                  ((2026, 8, 31), "1m", (2026, 9, 30)), ((2026, 12, 15), "1m", (2027, 1, 15)),
                  ((2026, 12, 31), "2m", (2027, 2, 28)), ((2026, 3, 31), "12m", (2027, 3, 31)),
                  ((2024, 2, 29), "12m", (2025, 2, 28)), ((2026, 1, 31), "13m", (2027, 2, 28)),
-                 ((2026, 12, 9), "2w", (2026, 12, 23)), ((2026, 12, 9), "10d", (2026, 12, 19)),
-                 ((2026, 12, 9), "0d", (2026, 12, 9))]
+                 ((2026, 12, 9), "2w", (2026, 12, 23)), ((2026, 12, 9), "10d", (2026, 12, 19))]
         for start, spec, want in cases:
             self.assertEqual(b._add_cadence(D(*start), spec), D(*want), (start, spec))
 
     def test_a_bad_cadence_is_refused(self):
         b = self.module()
-        for spec in ("", "m", "1y", "1.5w", "-1d", "1 d"):
+        for spec in ("", "m", "1y", "1.5w", "-1d", "1 d", "0d", "0w", "0m", "00m"):
             with self.assertRaises(ValueError, msg=spec):
                 b._add_cadence(datetime.date(2026, 1, 1), spec)
 

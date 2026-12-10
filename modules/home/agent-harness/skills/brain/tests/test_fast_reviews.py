@@ -135,12 +135,12 @@ class EvidenceVerb(ReviewCase):
         self.assertIn("brain new resource --evidence --subject sam-roe", r.stderr)
 
     def test_bad_input_is_refused(self):
-        self.assertEqual(self.ev("   ").returncode, 1)
-        self.assertEqual(self.ev("a", "--date", "yesterday").returncode, 1)
-        self.assertEqual(self.ev("a", "--page", "no-such-page").returncode, 1)
-        self.assertEqual(self.ev("a", "--from", "example-area").returncode, 1)
-        r = self.ev("line one\nline two")
-        self.assertEqual(r.returncode, 1)
+        for args, says in ((["   "], "evidence needs some text"),
+                           (["a", "--date", "yesterday"], "--date 'yesterday' is not YYYY-MM-DD"),
+                           (["a", "--page", "no-such-page"], "no-such-page"),
+                           (["a", "--from", "example-area"], "example-area"),
+                           (["line one\nline two"], "one line without [[links]]")):
+            self.refused("evidence", *args, says=says, extra={"BRAIN_TODAY": "2026-12-20"})
 
     def test_the_result_passes_check(self):
         self.ev("shipped the memo", "--page", "example-area")
@@ -156,6 +156,43 @@ class Cycles(ReviewCase):
         self.assertEqual(f("2026-01-05", "6m", "2026-01-01"), d(2026, 1, 5))
         self.assertEqual(f("2026-12-07", "2w", "2026-12-09"), d(2026, 12, 21))
         self.assertEqual(f("2026-01-31", "1m", "2026-03-01"), d(2026, 3, 31))     # from the anchor, not iterated
+
+    def hook_finishes(self):
+        """The session hook returns with its line (exit 1: something to say,
+        here at least the fast tier's degraded clock), never an internal error."""
+        r = self.b("health", "--no-fetch", "--hook")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertTrue(r.stdout.strip())
+
+    def test_a_cycle_that_does_not_advance_is_refused_never_looped(self):
+        d = datetime.date
+        for bad in ("0m", "0w", "0d", "", "6y"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.call("_next_cycle_date", d(2026, 6, 15), bad, d(2026, 12, 9))
+
+    def test_a_zero_cycle_in_brain_toml_is_a_config_error_and_readers_finish(self):
+        self.config('[reviews]\ncycle = "0m"\nanchor = 2026-06-15\n')
+        r = self.b("config", "--check")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("reviews.cycle", r.stdout + r.stderr)
+        self.hook_finishes()
+        # Even a cycle that got past validation is skipped by the reader, not looped on.
+        mod = self.module()
+        cfg = mod._default_config()
+        cfg.values.update({"reviews.cycle": "0m", "reviews.anchor": datetime.date(2026, 6, 15)})
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {**self.sb.env, **self.env}, clear=True):
+            self.assertEqual(mod._review_cycles([], cfg, mod._RefIndex([])), [])
+
+    def test_a_zero_review_cycle_on_a_person_is_a_check_error_and_readers_finish(self):
+        self.put("resources/pat-doe.md", fm("Pat", "resource", tags=["person"],
+                                            extra="review_cycle: 0w\nreview_anchor: 2026-06-15\n"))
+        code, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("resources/pat-doe.md: review_cycle", err)
+        self.assertEqual(self.b("day", "--json").returncode, 0)
+        self.hook_finishes()
 
     def declare(self, lead=14, anchor="2026-01-05"):
         self.config(f'[reviews]\ncycle = "6m"\nanchor = {anchor}\nlead_days = {lead}\n')
@@ -388,9 +425,8 @@ class Perf(ReviewCase):
 
     def test_write_refuses_a_done_review(self):
         self.review(status="done")
-        r = self.b("perf", "review-example", "--write", extra={"BRAIN_TODAY": "2027-01-05"})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("is done", r.stderr)
+        self.refused("perf", "review-example", "--write", says="is done",
+                     extra={"BRAIN_TODAY": "2027-01-05"})
 
     def test_the_written_page_passes_check(self):
         self.review()

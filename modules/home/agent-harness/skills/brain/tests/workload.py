@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import fake_dstask
-from fixture import TEMPLATES, SandboxCase, load_brain, quiet, tclock
+from fixture import TEMPLATES, SandboxCase, load_brain, quiet, tclock, tree_bytes
 
 DAY = "2026-12-09"
 V = load_brain().TEMPLATE_VERSION          # the template version the CLI under test is at
@@ -201,6 +201,17 @@ class SeriesCase(WorkloadCase):
     def check(self, *args, day=None):
         r = self.b("check", *args, extra={"BRAIN_TODAY": day} if day else None)
         return r.returncode, r.stderr
+
+    def refused(self, *args, says, extra=None):
+        """Run the CLI, assert it refused (exit 1) with `says` in its stderr and
+        left every file of the store as it was; the result."""
+        before = tree_bytes(self.store)
+        r = self.b(*args, extra=extra)
+        self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+        for needle in ([says] if isinstance(says, str) else says):
+            self.assertIn(needle, r.stderr, args)
+        self.assertEqual(tree_bytes(self.store), before, f"{args}: a refusal changed the store")
+        return r
 
 
 __all__ = ["DAY", "NO_DATE", "V", "WorkloadCase", "SeriesCase", "fm", "task", "Path"]

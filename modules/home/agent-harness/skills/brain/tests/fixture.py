@@ -169,9 +169,45 @@ def tclock(date: str) -> dict:
 
 
 # Per-process caches: the `has_hooks`/`has_crypt` probes, and one built store
-# per (tier, plain) that `mkstore` copies.
+# per (tier, plain, variant) that `mkstore` copies.
 _PROBES: dict = {}
 _TEMPLATES: dict = {}
+
+
+def _variant_series() -> list:
+    """The `series` variant (the 1:1 and review gate tests): the people, an area
+    and a plain resource in one commit, then, separately (N2), a neutral series
+    with Pat, one held meeting with an open and a closed topic, your own
+    evidence page (two lines) and your own review. [(date, message, {path: text})]."""
+    from workload import fm  # noqa: PLC0415 — workload imports this module
+    sid = "n-0000a1"
+    people = {
+        "resources/pat-doe.md": fm("pat-doe", "resource", "active", tags=["person"]),
+        "resources/sam-roe.md": fm("sam-roe", "resource", "active", tags=["person"]),
+        "resources/notes.md": fm("Notes", "resource", "active"),
+        "areas/example-area.md": fm("Example area", "area", "active"),
+    }
+    pages = {
+        f"resources/{sid}.md": fm("1:1 with Pat", "resource", "active", created="2026-12-01",
+                                  extra='with:\n  - "[[pat-doe]]"\ncadence: 1w\n',
+                                  tags=["series"]),
+        f"resources/{sid}/2026-12-02-{sid}.md": (
+            fm("1:1 with Pat — 2026-12-02", "resource", "done", created="2026-12-02",
+               extra=f'parent: "[[{sid}]]"\n', tags=["event"])
+            + "\n## Topics\n- [ ] carry me\n- [x] covered\n"),
+        "resources/evidence-self.md": (
+            fm("Evidence", "resource", "active", created="2026-12-01", tags=["evidence"])
+            + "\n## Evidence\n\n- 2026-11-20 — first\n- 2026-11-10 — older\n"),
+        "resources/review-example.md": (
+            fm("Review", "resource", "planned", created="2026-12-01", due="2027-01-08",
+               tags=["perf-review"]) + "\n## Evidence\n\n## Outcome\n"),
+    }
+    return [("2026-12-02", "areas: 1 file; resources: 3 files", people),
+            ("2026-12-02", "resources: 4 files", pages)]
+
+
+# name -> the commits a store variant adds on top of the base store.
+VARIANTS = {"series": _variant_series}
 
 
 class Sandbox:
@@ -360,20 +396,24 @@ class Sandbox:
             if r.returncode != 0:
                 raise AssertionError(f"brain hooks --install failed:\n{r.stderr}")
 
-    def mkstore(self, name: str, plain: bool = False) -> Path:
+    def mkstore(self, name: str, plain: bool = False, variant: str | None = None) -> Path:
         """A stamped store with one commit at T0 and the hooks. Encrypted once
         `brain encrypt` exists, unless `plain`; before that `plain` is ignored.
+        `variant` names an entry of VARIANTS: that store plus the commits the
+        variant adds (through the real gate), built once per process too.
 
         Built once per process and variant (`_build_store`, in a sandbox of its
         own, so key generation and git-crypt setup happen once) and copied
         here: the copy differs from a fresh build only in the absolute paths
         git's config names, which are rewritten to the copy's."""
-        key = (self.fast, bool(plain) and self.has_crypt())
+        if variant is not None and variant not in VARIANTS:
+            raise ValueError(f"unknown store variant {variant!r} (add it to VARIANTS)")
+        key = (self.fast, bool(plain) and self.has_crypt(), variant)
         if key not in _TEMPLATES:
             with _setup_cost():
                 tsb = Sandbox(fast=self.fast)
                 atexit.register(tsb.close)
-                _TEMPLATES[key] = (tsb, tsb._build_store("tpl", plain))
+                _TEMPLATES[key] = (tsb, tsb._build_store("tpl", plain, variant))
         tsb, built = _TEMPLATES[key]
         store = self.root / name
         if store.exists():
@@ -392,10 +432,11 @@ class Sandbox:
         self.git(store, "update-index", "-q", "--refresh", check=False)
         return store
 
-    def _build_store(self, name: str, plain: bool = False) -> Path:
+    def _build_store(self, name: str, plain: bool = False, variant: str | None = None) -> Path:
         """mkstore's store, built from scratch: the templates, git, the hooks,
         the stamp, one commit at T0 (whose gate runs, but whose post-commit
-        hook does not: no detached `activity --warm` outlives the build)."""
+        hook does not: no detached `activity --warm` outlives the build), then
+        the variant's commits the same way."""
         store = self.root / name
         shutil.copytree(TEMPLATES, store)
         self.git(store, "init", "-q", "-b", "main")
@@ -425,6 +466,13 @@ class Sandbox:
                 shutil.copy2(f, commit_hooks / f.name)
         self.git(store, "-c", f"core.hooksPath={commit_hooks}", "commit", "-qm",
                  "brain sync: init", extra={**env, **git_dates(T0)})
+        for date, message, files in (VARIANTS[variant]() if variant else ()):
+            for relp, text in files.items():
+                (store / relp).parent.mkdir(parents=True, exist_ok=True)
+                (store / relp).write_text(text, encoding="utf-8")
+            self.git(store, "add", "--", *files)
+            self.git(store, "-c", f"core.hooksPath={commit_hooks}", "commit", "-qm", message,
+                     extra={"BRAIN_DIR": str(store), **tclock(date), **git_dates(date)})
         return store
 
     @staticmethod

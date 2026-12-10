@@ -12,7 +12,7 @@ import re
 import unittest
 from unittest import mock
 
-from fixture import load_brain
+from fixture import load_brain, tree_bytes
 from workload import SeriesCase, fm, task
 
 NEUTRAL = re.compile(r"^n-[0-9a-hjkmnp-tv-z]{6}$")
@@ -61,18 +61,22 @@ class NewShapes(SeriesCase):
     def new(self, *args):
         return self.b("new", "resource", *args)
 
+    def refused_new(self, *args, says):
+        return self.refused("new", "resource", *args, says=says)
+
     def test_series_without_with_refuses(self):
-        r = self.new("--series", "--cadence", "1w")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("--series needs --with <person>", r.stderr)
+        self.refused_new("--series", "--cadence", "1w", says="--series needs --with <person>")
 
     def test_a_slug_for_a_sensitive_shape_refuses(self):
         for args in (["1on1-pat-doe", "--series", "--with", "pat-doe"],
-                     ["r-pat", "--perf-review", "--subject", "pat-doe"],
+                     ["r-pat", "--perf-review", "--subject", "pat-doe", "--due", "2027-01-08"],
                      ["e-pat", "--evidence", "--subject", "pat-doe"]):
-            r = self.new(*args)
-            self.assertEqual(r.returncode, 1, args)
-            self.assertIn("a sensitive page gets a neutral ID: omit the slug", r.stderr)
+            self.refused_new(*args, says="a sensitive page gets a neutral ID: omit the slug")
+
+    def test_a_perf_review_needs_a_due_date(self):
+        for args in (["review-example", "--perf-review"],
+                     ["--perf-review", "--subject", "pat-doe"]):
+            self.refused_new(*args, says="--perf-review needs --due YYYY-MM-DD")
 
     def test_a_series_is_created_at_a_neutral_path_and_prints_it(self):
         r = self.new("--series", "--with", "pat-doe", "--cadence", "1w", "--parent",
@@ -99,11 +103,8 @@ class NewShapes(SeriesCase):
         self.assertIn("dstask_tag: leads", text)
 
     def test_with_must_name_person_pages(self):
-        r = self.new("--series", "--with", "nobody")
-        self.assertEqual(r.returncode, 1)
-        r = self.new("--series", "--with", "example-area")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("not a person page", r.stderr)
+        self.refused_new("--series", "--with", "nobody", says="nobody")
+        self.refused_new("--series", "--with", "example-area", says="not a person page")
 
     def test_an_own_review_and_own_evidence_take_a_readable_slug(self):
         r = self.new("review-example", "--perf-review", "--due", "2027-01-08",
@@ -121,9 +122,7 @@ class NewShapes(SeriesCase):
         self.assertIn("## Evidence", self.read("resources/evidence-self.md"))
 
     def test_an_own_review_without_a_slug_asks_for_one(self):
-        r = self.new("--perf-review", "--due", "2027-01-08")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("needs a slug", r.stderr)
+        self.refused_new("--perf-review", "--due", "2027-01-08", says="needs a slug")
 
     def test_a_report_review_and_evidence_get_neutral_ids(self):
         r = self.new("--perf-review", "--subject", "sam-roe", "--due", "2027-01-08")
@@ -135,22 +134,35 @@ class NewShapes(SeriesCase):
         self.assertRegex(r.stdout.strip().splitlines()[-1], r"^resources/n-")
 
     def test_shape_options_need_their_shape(self):
-        r = self.new("x1", "--with", "pat-doe")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("--with applies to --series", r.stderr)
-        r = self.new("x1", "--cadence", "1w")
-        self.assertEqual(r.returncode, 1)
-        r = self.new("x1", "--subject", "pat-doe")
-        self.assertEqual(r.returncode, 1)
+        self.refused_new("x1", "--with", "pat-doe", says="--with applies to --series")
+        self.refused_new("x1", "--cadence", "1w", says="--cadence applies to --series")
+        self.refused_new("x1", "--subject", "pat-doe",
+                         says="--subject applies to --perf-review and --evidence")
 
-    def test_a_bad_cadence_refuses(self):
-        r = self.new("--series", "--with", "pat-doe", "--cadence", "weekly")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("cadence", r.stderr)
+    def test_a_bad_cadence_refuses_a_zero_count_included(self):
+        for bad in ("weekly", "0w", "0m"):
+            self.refused_new("--series", "--with", "pat-doe", "--cadence", bad, says="cadence")
 
     def test_the_two_shapes_do_not_combine(self):
+        before = tree_bytes(self.store)
         r = self.new("--series", "--evidence", "--with", "pat-doe")
         self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not allowed with argument", r.stderr)
+        self.assertEqual(tree_bytes(self.store), before)
+
+    def test_a_perf_review_without_due_is_a_check_error(self):
+        self.put("resources/review-example.md", fm("R", "resource", "planned",
+                                                   tags=["perf-review"]))
+        code, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("resources/review-example.md: perf-review without 'due'", err)
+
+    def test_a_zero_cadence_on_a_series_is_a_check_error(self):
+        self.series("n-0000a1", cadence="0w")
+        code, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("resources/n-0000a1.md: cadence", err)
+        self.assertEqual(self.b("day", "--json").returncode, 0)
 
 
 class Rename(SeriesCase):
@@ -174,22 +186,47 @@ class Rename(SeriesCase):
         for ref, dest in (("n-0000a1", ["resources/x"]), ("n-0000a1", ["--neutral"]),
                           ("2026-12-09-n-0000a1", ["resources/n-0000a1/x"]),
                           ("2026-12-09-n-0000a1", ["--neutral"])):
-            r = self.b("mv", ref, *dest)
-            self.assertEqual(r.returncode, 1, (ref, dest))
-            self.assertIn("never needs renaming", r.stderr)
-            self.assertIn("brain set", r.stderr)
+            self.refused("mv", ref, *dest, says=["never needs renaming", "brain set"])
 
     def test_a_sensitive_page_is_never_given_a_readable_stem(self):
         self.readable_series()
-        r = self.b("mv", "sync-sam", "resources/sync-sam-2")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("a sensitive page needs a neutral ID", r.stderr)
-        self.assertIn("--neutral", r.stderr)
+        self.refused("mv", "sync-sam", "resources/sync-sam-2",
+                     says=["a sensitive page needs a neutral ID", "--neutral"])
 
     def test_a_destination_and_neutral_do_not_combine_and_one_is_needed(self):
         self.readable_series()
-        self.assertEqual(self.b("mv", "sync-sam", "resources/x", "--neutral").returncode, 1)
-        self.assertEqual(self.b("mv", "sync-sam").returncode, 1)
+        self.refused("mv", "sync-sam", "resources/x", "--neutral",
+                     says="give either a destination or --neutral")
+        self.refused("mv", "sync-sam", says="give a destination")
+
+    def test_neutral_moves_a_misplaced_meeting_page_to_its_series_path(self):
+        self.series("n-0000a1")
+        self.put("resources/2026-12-09-pat.md",
+                 fm("1:1 with Pat — 2026-12-09", "resource", "done", created="2026-12-09",
+                    extra='parent: "[[n-0000a1]]"\n', tags=["event"]) + "\n## Topics\n")
+        self.put("projects/p1.md", fm("P1") + "\nSee [[2026-12-09-pat]].\n")
+        code, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("`brain mv 2026-12-09-pat --neutral` moves it there", err)
+        self.refused("mv", "2026-12-09-pat", "resources/n-0000a1/2026-12-09-n-0000a1",
+                     says="--neutral")
+        r = self.ok("mv", "2026-12-09-pat", "--neutral")
+        self.assertIn("renamed resources/2026-12-09-pat.md → "
+                      "resources/n-0000a1/2026-12-09-n-0000a1.md", r.stdout)
+        self.assertIn("[[2026-12-09-n-0000a1]]", self.read("projects/p1.md"))
+        self.assertTrue((self.store / "resources/n-0000a1.md").exists())
+        self.assertEqual(self.check()[0], 0, self.check()[1])
+
+    def test_neutral_on_a_readable_series_moves_its_misplaced_meetings_too(self):
+        self.readable_series()
+        self.put("resources/2026-12-16-sync.md",
+                 fm("Sync — 2026-12-16", "resource", "planned", created="2026-12-16",
+                    extra='parent: "[[sync-sam]]"\n', tags=["event"]) + "\n## Topics\n")
+        r = self.ok("mv", "sync-sam", "--neutral")
+        new = re.search(r"→ resources/(n-[0-9a-hjkmnp-tv-z]{6})\.md$", r.stdout, re.M).group(1)
+        self.assertIn(f"renamed resources/2026-12-16-sync.md → resources/{new}/2026-12-16-{new}.md",
+                      r.stdout)
+        self.assertEqual(self.check()[0], 0, self.check()[1])
 
     def test_neutral_renames_the_series_its_folder_and_every_meeting(self):
         self.readable_series()
@@ -220,12 +257,12 @@ class Rename(SeriesCase):
         self.assertIn('subject: "[[sam-roe]]"', self.read(f"resources/{new}.md"))
 
     def test_neutral_refuses_a_page_that_is_not_sensitive(self):
-        r = self.b("mv", "example-area", "--neutral")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("is not a sensitive page: only series, their meetings, and reviews or "
-                      "evidence about a person get neutral IDs", r.stderr)
-        self.put("resources/review-example.md", fm("R", "resource", tags=["perf-review"]))
-        self.assertIn("not a sensitive page", self.b("mv", "review-example", "--neutral").stderr)
+        self.refused("mv", "example-area", "--neutral",
+                     says="is not a sensitive page: only series, their meetings, and reviews or "
+                          "evidence about a person get neutral IDs")
+        self.put("resources/review-example.md", fm("R", "resource", tags=["perf-review"],
+                                                   due="2027-01-08"))
+        self.refused("mv", "review-example", "--neutral", says="not a sensitive page")
 
     def test_neutral_prints_the_dstask_retag_line_for_a_series_known_by_its_stem(self):
         self.readable_series()
@@ -248,11 +285,11 @@ class NeutralRuleN1(SeriesCase):
 
     def test_a_readable_report_review_and_evidence_are_errors_but_own_pages_are_not(self):
         self.put("resources/review-pat.md", fm("R", "resource", tags=["perf-review"],
-                                               extra='subject: "[[pat-doe]]"\n'))
+                                               due="2027-01-08", extra='subject: "[[pat-doe]]"\n'))
         self.put("resources/evidence-pat.md", fm("E", "resource", tags=["evidence"],
                                                  extra='subject: "[[pat-doe]]"\n'))
         self.put("resources/review-me.md", fm("Rm", "resource", tags=["perf-review"],
-                                              extra="subject: me\n"))
+                                              due="2027-01-08", extra="subject: me\n"))
         self.put("resources/evidence-me.md", fm("Em", "resource", tags=["evidence"]))
         code, err = self.check()
         self.assertEqual(code, 1)
@@ -402,14 +439,12 @@ class Meet(SeriesCase):
         self.assertIn("status: planned", self.read(self.path("2026-12-09")))
 
     def test_the_date_must_be_a_date(self):
-        self.assertEqual(self.meet("pat-doe", "--date", "next week").returncode, 1)
+        self.refused("meet", "pat-doe", "--date", "next week", says="next week")
 
     def test_a_held_meeting_is_not_rewritten(self):
         self.meeting(self.sid, "2026-12-02")
-        r = self.meet("pat-doe", "--date", "2026-12-02")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(f"{self.path('2026-12-02')} is done: a held meeting is not rewritten",
-                      r.stderr)
+        self.refused("meet", "pat-doe", "--date", "2026-12-02",
+                     says=f"{self.path('2026-12-02')} is done: a held meeting is not rewritten")
 
     def test_open_topics_are_carried_and_closed_ones_are_not(self):
         self.meeting(self.sid, "2026-12-02",
@@ -650,8 +685,18 @@ class DayAndTokens(SeriesCase):
         self.assertIn("1 meeting", r.stdout)
         self.assertNotIn("Pat", r.stdout)
         r = self.b("health", "--no-fetch", "--notify", extra={"BRAIN_TODAY": "2026-12-17"})
+        self.assertIn("1 meeting", r.stdout)            # the notification has its count
         self.assertNotIn("Pat", r.stdout)
         self.assertNotIn("n-0000a1", r.stdout)
+
+    def test_summary_overdue_counts_the_whole_overdue_section(self):
+        self.meeting("n-0000a1", "2026-12-09")                      # overdue from 12-17
+        self.put("projects/p1.md", fm("P1", due="2026-12-10"))
+        doc = self.day_json(extra={"BRAIN_TODAY": "2027-01-10"})
+        self.assertEqual(sorted(i["type"] for i in doc["sections"]["overdue"]), ["meeting", "page"])
+        self.assertEqual(doc["summary"]["overdue"], len(doc["sections"]["overdue"]))
+        self.assertIn("2 overdue", doc["summary"]["line"])
+        self.assertNotIn("Pat", doc["summary"]["line"])
 
     def test_an_own_review_is_not_sensitive_but_a_report_review_is(self):
         self.put("resources/review-me.md", fm("Review", "resource", "planned", tags=["perf-review"],
