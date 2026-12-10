@@ -9,6 +9,7 @@ Run as `fake_dstask.py [args...]`; the behaviour comes from the environment:
                      context-empty   a context is active: print [] unless the
                                      arguments carry `--` (which bypasses it)
   FAKE_DSTASK_TASKS  a JSON file holding the task list (default: two sample tasks)
+  FAKE_DSTASK_RESOLVED  a JSON file for `show-resolved` (default: no resolved tasks)
   FAKE_DSTASK_ARGV   append each invocation's arguments, one JSON line, to this file
 
 `install(directory, mode)` writes an executable `dstask` shim into `directory`
@@ -46,6 +47,11 @@ def _tasks() -> list:
     return SAMPLE_TASKS
 
 
+def _resolved() -> list:
+    path = os.environ.get("FAKE_DSTASK_RESOLVED")
+    return json.loads(Path(path).read_text(encoding="utf-8")) if path else []
+
+
 def main(argv: list) -> int:
     log = os.environ.get("FAKE_DSTASK_ARGV")
     if log:
@@ -53,7 +59,7 @@ def main(argv: list) -> int:
             fh.write(json.dumps(argv) + "\n")
     mode = os.environ.get("FAKE_DSTASK_MODE", "json")
     if mode == "json":
-        print(json.dumps(_tasks(), indent=2))
+        print(json.dumps(_resolved() if argv[:1] == ["show-resolved"] else _tasks(), indent=2))
         return 0
     if mode == "exit1":
         print("dstask: simulated failure", file=sys.stderr)
@@ -71,7 +77,8 @@ def main(argv: list) -> int:
     return 2
 
 
-def install(directory: str | Path, mode: str = "json", tasks: str | Path | None = None) -> Path:
+def install(directory: str | Path, mode: str = "json", tasks: str | Path | None = None,
+            resolved: str | Path | None = None) -> Path:
     """Write an executable `dstask` shim into `directory`; returns its path."""
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
@@ -81,6 +88,8 @@ def install(directory: str | Path, mode: str = "json", tasks: str | Path | None 
     lines = ["#!/bin/sh", f"FAKE_DSTASK_MODE={mode}", "export FAKE_DSTASK_MODE"]
     if tasks is not None:
         lines += [f"FAKE_DSTASK_TASKS='{tasks}'", "export FAKE_DSTASK_TASKS"]
+    if resolved is not None:
+        lines += [f"FAKE_DSTASK_RESOLVED='{resolved}'", "export FAKE_DSTASK_RESOLVED"]
     lines.append(f"exec '{sys.executable}' '{Path(__file__).resolve()}' \"$@\"")
     shim.write_text("\n".join(lines) + "\n", encoding="utf-8")
     shim.chmod(0o755)

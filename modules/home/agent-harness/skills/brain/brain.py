@@ -17,7 +17,8 @@ Subcommands:
   links     lint internal links (broken/ambiguous wikilinks are errors, relative
             markdown paths warn); --to PAGE lists the pages linking to PAGE
   mv        move/rename a page and rewrite [[references]] across the store
-            (--event adopts an authored note filed in raw/ as an event page)
+            (--event adopts an authored note filed in raw/ as an event page;
+            --neutral gives a sensitive page a neutral ID)
   review    read-only briefing: goals, horizon, focus, attention, blocked, overdue, unverified, dstask
   day       the daily view: a ranked pick list, limits, owed and due-soon work (--json:
             brain.day/1; never fetches, never writes)
@@ -25,6 +26,11 @@ Subcommands:
   set       set one frontmatter field (validated), stamping dates
   unset     remove one optional frontmatter field (never a required one)
   tag       add and remove tags: brain tag PAGE +a -b
+  meet      a 1:1 or group meeting of a series: create or refresh its page, carry the open
+            topics, list the promises (--prep, --list read only)
+  evidence  prepend one evidence line to a person's (or your own) evidence page
+  perf      assemble a performance review's evidence (--write, --json) or create the next
+            review page (--new)
   config    the effective settings (brain.toml, local.toml) and where each comes
             from; --page for one page's resolution chain and activity, --check to validate
   activity  each page's last activity (a body or status change, or a log line naming
@@ -144,6 +150,13 @@ PERF_REVIEW_TAG = "perf-review"
 EVIDENCE_TAG = "evidence"
 SHAPE_TAGS = (PERSON_TAG, ORG_TAG, EVENT_TAG, DIGEST_TAG, SERIES_TAG, PERF_REVIEW_TAG,
               EVIDENCE_TAG)
+# A series is listed by `mocs/meetings.md` (its meetings are events, reached from it).
+CATALOGUED_ELSEWHERE = CATALOGUED_ELSEWHERE | {SERIES_TAG}
+# A neutral ID: `n-` and six Crockford base32 characters, drawn at random (the file name of
+# a sensitive page says nothing about who it is about; see "Neutral IDs" below).
+NEUTRAL_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+NEUTRAL_RE = re.compile(r"n-[0-9a-hjkmnp-tv-z]{6}")
+MEETINGS_MOC = "mocs/meetings.md"
 # A tag, as `brain tag` writes it.
 TAG_RE = re.compile(r"[a-z][a-z0-9-]*")
 # A raw/ markdown file at least this big wants a digest page: below it, reading
@@ -660,9 +673,9 @@ CONFIG_KEYS = tuple(
             lo=0, hi=30),
         _ck("reviews.lead_days", "int", 14, "days before a review that preparing it is flagged",
             lo=0, hi=90),
-        _ck("reviews.cycle", "str", "", "how often each person is reviewed (Nd, Nw, Nm); empty = off",
+        _ck("reviews.cycle", "str", "", "how often your own review comes round (Nd, Nw, Nm); empty = off",
             "person `review_cycle`", pattern=_CADENCE_PAT, allow_empty=True, note="Nd, Nw or Nm"),
-        _ck("reviews.anchor", "date", None, "the date review cycles count from (set with `cycle`)",
+        _ck("reviews.anchor", "date", None, "the date your own review cycle counts from (set with `cycle`)",
             "person `review_anchor`"),
         _ck("schema.extra_fields", "list", [],
             "frontmatter keys this store adds to the built-in fields",
@@ -2431,6 +2444,9 @@ def cmd_check(args) -> int:
             all_errors += _cycle_errors(pages_here)
             all_errors += _horizon_errors(pages_here)
             all_errors += _ref_findings(pages_here)
+            v20_errs, v20_warns = _v20_findings(pages_here, bool(args.staged))
+            all_errors += v20_errs
+            all_warnings += v20_warns
             perrs, pwarns = _personal_findings(source, pages_here)
             all_errors += perrs
             all_warnings += pwarns
@@ -2686,6 +2702,9 @@ def cmd_reindex(args) -> int:
     directories = [d for moc, tag in DIRECTORIES
                    if (d := _directory_render(all_parsed, moc, tag, dup))
                    and d[1] != d[2]]
+    meetings_moc = _meetings_render(all_parsed, dup)
+    if meetings_moc is not None and meetings_moc[1] != meetings_moc[2]:
+        directories.append(meetings_moc)
 
     if args.check:
         stale = []
@@ -2703,7 +2722,8 @@ def cmd_reindex(args) -> int:
     print(f"reindexed {rel(index)}")
     for path, text, _ in directories:
         path.write_text(text, encoding="utf-8")
-        print(f"refreshed 'Where they appear' in {rel(path)}")
+        print(f"refreshed {rel(path)}" if rel(path) == MEETINGS_MOC
+              else f"refreshed 'Where they appear' in {rel(path)}")
     if missing_summary:
         print(f"note: {len(missing_summary)} page(s) have no 'summary' "
               f"(used title as fallback): {', '.join(sorted(set(missing_summary)))}",
@@ -2766,7 +2786,7 @@ def _directory_render(pages: list, moc: str, tag: str,
     # generated column links the pages of the other's entries (a company's row in
     # orgs.md lists its people's pages), so counting it would put [[orgs]] in every
     # person's row — one projection feeding another, not a real appearance.
-    directory_mocs = {m for m, _ in DIRECTORIES}
+    directory_mocs = {m for m, _ in DIRECTORIES} | {MEETINGS_MOC}
     sources = [q for q in pages if rel(q.path) not in directory_mocs]
     targets = [(q, _page_wiki_targets(q)) for q in sources]
     appearances = {
@@ -2806,6 +2826,41 @@ def _directory_render(pages: list, moc: str, tag: str,
     if not found:
         return None
     return ppath, "\n".join(lines), old
+
+
+def _meetings_render(pages: list, ambiguous: frozenset = frozenset()) -> tuple | None:
+    """(path, new_text, old_text) for `mocs/meetings.md` with its generated region
+    rewritten: one line per series (its title through an alias, who it is with, the
+    cadence, the last and the next meeting). It depends on the pages alone, never
+    on the date, so a committed copy does not go stale overnight. None when the
+    file or its region is missing."""
+    ppath = brain_dir() / MEETINGS_MOC
+    try:
+        old = ppath.read_text(encoding="utf-8")
+    except (FileNotFoundError, UnicodeDecodeError, OSError):
+        return None
+    if GEN_BEGIN not in old or GEN_END not in old:
+        return None
+    fm_pages = [p for p in pages if p.has_fm]
+    index = _RefIndex(fm_pages)
+    cfg = _default_config()
+    lines = []
+    series = sorted((p for p in fm_pages if has_tag(p, SERIES_TAG)),
+                    key=lambda p: (str(p.fields.get("title") or p.slug).lower(), rel(p.path)))
+    for s in series:
+        st = _series_state(s, fm_pages, cfg, index)
+        title = re.sub(r"[|\]\[]", " ", str(s.fields.get("title") or s.slug)).strip()
+        who = ", ".join(f"[[{page_ref(p, ambiguous)}]]" for p in st["people"]) or "—"
+        status = s.fields.get("status")
+        bits = [f"with {who}", str(s.fields.get("cadence") or "no cadence"),
+                f"last {st['last'] or '—'}", f"next {st['next'] or '—'}"]
+        if status != "active":
+            bits.append(str(status))
+        lines.append(f"- [[{page_ref(s, ambiguous)}|{title}]] — " + " · ".join(bits))
+    body = "\n".join(lines) if lines else "_(no series)_"
+    pre = old.split(GEN_BEGIN)[0]
+    post = old.split(GEN_END, 1)[1]
+    return ppath, f"{pre}{GEN_BEGIN}\n\n{body}\n\n{GEN_END}{post}", old
 
 
 # --------------------------------------------------------------------------
@@ -3169,12 +3224,66 @@ _DIGEST_BODY = """
 <!-- Optional. What the source is silent on, so nobody assumes it answered. -->
 """
 
+# A recurring one-to-one or group meeting. Its meetings are event pages under
+# resources/<id>/ (`brain meet`); what is current is computed, never written here.
+_SERIES_BODY = """
+<!-- One line: who this recurring meeting is with and what it is for. -->
+<!-- TODO: fill -->
+
+## Purpose
+
+<!-- REWRITE IN PLACE. Why the meeting exists and what a good one produces. -->
+
+## Agreements
+
+<!-- REWRITE IN PLACE. How you run it: cadence, who prepares, what is always on the agenda. -->
+
+<!-- Meetings: `brain meet <person or id>`. Last and next dates are computed from the meeting pages. -->
+"""
+
+# A performance review: an occasion, not work in flight. `brain perf --write` fills the
+# Evidence region from the evidence page, the pages under the parent and dstask.
+_PERF_REVIEW_BODY = """
+<!-- One line: whose review, for which period. -->
+<!-- TODO: fill -->
+
+## What is judged
+
+<!-- REWRITE IN PLACE. The criteria, each linked to its source. -->
+
+## Assessment
+
+<!-- Your own text, written before the review. -->
+
+## Evidence
+
+<!-- Generated by `brain perf <this page> --write` until the page is done. -->
+
+## Outcome
+
+<!-- APPEND after the review. Agreed goals become goal pages. -->
+"""
+
+# The evidence collected for one subject (a person, or you): newest line first.
+_EVIDENCE_BODY = """
+<!-- What this page collects, and about whom. -->
+
+## Evidence
+
+<!-- One line per item, newest first, prepended with `brain evidence "<text>"`:
+     - YYYY-MM-DD — what happened and its impact[ — [[page]]][ (from [[person]])]
+     Existing lines are never edited. -->
+"""
+
 # tag -> skeleton for the tagged resource shapes (`new resource --person` etc.)
 TAG_TEMPLATES = {
     PERSON_TAG: _PERSON_BODY,
     ORG_TAG: _ORG_BODY,
     EVENT_TAG: _EVENT_BODY,
     DIGEST_TAG: _DIGEST_BODY,
+    SERIES_TAG: _SERIES_BODY,
+    PERF_REVIEW_TAG: _PERF_REVIEW_BODY,
+    EVIDENCE_TAG: _EVIDENCE_BODY,
 }
 
 BODY_TEMPLATES = {
@@ -3201,6 +3310,45 @@ def cmd_new(args) -> int:
     if status not in STATUSES:
         die(f"status must be one of {STATUSES}")
     bucket = KIND_BUCKET[kind]
+    # v20 shapes: a series, a perf review, an evidence page. A series, and a review or
+    # evidence page about a person, is sensitive: it takes a neutral ID, never a slug.
+    series, perf, evid = (getattr(args, k, False) for k in ("series", "perf_review", "evidence"))
+    shape_flag = "--series" if series else "--perf-review" if perf else "--evidence" if evid else None
+    if shape_flag and kind != "resource":
+        die(f"{shape_flag} applies to `new resource`")
+    if not series:
+        for opt, flag in (("with_", "--with"), ("cadence", "--cadence"),
+                          ("grace_days", "--grace-days"), ("dstask_tag", "--dstask-tag")):
+            if getattr(args, opt, None) is not None:
+                die(f"{flag} applies to --series")
+    if not (perf or evid) and getattr(args, "subject", None) is not None:
+        die("--subject applies to --perf-review and --evidence")
+    shape_fields: dict = {}
+    if series:
+        if not getattr(args, "with_", None):
+            die("--series needs --with <person> (a comma list for a group)")
+        shape_fields["with"] = _coerce_field(FIELDS_BY_NAME["with"], args.with_)
+        for opt, name in (("cadence", "cadence"), ("grace_days", "grace_days"),
+                          ("dstask_tag", "dstask_tag")):
+            v = getattr(args, opt, None)
+            if v is not None:
+                shape_fields[name] = _coerce_field(FIELDS_BY_NAME[name], str(v))
+    subject = (getattr(args, "subject", None) or "").strip()
+    if (perf or evid) and subject and subject != "me":
+        shape_fields["subject"] = _coerce_field(FIELDS_BY_NAME["subject"], subject)
+    neutral = series or "subject" in shape_fields
+    if neutral:
+        if args.slug:
+            die("a sensitive page gets a neutral ID: omit the slug")
+        args.slug = _neutral_id()
+    elif shape_flag and not args.slug:
+        die(f"{shape_flag} for yourself needs a slug (a page about a person takes a neutral ID)")
+    if series and status == "idea":
+        status = "active"
+    elif perf and status == "idea":
+        status = "planned"
+    elif evid and status == "idea":
+        status = "active"
     # A slug may carry subdirectory components (`new resource scripts/deploy`),
     # matching what the store already grows organically (nested resources are
     # discovered by rglob, validated, and indexed by path) — without this, the
@@ -3234,12 +3382,15 @@ def cmd_new(args) -> int:
                 f"ambiguous; pick another slug, or `brain mv` the old page first")
     path.parent.mkdir(parents=True, exist_ok=True)
     # The date prefix an event slug carries is the filename's job, not the title's.
-    title = args.title or re.sub(r"^\d{4}-\d{2}-\d{2}-", "", parts[-1]).replace("-", " ").title()
+    title = args.title or (
+        {"series": "Meeting series", "perf": "Performance review", "evid": "Evidence"}[
+            "series" if series else "perf" if perf else "evid"] if neutral
+        else re.sub(r"^\d{4}-\d{2}-\d{2}-", "", parts[-1]).replace("-", " ").title())
     fields = {
         "title": title, "kind": kind, "status": status, "owner": "me",
         "created": today(), "updated": today(),
     }
-    if status == "active":
+    if status == "active" and not shape_flag:
         fields["started"] = today()
     if status == "done":
         fields["finished"] = today()
@@ -3254,14 +3405,18 @@ def cmd_new(args) -> int:
             if opt == "parent" and "[[" not in v:
                 v = f"[[{v}]]"  # a parent is a reference — the gate must see it
             fields[opt] = v
+    fields.update(shape_fields)
     tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
     shape = next((t for t, on in ((PERSON_TAG, getattr(args, "person", False)),
+                                  (SERIES_TAG, series), (PERF_REVIEW_TAG, perf),
+                                  (EVIDENCE_TAG, evid),
                                   (ORG_TAG, getattr(args, "org", False)),
                                   (EVENT_TAG, getattr(args, "event", False)),
                                   (DIGEST_TAG, bool(getattr(args, "digest_of", None))))
                   if on), None)
     if shape:
-        flag = "--digest-of" if shape == DIGEST_TAG else f"--{shape}"
+        flag = ("--digest-of" if shape == DIGEST_TAG
+                else "--perf-review" if shape == PERF_REVIEW_TAG else f"--{shape}")
         if kind != "resource":
             die(f"{flag} applies to `new resource` (a{'n' if shape[0] in 'aeiou' else ''} "
                 f"{shape} page is a resource)")
@@ -3292,6 +3447,8 @@ def cmd_new(args) -> int:
     errs, _ = validate_page(page, required_fm=True)
     if kind == "goal":
         errs += _horizon_findings(page)
+    if shape_fields:
+        errs += _store_findings(page)
     if errs:
         die("refusing to write invalid page:\n  " + "\n  ".join(errs))
     write_page(page)
@@ -3615,10 +3772,145 @@ def _adopt_event(page: Page, parent: str | None) -> None:
     write_page(page)
 
 
+def _refuse_neutral_again(src: Path) -> None:
+    """`mv --neutral` on a page that already has its neutral ID says so."""
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    index = _RefIndex(pages)
+    page = next((p for p in pages if p.path.resolve() == src.resolve()), None)
+    kind = _sensitive_kind(page, index) if page is not None else None
+    if kind is not None and _stem_is_neutral(page, kind, index):
+        die(f"{rel(src)} already has its neutral ID: a neutral ID never needs renaming — "
+            f"change what it says with `brain set {page.slug} title …`")
+
+
+def _stem_is_neutral(page: Page, kind: str, index: _RefIndex) -> bool:
+    """Whether a sensitive page already sits at its neutral path: a series and a
+    report page by stem, a meeting page by `<date>-<series id>` in the series' folder."""
+    if kind == "meeting":
+        series = index.parent_of(page)
+        if series is None or not NEUTRAL_RE.fullmatch(series.slug):
+            return False
+        return rel(page.path) == f"resources/{series.slug}/{_meeting_date(page)}-{series.slug}.md" \
+            if _meeting_date(page) else False
+    return bool(NEUTRAL_RE.fullmatch(page.slug))
+
+
+def _link_rewriter(pairs: list):
+    """A function (text) -> (text, count) retargeting `[[ref]]` links store-wide for
+    [(old path ref, old stem, new path ref, new stem)]: a path-form link stays
+    path-form and a bare one stays bare (the rename is never a move)."""
+    pats = []
+    for old_ref, old_stem, new_ref, new_stem in pairs:
+        pats.append((re.compile(r"\[\[[ \t]*" + re.escape(old_ref) + r"[ \t]*([\]|#])"),
+                     f"[[{new_ref}\\1"))
+        pats.append((re.compile(r"\[\[[ \t]*" + re.escape(old_stem) + r"[ \t]*([\]|#])"),
+                     f"[[{new_stem}\\1"))
+
+    def apply(text: str) -> tuple:
+        n = 0
+        for pat, repl in pats:
+            text, k = _sub_outside_verbatim(pat, repl, text)
+            n += k
+        return text, n
+    return apply
+
+
+def _mv_neutral(src: Path) -> int:
+    """`brain mv <readable sensitive page> --neutral`: a fresh neutral ID for a
+    series (its folder and every meeting page follow it) or a review or evidence
+    page about a person, with every link rewritten."""
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    index = _RefIndex(pages)
+    page = next((p for p in pages if p.path.resolve() == src.resolve()), None)
+    kind = _sensitive_kind(page, index) if page is not None else None
+    if kind is None:
+        die(f"{rel(src)} is not a sensitive page: only series, their meetings, and reviews or "
+            f"evidence about a person get neutral IDs")
+    if kind == "meeting":
+        series = index.parent_of(page)
+        die(f"{rel(src)} is a meeting page: its series gets the neutral ID "
+            f"(brain mv {series.slug if series else '<series>'} --neutral), and every meeting "
+            f"page follows it")
+    old = page.slug
+    new = _neutral_id()
+    renames = [(src, brain_dir() / "resources" / f"{new}.md")]
+    meetings = _meetings_of(page, pages, index) if kind == "series" else []
+    for date, m in meetings:
+        if m.path.name != f"{date}-{old}.md" or m.path.parent.name != old:
+            die(f"{rel(m.path)} is not named resources/{old}/<YYYY-MM-DD>-{old}.md — move it "
+                f"there first, then `brain mv {old} --neutral`")
+        renames.append((m.path, brain_dir() / "resources" / new / f"{date}-{new}.md"))
+    for _, dst in renames:
+        if dst.exists():
+            die(f"destination already exists: {rel(dst)}")
+    pairs = []
+    for s, d in renames:
+        s_rel, d_rel = rel(s)[: -len(".md")], rel(d)[: -len(".md")]
+        pairs.append((s_rel, s.stem, d_rel, d.stem))
+        d.parent.mkdir(parents=True, exist_ok=True)
+        s.rename(d)
+        print(f"renamed {s_rel}.md → {d_rel}.md")
+    folder = brain_dir() / "resources" / old
+    if folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+    apply = _link_rewriter(pairs)
+    rewritten, total = [], 0
+    for f in _store_md_files():
+        fr = rel(f)
+        if fr in ("AGENTS.md", "CLAUDE.md", "README.md") or fr.startswith("raw/"):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        text, n = apply(text)
+        if n:
+            f.write_text(text, encoding="utf-8")
+            rewritten.append(fr)
+            total += n
+    moved = parse_page(renames[0][1])
+    moved.fields["updated"] = today()
+    write_page(moved)
+    print(f"{total} link(s) rewritten in {len(rewritten)} file(s)"
+          + (f": {', '.join(rewritten)}" if rewritten else ""))
+    cmd_reindex(argparse.Namespace(check=False))
+    _retag_hints(moved, old, new)
+    return 0
+
+
+def _refuse_sensitive_move(src: Path) -> None:
+    """A sensitive page is never moved or renamed by hand: a neutral ID needs no
+    renaming, and a readable stem is replaced by `--neutral` (N1)."""
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    index = _RefIndex(pages)
+    page = next((p for p in pages if p.path.resolve() == src.resolve()), None)
+    kind = _sensitive_kind(page, index) if page is not None else None
+    if kind is None:
+        return
+    ref = page.slug
+    if _stem_is_neutral(page, kind, index):
+        die(f"{rel(src)} is a sensitive page with a neutral ID: a neutral ID never needs "
+            f"renaming — change what it says with `brain set {ref} title …`")
+    die(f"{rel(src)}: a sensitive page needs a neutral ID — `brain mv {ref} --neutral` "
+        f"(it is never given a readable stem)")
+
+
 def cmd_mv(args) -> int:
     buckets = REQUIRED_BUCKETS + OPTIONAL_BUCKETS
     src = resolve_page(args.page)
     srel = rel(src)
+    neutral = getattr(args, "neutral", False)
+    if neutral and args.dest:
+        die("--neutral picks the new name itself: give either a destination or --neutral")
+    if not neutral and not args.dest:
+        die("give a destination (<bucket>/<slug>), or --neutral for a sensitive page")
+    if neutral:
+        if args.event or args.parent:
+            die("--event/--parent do not combine with --neutral")
+        _refuse_neutral_again(src)
+        return _mv_neutral(src)
+    if not srel.startswith("raw/"):
+        _refuse_sensitive_move(src)
     # v16: the one way out of raw/. raw/ holds what was EXCHANGED (received,
     # or sent and frozen as sent); a note you wrote for yourself (prep, a call
     # script) filed there by mistake is adopted as an event page: moved to
@@ -3754,6 +4046,1005 @@ def _retag_hints(page: Page, old: str, new: str) -> None:
 
 
 # --------------------------------------------------------------------------
+# Neutral IDs, series and meetings, reviews and evidence (v20, design D1, D2, D7)
+#
+# A *sensitive* page is one whose very file name would say who it is about: a
+# series (a recurring 1:1 or group meeting) and its meeting pages, and a
+# perf-review or evidence page whose `subject` is a person. Git never hides
+# paths, so such a page is named by a neutral ID (`n-` plus six random Crockford
+# base32 characters) from its first commit on; `new` picks it and refuses a
+# slug, `mv` refuses to rename a page that already has one, and N1 and N2 (the
+# gate and `check`) refuse a readable stem, or a commit that stages a sensitive
+# page together with the person it names. Everything else keeps a readable stem.
+# --------------------------------------------------------------------------
+
+def _taken_stems() -> set:
+    """Every stem a new neutral ID must avoid: the store's markdown files and
+    the folders of the page buckets (a series' meetings live in a folder named
+    after it)."""
+    taken = {p.stem for p in _store_md_files()}
+    for bucket in REQUIRED_BUCKETS + OPTIONAL_BUCKETS:
+        d = brain_dir() / bucket
+        if d.is_dir():
+            taken |= {x.name for x in d.rglob("*") if x.is_dir()}
+    return taken
+
+
+def _neutral_id(taken: set | None = None) -> str:
+    """A fresh neutral ID, redrawn while it clashes with a stem in `taken`
+    (default: the store's). The draw is `_random()`: seeded under the test clock."""
+    taken = _taken_stems() if taken is None else taken
+    while True:
+        rnd = _random()
+        nid = "n-" + "".join(rnd.choice(NEUTRAL_ALPHABET) for _ in range(6))
+        if nid not in taken:
+            return nid
+
+
+def _person_subject(page: Page) -> bool:
+    """True when the page's `subject` names someone other than the owner."""
+    subject = page.fields.get("subject")
+    return isinstance(subject, str) and subject.strip() not in ("", "me")
+
+
+def _sensitive_kind(page: Page, index: _RefIndex | None) -> str | None:
+    """`series`, `meeting` (a page whose `parent` is a series) or `report` (a
+    perf-review or evidence page about a person), else None. This is the whole
+    list: nothing else gets a neutral ID."""
+    tags = set(page.fields.get("tags") or []) if isinstance(page.fields.get("tags"), list) else set()
+    if SERIES_TAG in tags:
+        return "series"
+    if tags & {PERF_REVIEW_TAG, EVIDENCE_TAG} and _person_subject(page):
+        return "report"
+    parent = index.parent_of(page) if index is not None else None
+    if parent is not None and has_tag(parent, SERIES_TAG):
+        return "meeting"
+    return None
+
+
+def _sensitive_paths(pages: list, index: _RefIndex | None = None) -> dict:
+    """{store-relative path: kind} of every sensitive page."""
+    index = index or _RefIndex(pages)
+    out = {}
+    for pg in pages:
+        if not pg.has_fm:
+            continue
+        kind = _sensitive_kind(pg, index)
+        if kind:
+            out[rel(pg.path)] = kind
+    return out
+
+
+def _subject_key(page: Page, index: _RefIndex) -> str:
+    """Who a review or evidence page is about: `me`, or the person page's path."""
+    subject = page.fields.get("subject")
+    if not isinstance(subject, str) or subject.strip() in ("", "me"):
+        return "me"
+    target = index.resolve(subject)
+    return rel(target.path) if target is not None else _ref_target(subject)
+
+
+# -- sections of a page body, topics ----------------------------------------
+
+def _heading_range(clean: list, name: str) -> tuple | None:
+    """(heading line, end line) of the `## name` section in `clean` (the text's
+    lines with verbatim and generated regions blanked); the end is the next
+    `#` or `##` heading, or the end of the text."""
+    for i, ln in enumerate(clean):
+        if re.match(rf"^##\s+{re.escape(name)}\s*$", ln):
+            j = i + 1
+            while j < len(clean) and not re.match(r"^#{1,2}\s", clean[j]):
+                j += 1
+            return i, j
+    return None
+
+
+def _body_start(text: str) -> int:
+    """The line index where a page's body starts (0 without frontmatter)."""
+    if text.startswith("---\n"):
+        end = text.find("\n---", 3)
+        if end != -1:
+            return text[:end + 4].count("\n") + 1
+    return 0
+
+
+class Topic(NamedTuple):
+    id: str
+    text: str
+    ticked: bool
+    struck: bool
+    carried: bool
+    line: int
+
+
+_TOPIC_BOX = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s*(.*)$")
+_TOPIC_MARK = re.compile(r"↩\s*(\d{4}-\d{2}-\d{2})#([0-9a-f]{6})\s*—\s*(.*)$")
+_STRUCK = re.compile(r"~~(.*)~~")
+TOPICS_COMMENT = ("<!-- Checkboxes: tick a topic once it has been talked through. `brain meet` copies "
+                  "every still-open",
+                  "     topic of the series here, marked with an arrow. Drop one on purpose by "
+                  "striking it: - [ ] ~~text~~ -->")
+
+
+def _topic_id(date: str, text: str) -> str:
+    """`<origin date>#<h6>`: the first six hex characters of the SHA-1 of the
+    topic's text, trimmed and with internal whitespace collapsed."""
+    import hashlib  # noqa: PLC0415
+    return f"{date}#{hashlib.sha1(' '.join(text.split()).encode('utf-8')).hexdigest()[:6]}"
+
+
+def _topics_of(text: str, date: str) -> list:
+    """The checkbox lines under `## Topics`. A carried line (`↩ date#h6 — text`)
+    keeps its identity whatever its text says; a fresh one takes `date`, the
+    meeting's, as its origin. Struck (`~~text~~`) and ticked topics are closed."""
+    raw = text.split("\n")
+    clean = _lintable(_blank_generated(text)).split("\n")
+    span = _heading_range(clean, "Topics")
+    if span is None:
+        return []
+    out = []
+    for i in range(span[0] + 1, span[1]):
+        if not _TOPIC_BOX.match(clean[i]):
+            continue
+        m = _TOPIC_BOX.match(raw[i])
+        ticked, content = m.group(1) in "xX", m.group(2).strip()
+        struck = False
+        s = _STRUCK.fullmatch(content)
+        if s:
+            struck, content = True, s.group(1).strip()
+        mark = _TOPIC_MARK.match(content)
+        tid, body = (f"{mark.group(1)}#{mark.group(2)}", mark.group(3).strip()) if mark \
+            else (None, content)
+        s = _STRUCK.fullmatch(body)
+        if s:
+            struck, body = True, s.group(1).strip()
+        if not body:
+            continue
+        out.append(Topic(tid or _topic_id(date, body), body, ticked, struck, bool(mark), i))
+    return out
+
+
+def _meeting_date(page: Page) -> str | None:
+    """A meeting page's date: its file name's prefix."""
+    m = re.match(r"(\d{4}-\d{2}-\d{2})-", page.slug)
+    return m.group(1) if m and is_valid_date(m.group(1)) else None
+
+
+def _meetings_of(series: Page, pages: list, index: _RefIndex) -> list:
+    """[(date, page)] of the series' meeting pages (those whose `parent` is it),
+    oldest first."""
+    out = [(d, p) for p in pages if p is not series and index.parent_of(p) is series
+           and (d := _meeting_date(p))]
+    return sorted(out, key=lambda x: (x[0], rel(x[1].path)))
+
+
+def _is_held(page: Page) -> bool:
+    return page.fields.get("status") == "done"
+
+
+def _is_planned(page: Page) -> bool:
+    return page.fields.get("status") not in ("done", "archived")
+
+
+def _open_topics(held: list) -> dict:
+    """{identity: text} of the topics still open after the held meetings
+    [(date, page)], oldest first: unticked and unstruck on a held page, and not
+    ticked or struck on a later one. The text is the latest wording."""
+    state: dict = {}
+    for date, page in held:
+        for t in _topics_of(page.body, date):
+            state[t.id] = (not (t.ticked or t.struck), t.text)
+    return {k: v[1] for k, v in state.items() if v[0]}
+
+
+def _series_people(series: Page, index: _RefIndex) -> list:
+    """The person pages a series is `with` (those that resolve)."""
+    return [p for ref in _ref_values(series.fields.get("with")) if (p := index.resolve(ref))]
+
+
+def _series_state(series: Page, pages: list, cfg: Config, index: _RefIndex | None = None) -> dict:
+    """Where a series stands, computed and never stored (design D1): `last` is
+    the latest held meeting, `next` the earliest planned one, else `last` plus
+    the cadence, else `created` plus the cadence (None without a cadence).
+    Overdue (an active series): `next` plus its grace days is before today, or a
+    planned page is dated before today."""
+    index = index or _RefIndex(pages)
+    now = today()
+    meetings = _meetings_of(series, pages, index)
+    held = [(d, p) for d, p in meetings if _is_held(p)]
+    planned = [(d, p) for d, p in meetings if _is_planned(p)]
+    last = held[-1][0] if held else None
+    nxt = planned[0][0] if planned else None
+    cadence = str(series.fields.get("cadence") or "")
+    base = last or str(series.fields.get("created") or "")
+    if nxt is None and cadence and is_valid_date(base):
+        try:
+            nxt = _add_cadence(datetime.date.fromisoformat(base), cadence).isoformat()
+        except ValueError:
+            nxt = None
+    grace = _resolve_field(series, "grace_days", cfg, index).value
+    past = [d for d, _ in planned if d < now]
+    late = nxt is not None and (datetime.date.fromisoformat(nxt)
+                                + datetime.timedelta(days=grace)).isoformat() < now
+    active = series.fields.get("status") == "active"
+    return {
+        "page": series, "last": last, "next": nxt, "grace": grace,
+        "overdue": active and (late or bool(past)), "planned_past": past,
+        "held": held, "planned": planned, "meetings": meetings,
+        "open_topics": _open_topics(held), "people": _series_people(series, index),
+    }
+
+
+# -- brain meet -------------------------------------------------------------
+
+def _resolve_series(ref: str, pages: list, index: _RefIndex) -> Page:
+    """The series `ref` names: its ID, or a person page, which means the one
+    active series whose `with` is exactly that person. Anything else, none or
+    several: a refusal naming the candidates."""
+    path = resolve_page(ref)
+    page = next((p for p in pages if p.path.resolve() == path.resolve()), None)
+    if page is None:
+        die(f"'{ref}' is not a page with frontmatter")
+    if has_tag(page, SERIES_TAG):
+        return page
+    if not has_tag(page, PERSON_TAG):
+        die(f"'{ref}' is neither a series nor a person page")
+    me = rel(page.path)
+    cands = [s for s in pages if has_tag(s, SERIES_TAG) and s.fields.get("status") == "active"
+             and {rel(p.path) for p in _series_people(s, index)} == {me}]
+    if not cands:
+        die(f"no active series with {ref} (a 1:1 series has exactly that person in `with`; "
+            f"create one: brain new resource --series --with {page.slug} --cadence 1w)")
+    if len(cands) > 1:
+        die(f"{len(cands)} active series with {ref}: "
+            + ", ".join(f"{s.fields.get('title') or s.slug} ({s.slug})" for s in cands)
+            + " — name one by its ID")
+    return cands[0]
+
+
+def _series_task_tags(series: Page, index: _RefIndex) -> set:
+    """The dstask tags whose tasks belong to a series: its own `dstask_tag`, else
+    the tag of each person it is with (their `dstask_tag`, else their stem)."""
+    own = series.fields.get("dstask_tag")
+    if own:
+        return {str(own)}
+    return {str(p.fields.get("dstask_tag") or p.slug) for p in _series_people(series, index)}
+
+
+def _promise_lines(tasks: list) -> list:
+    out = []
+    for t in sorted(tasks, key=lambda t: (_task_date(t.get("created")) or "", str(t.get("uuid")))):
+        since = _task_date(t.get("created"))
+        summary = " ".join(str(t.get("summary") or "").replace("-->", "→").split())
+        out.append(f"- {summary}" + (f" (since {since})" if since else "")
+                   + f" — dstask:{str(t.get('uuid') or '')[:8]}")
+    return out or ["- none"]
+
+
+def _promises_region(series: Page, index: _RefIndex, cfg: Config, read: DstaskRead) -> str:
+    """The generated Promises region of a meeting page: open dstask tasks tagged
+    owed (I owe) and waiting (they owe) for this series' people. Dates, never ages."""
+    now = today()
+    begin = (f"<!-- BEGIN generated: brain meet — open dstask tasks for this series on {now} -->")
+    owed_tag, waiting_tag = cfg["tasks.owed_tag"], cfg["tasks.waiting_tag"]
+    if read.state != "ok":
+        body = [f"dstask unavailable ({read.detail}) on {now}"]
+    elif not (owed_tag or waiting_tag):
+        body = ["no task tags configured (tasks.owed_tag, tasks.waiting_tag in brain.toml)"]
+    else:
+        tags = _series_task_tags(series, index)
+        mine = [t for t in read.tasks if tags & {str(x) for x in (t.get("tags") or [])}]
+        owed = [t for t in mine if owed_tag and owed_tag in (t.get("tags") or [])]
+        waiting = [t for t in mine if waiting_tag and waiting_tag in (t.get("tags") or [])]
+        body = ["I owe:", *_promise_lines(owed), "They owe:", *_promise_lines(waiting)]
+    return "\n".join([begin, *body, GEN_END])
+
+
+_PROMISES_RE = re.compile(r"<!-- BEGIN generated: brain meet[^\n]*?-->.*?<!-- END generated -->",
+                          re.DOTALL)
+
+
+def _meeting_body(title: str, carries: list, region: str) -> str:
+    topics = "\n".join(TOPICS_COMMENT + tuple(f"- [ ] ↩ {i} — {t}" for i, t in carries))
+    return (f"# {title}\n\n## Topics\n{topics}\n\n## Promises\n{region}\n\n## Notes\n\n"
+            "## Decisions\n<!-- APPEND. `- <what was decided>`. A decision that outlives the "
+            "meeting also goes to the parent page's ## Decisions. -->\n")
+
+
+def _refresh_meeting_text(text: str, date: str, missing: list, region: str) -> str:
+    """A planned meeting page with its `## Topics` heading (inserted after the
+    H1 when missing), the open topics it lacks, and a fresh Promises region.
+    Nothing else is read or rewritten."""
+    def lines_clean():
+        return text.split("\n"), _lintable(_blank_generated(text)).split("\n")
+
+    lines, clean = lines_clean()
+    if _heading_range(clean, "Topics") is None:
+        start = _body_start(text)
+        h1 = next((i for i in range(start, len(clean)) if re.match(r"^#\s", clean[i])), None)
+        at = h1 + 1 if h1 is not None else start
+        lines[at:at] = ["", "## Topics", *TOPICS_COMMENT]
+        text = "\n".join(lines)
+        lines, clean = lines_clean()
+    present = {t.id for t in _topics_of(text, date)}
+    add = [f"- [ ] ↩ {i} — {t}" for i, t in missing if i not in present]
+    if add:
+        span = _heading_range(clean, "Topics")
+        j = span[0] + 1
+        if j < span[1] and lines[j].lstrip().startswith("<!--"):
+            while j < span[1] and "-->" not in lines[j]:
+                j += 1
+            j += 1
+        lines[j:j] = add
+        text = "\n".join(lines)
+        lines, clean = lines_clean()
+    if _PROMISES_RE.search(text):
+        return _PROMISES_RE.sub(lambda m: region, text, count=1)
+    span = _heading_range(clean, "Promises")
+    if span is not None:
+        lines[span[0] + 1:span[0] + 1] = region.split("\n")
+        return "\n".join(lines)
+    notes = _heading_range(clean, "Notes")
+    block = ["## Promises", *region.split("\n"), ""]
+    if notes is not None:
+        lines[notes[0]:notes[0]] = block
+    else:
+        lines += ["", *block[:-1], ""] if lines and lines[-1] == "" else ["", *block[:-1]]
+    return "\n".join(lines)
+
+
+def _decisions_of(text: str) -> list:
+    """The lines of a page's `## Decisions` section that say something."""
+    raw = text.split("\n")
+    clean = _lintable(_blank_generated(text)).split("\n")
+    span = _heading_range(clean, "Decisions")
+    if span is None:
+        return []
+    return [raw[i].strip() for i in range(span[0] + 1, span[1]) if clean[i].strip()]
+
+
+def _meet_prep(series: Page, st: dict, pages: list, index: _RefIndex, cfg: Config) -> int:
+    """`brain meet --prep`: read only."""
+    now = today()
+    head = f"{series.fields.get('title') or series.slug} — prep ({now})"
+    state = f"last {st['last'] or '—'} · next {st['next'] or '—'}" \
+        + (" · overdue" if st["overdue"] else "")
+    out = [head, state]
+    notes = []
+    latest = st["held"][-1][1] if st["held"] else None
+    for page in ([latest] if latest else []) + [p for _, p in st["planned"]]:
+        text = page.path.read_text(encoding="utf-8")
+        if _heading_range(_lintable(_blank_generated(text)).split("\n"), "Topics") is None:
+            notes.append(f"no ## Topics section on {rel(page.path)}")
+    open_topics = st["open_topics"]
+    out += ["", f"Open topics ({len(open_topics)})"]
+    out += [f"  - ↩ {i} — {t}" for i, t in open_topics.items()] or ["  (none)"]
+    read = _dstask_read(cfg)
+    out += ["", "Promises"]
+    region = _promises_region(series, index, cfg, read).split("\n")[1:-1]
+    out += [f"  {ln}" for ln in region]
+    if latest:
+        decisions = _decisions_of(latest.path.read_text(encoding="utf-8"))
+        out += ["", f"Last decisions ({_meeting_date(latest)})"]
+        out += [f"  {ln}" for ln in decisions] or ["  (none)"]
+    out += [""] + notes if notes else []
+    print("\n".join(out))
+    return 0
+
+
+def cmd_meet(args) -> int:
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    index = _RefIndex(pages)
+    cfg, _ = _state_config()
+    series = _resolve_series(args.ref, pages, index)
+    st = _series_state(series, pages, cfg, index)
+    if args.list:
+        for d, p in sorted(st["meetings"], key=lambda x: (x[0], rel(x[1].path)), reverse=True):
+            print(f"{d}  {'held   ' if _is_held(p) else 'planned'}  {rel(p.path)}")
+        return 0
+    if args.prep:
+        return _meet_prep(series, st, pages, index, cfg)
+    status = series.fields.get("status")
+    if status != "active":
+        die(f"{rel(series.path)} is {status}, not active: a series that ended gets no more "
+            f"meetings (brain set {series.slug} status active to resume it)")
+    date = today() if args.date in (None, "today") else args.date
+    if not is_valid_date(date):
+        die(f"--date '{date}' is not YYYY-MM-DD (or 'today')")
+    sid = series.slug
+    path = brain_dir() / "resources" / sid / f"{date}-{sid}.md"
+    existing = next((p for d, p in st["meetings"] if d == date), None)
+    if existing is not None:
+        path = existing.path
+        if _is_held(existing):
+            die(f"{rel(path)} is done: a held meeting is not rewritten")
+    elif path.exists():
+        die(f"{rel(path)} exists but is not a meeting of {sid}: its `parent` should be [[{sid}]]")
+    open_topics = list(_open_topics([(d, p) for d, p in st["held"] if d < date]).items())
+    region = _promises_region(series, index, cfg, _dstask_read(cfg))
+    title = f"{series.fields.get('title') or sid} — {date}"
+    changed = True
+    if existing is None:
+        fields = {"title": title, "kind": "resource",
+                  "status": "planned" if date >= today() else "done", "owner": "me",
+                  "created": today(), "updated": today()}
+        if fields["status"] == "done":
+            fields["finished"] = date
+        fields.update(parent=f"[[{sid}]]", tags=[EVENT_TAG])
+        page = Page(path, fields, list(fields), _meeting_body(title, open_topics, region),
+                    has_fm=True)
+        errs, _ = validate_page(page, required_fm=True)
+        if errs:
+            die("refusing to write invalid page:\n  " + "\n  ".join(errs))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_page(page)
+    else:
+        old = path.read_text(encoding="utf-8")
+        page = parse_page(path, old)
+        new_body = _refresh_meeting_text(page.body, date, open_topics, region)
+        changed = new_body != page.body
+        if changed:
+            page.body = new_body
+            page.fields["updated"] = today()
+            write_page(page)
+    others = [rel(p.path) for d, p in st["planned"] if d != date and p.path != path]
+    for o in others:
+        print(f"note: {o} is still planned — delete it if the meeting moved, or `brain done` it "
+              "if it was held", file=sys.stderr)
+    if changed:
+        print(rel(path))
+    else:
+        print(f"unchanged {rel(path)}", file=sys.stderr)
+    return 0
+
+
+# -- the gate's rules for these pages (N1, N2, carry, evidence) ----------------
+
+_EVIDENCE_LINE = re.compile(
+    r"^- (\d{4}-\d{2}-\d{2}) — (\S(?:(?!\[\[).)*?)"
+    r"( — \[\[[^\[\]\n]+\]\])?( \(from \[\[[^\[\]\n]+\]\]\))?$")
+EVIDENCE_FORM = "- YYYY-MM-DD — <what happened, impact>[ — [[page]]][ (from [[person]])]"
+
+
+def _evidence_line_ok(line: str) -> bool:
+    """Whether one `## Evidence` line has the form
+    `- YYYY-MM-DD — <what happened, impact>[ — [[page]]][ (from [[person]])]`."""
+    m = _EVIDENCE_LINE.match(line.rstrip())
+    return bool(m) and is_valid_date(m.group(1))
+
+
+def _section_lines(text: str, name: str) -> list:
+    """[(1-based line number, line)] of the non-blank lines under `## name`,
+    comments, code and generated regions left out; [] when there is no such
+    section."""
+    raw = text.split("\n")
+    clean = _lintable(_blank_generated(text)).split("\n")
+    span = _heading_range(clean, name)
+    if span is None:
+        return []
+    return [(i + 1, raw[i]) for i in range(span[0] + 1, span[1]) if clean[i].strip()]
+
+
+def _evidence_lines(text: str) -> list:
+    return [ln for _, ln in _section_lines(text, "Evidence")]
+
+
+def _staged_changes() -> dict:
+    """{path: status letter} of the staged diff, renames shown as a delete and an
+    add (so a renamed page is judged at its new path)."""
+    r = _git_store("diff", "--cached", "--name-status", "--no-renames")
+    out: dict = {}
+    if r.state != "ok":
+        return out
+    for ln in r.stdout.splitlines():
+        status, _, path = ln.partition("\t")
+        if path:
+            out[path] = status[:1]
+    return out
+
+
+def _has_head() -> bool:
+    return _git_store("rev-parse", "--verify", "-q", "HEAD").state == "ok"
+
+
+def _n1_message(page: Page, index: _RefIndex) -> str:
+    r = rel(page.path)
+    head = f"{r}: a sensitive page needs a neutral ID"
+    series = index.parent_of(page)
+    if page.fields.get("tags") and SERIES_TAG in (page.fields.get("tags") or []):
+        series = None
+    if series is not None and has_tag(series, SERIES_TAG):
+        if NEUTRAL_RE.fullmatch(series.slug):
+            return (f"{head} — a meeting page of [[{series.slug}]] sits at "
+                    f"resources/{series.slug}/<YYYY-MM-DD>-{series.slug}.md")
+        return (f"{head} — `brain mv {series.slug} --neutral` renames its series and every "
+                f"meeting page")
+    return f"{head} — `brain mv {page.slug} --neutral`"
+
+
+def _carry_missing(series: Page, st: dict, date: str, page: Page) -> list:
+    """The open topics of the series' meetings held before `date` that `page`
+    (the meeting of that date) does not carry, as [(identity, text)]."""
+    required = _open_topics([(d, p) for d, p in st["held"] if d < date])
+    have = {t.id for t in _topics_of(page.body, date)}
+    return [(i, t) for i, t in required.items() if i not in have]
+
+
+def _v20_findings(pages: list, staged: bool) -> tuple:
+    """(errors, warnings) of the v20 page rules over the store (the index under
+    `--staged`): N1 (a sensitive page has a neutral stem), N2 (a sensitive page
+    and the person it names are not committed together), one evidence page per
+    subject, the evidence line form and prepend-only rule, and the carry rule
+    (a meeting page carries the open topics of the meetings before it)."""
+    errs: list = []
+    warns: list = []
+    index = _RefIndex(pages)
+    changes = _staged_changes() if staged else {}
+    touched = {p for p, s in changes.items() if s in "ACM"} if staged else None
+    by_rel = {rel(p.path): p for p in pages}
+    sens = {r: (pg, k) for r, pg in sorted(by_rel.items())
+            if (k := _sensitive_kind(pg, index))}
+
+    def judged(r: str) -> bool:
+        return touched is None or r in touched
+
+    for r, (pg, kind) in sens.items():
+        if judged(r) and not _stem_is_neutral(pg, kind, index):
+            errs.append(_n1_message(pg, index))
+
+    if staged and changes and _has_head():
+        named: dict = {}
+        for r, (pg, _) in sens.items():
+            if r not in touched:
+                continue
+            for name in ("with", "subject"):
+                for ref in _ref_values(pg.fields.get(name)):
+                    person = index.resolve(ref) if ref.strip() != "me" else None
+                    if person is not None and rel(person.path) in changes:
+                        named.setdefault(rel(person.path), set()).add(r)
+        if named:
+            pages_ = sorted({r for v in named.values() for r in v})
+            errs.append(f"{', '.join(pages_)} and {', '.join(sorted(named))} are staged in one "
+                        f"commit — commit them separately: together they tie the neutral ID to "
+                        f"the person")
+
+    evidence = [(r, pg) for r, pg in by_rel.items() if has_tag(pg, EVIDENCE_TAG)]
+    subjects: dict = {}
+    for r, pg in evidence:
+        subjects.setdefault(_subject_key(pg, index), []).append(r)
+    for key, rs in sorted(subjects.items()):
+        if len(rs) > 1 and any(judged(r) for r in rs):
+            errs.append(f"two evidence pages for the same subject: {', '.join(sorted(rs))} — "
+                        f"keep one and move the lines of the other into it")
+    for r, pg in evidence:
+        if not judged(r):
+            continue
+        text = pg.path.read_text(encoding="utf-8") if not staged else (_staged_blob(r) or "")
+        for lineno, ln in _section_lines(text, "Evidence"):
+            if not _evidence_line_ok(ln):
+                errs.append(f"{r}:{lineno}: evidence line is not `{EVIDENCE_FORM}`: {ln.strip()!r}")
+        if staged and changes.get(r) == "M":
+            head = _git_store("show", f"HEAD:{r}")
+            if head.state == "ok":
+                old, new = _evidence_lines(head.stdout), _evidence_lines(text)
+                if old and new[len(new) - len(old):] != old:
+                    errs.append(f"{r}: evidence is prepend-only — an existing line was edited, "
+                                f"removed or moved; new lines go on top (`brain evidence \"…\"`)")
+
+    cfg = _default_config()
+    for series in sorted((p for p in pages if has_tag(p, SERIES_TAG)), key=lambda p: rel(p.path)):
+        st = _series_state(series, pages, cfg, index)
+        meetings = st["meetings"]
+        latest = meetings[-1][0] if meetings else None
+        for date, page in meetings:
+            r = rel(page.path)
+            if not judged(r):
+                continue
+            missing = _carry_missing(series, st, date, page)
+            if not missing:
+                continue
+            lines = "; ".join(f"↩ {i} — {t}" for i, t in missing)
+            msg = (f"{r}: missing open topic(s) from earlier meetings of [[{series.slug}]]: "
+                   f"{lines} — `brain meet {series.slug} --date {date}` restores them; strike a "
+                   f"topic (~~text~~) to drop it on purpose")
+            (errs if staged and date == latest else warns).append(msg)
+    return errs, warns
+
+
+# -- review cycles ----------------------------------------------------------
+
+_CYCLE_RE = re.compile(r"(\d+)([dwm])")
+
+
+def _next_cycle_date(anchor: datetime.date, cycle: str, now: datetime.date) -> datetime.date:
+    """The smallest `anchor + k·cycle` that is not before `now` (k from 0). Each
+    candidate is counted from the anchor, never from the previous one, so a month
+    clamped to a short month does not drag the later dates down."""
+    m = _CYCLE_RE.fullmatch(cycle)
+    n, unit = int(m.group(1)), m.group(2)
+    k = 0
+    while True:
+        d = anchor if k == 0 else _add_cadence(anchor, f"{n * k}{unit}")
+        if d >= now:
+            return d
+        k += 1
+
+
+def _review_cycles(pages: list, cfg: Config, index: _RefIndex) -> list:
+    """The declared review cycles and where each stands: your own (`reviews.cycle`
+    and `reviews.anchor` in brain.toml) and each person's (`review_cycle` and
+    `review_anchor` on their page). Nothing is declared until a cycle is.
+
+    One dict each: `subject` (`me` or the person page's path), `person` (the
+    page, or None), `cycle`, `date` (the next cycle date, ISO), `days` (until it),
+    `covered` (a perf-review page for that subject has its `due` within half a cycle
+    of it) and `missing` (inside `reviews.lead_days` and not covered)."""
+    now = _today()
+    lead = cfg["reviews.lead_days"]
+    declared = []
+    if cfg["reviews.cycle"] and cfg["reviews.anchor"]:
+        declared.append(("me", None, cfg["reviews.cycle"], cfg["reviews.anchor"]))
+    for p in pages:
+        cycle, anchor = p.fields.get("review_cycle"), p.fields.get("review_anchor")
+        if has_tag(p, PERSON_TAG) and cycle and anchor and _CYCLE_RE.fullmatch(str(cycle)) \
+                and is_valid_date(str(anchor)):
+            declared.append((rel(p.path), p, str(cycle), datetime.date.fromisoformat(str(anchor))))
+    reviews: dict = {}
+    for p in pages:
+        if has_tag(p, PERF_REVIEW_TAG) and _valid_due(p):
+            reviews.setdefault(_subject_key(p, index), []).append(
+                datetime.date.fromisoformat(_valid_due(p)))
+    out = []
+    for subject, person, cycle, anchor in declared:
+        anchor = anchor if isinstance(anchor, datetime.date) else datetime.date.fromisoformat(str(anchor))
+        date = _next_cycle_date(anchor, cycle, now)
+        half = (_add_cadence(date, cycle) - date).days / 2
+        covered = any(abs((d - date).days) <= half for d in reviews.get(subject, []))
+        days = (date - now).days
+        out.append({"subject": subject, "person": person, "cycle": cycle, "date": date.isoformat(),
+                    "days": days, "covered": covered, "missing": days <= lead and not covered})
+    return out
+
+
+# -- brain evidence ---------------------------------------------------------
+
+def _after_leading_comment(lines: list, start: int, end: int) -> int:
+    """The line index after the blank lines and the opening comment (if any) that
+    follow a heading: where the section's own content begins."""
+    j = start
+    while j < end and not lines[j].strip():
+        j += 1
+    if j < end and lines[j].lstrip().startswith("<!--") and "BEGIN generated" not in lines[j]:
+        while j < end and "-->" not in lines[j]:
+            j += 1
+        j += 1
+        while j < end and not lines[j].strip():
+            j += 1
+    return j
+
+
+def _evidence_page_for(pages: list, index: _RefIndex, key: str, who: str) -> Page:
+    mine = [p for p in pages if has_tag(p, EVIDENCE_TAG) and _subject_key(p, index) == key]
+    if not mine:
+        if key == "me":
+            die("no evidence page for you: create one — brain new resource <slug> --evidence")
+        die(f"no evidence page for {who}: create one — "
+            f"brain new resource --evidence --subject {who}")
+    if len(mine) > 1:
+        die("two evidence pages for the same subject: " + ", ".join(sorted(rel(p.path) for p in mine)))
+    return mine[0]
+
+
+def cmd_evidence(args) -> int:
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    index = _RefIndex(pages)
+    words = list(args.words)
+    subject = None
+    if len(words) >= 2:
+        cand = index.resolve(words[0])
+        if cand is not None and has_tag(cand, PERSON_TAG):
+            subject, words = cand, words[1:]
+    text = " ".join(words).strip()
+    if not text:
+        die("evidence needs some text: brain evidence [<person>] \"<what happened, impact>\"")
+    if "\n" in text or "[[" in text:
+        die("the text is one line without [[links]] (point at a page with --page, a person "
+            "with --from)")
+    date = today() if args.date in (None, "today") else args.date
+    if not is_valid_date(date):
+        die(f"--date '{date}' is not YYYY-MM-DD")
+    line = f"- {date} — {text}"
+    if args.page:
+        path = resolve_page(args.page)
+        target = next((p for p in pages if p.path.resolve() == path.resolve()), None)
+        if target is None:
+            die(f"--page '{args.page}' is not a page with frontmatter")
+        line += f" — [[{page_ref(target, _dup_stems())}]]"
+    if args.from_:
+        src = index.resolve(args.from_)
+        if src is None or not has_tag(src, PERSON_TAG):
+            die(f"--from '{args.from_}' is not a person page")
+        line += f" (from [[{src.slug}]])"
+    if not _evidence_line_ok(line):
+        die(f"that does not make an evidence line ({EVIDENCE_FORM}): {line}")
+    key = "me" if subject is None else rel(subject.path)
+    page = _evidence_page_for(pages, index, key, subject.slug if subject else "me")
+    raw = page.body.split("\n")
+    clean = _lintable(_blank_generated(page.body)).split("\n")
+    span = _heading_range(clean, "Evidence")
+    if span is None:
+        h1 = next((i for i, ln in enumerate(clean) if re.match(r"^#\s", ln)), None)
+        at = h1 + 1 if h1 is not None else 0
+        raw[at:at] = ["", "## Evidence", "", line]
+        if at + 4 < len(raw) and raw[at + 4].strip():
+            raw.insert(at + 4, "")
+    else:
+        at = _after_leading_comment(raw, span[0] + 1, span[1])
+        if at == span[0] + 1:
+            raw[at:at] = ["", line]
+        else:
+            raw[at:at] = [line]
+    page.body = "\n".join(raw)
+    page.fields["updated"] = today()
+    write_page(page)
+    print(rel(page.path))
+    return 0
+
+
+# -- brain perf -------------------------------------------------------------
+
+def _count_milestones(text: str) -> list:
+    """[done, total] of the checkbox lines under `## Milestones`."""
+    boxes = [m.group(1) for _, ln in _section_lines(text, "Milestones")
+             if (m := _TOPIC_BOX.match(ln))]
+    return [sum(1 for b in boxes if b in "xX"), len(boxes)]
+
+
+def _in_window(date: str | None, win: dict) -> bool:
+    if not date or not is_valid_date(str(date)):
+        return False
+    lo = win["from"]
+    return (date > lo if win["from_exclusive"] else date >= lo) and date <= win["to"]
+
+
+def _perf_window(review: Page, pages: list, index: _RefIndex, key: str, due: str) -> dict:
+    prev = sorted(_valid_due(p) for p in pages
+                  if has_tag(p, PERF_REVIEW_TAG) and p is not review and _valid_due(p)
+                  and _valid_due(p) < due and _subject_key(p, index) == key)
+    if prev:
+        return {"from": prev[-1], "from_exclusive": True, "to": due}
+    ev = next((p for p in pages if has_tag(p, EVIDENCE_TAG) and _subject_key(p, index) == key), None)
+    start = str(ev.fields.get("created")) if ev is not None and ev.fields.get("created") \
+        else str(review.fields.get("created") or due)
+    return {"from": start, "from_exclusive": False, "to": due}
+
+
+def _task_json(t: dict) -> dict:
+    return {"uuid": t.get("uuid"), "id": t.get("id"), "summary": t.get("summary") or "",
+            "since": _task_date(t.get("created")), "resolved": _task_date(t.get("resolved"))}
+
+
+def _perf_collect(review: Page, pages: list, cfg: Config, index: _RefIndex) -> dict:
+    due = _valid_due(review)
+    if due is None:
+        die(f"{rel(review.path)} has no due date — brain set {review.slug} due YYYY-MM-DD")
+    key = _subject_key(review, index)
+    person = None if key == "me" else index.by_path.get(key[: -len(".md")])
+    win = _perf_window(review, pages, index, key, due)
+    doc: dict = {"review": rel(review.path), "subject": "me" if person is None else person.slug,
+                 "window": win, "evidence": [], "pages": [], "log": [], "meetings": [],
+                 "tasks": {"state": "ok", "detail": None, "owed": [], "waiting": [],
+                           "kept": [], "late": []}}
+    ev = next((p for p in pages if has_tag(p, EVIDENCE_TAG) and _subject_key(p, index) == key), None)
+    if ev is not None:
+        for _, ln in _section_lines(ev.path.read_text(encoding="utf-8"), "Evidence"):
+            m = _EVIDENCE_LINE.match(ln.rstrip())
+            if m and is_valid_date(m.group(1)) and _in_window(m.group(1), win):
+                doc["evidence"].append({
+                    "date": m.group(1), "text": m.group(2).strip(),
+                    "page": (m.group(3) or "")[len(" — [["):-2] or None,
+                    "from": (m.group(4) or "")[len(" (from [["):-3] or None})
+    if person is None:
+        parent = index.parent_of(review)
+        under = [p for p in pages if parent is not None and p is not review
+                 and p.fields.get("kind") in WORK_KINDS
+                 and any(a.path == parent.path for a in _ancestors(p, index))]
+        for p in sorted(under, key=lambda p: rel(p.path)):
+            started, finished = str(p.fields.get("started") or ""), str(p.fields.get("finished") or "")
+            if _in_window(started, win) or _in_window(finished, win):
+                doc["pages"].append({
+                    "path": rel(p.path), "title": p.fields.get("title") or p.slug,
+                    "kind": p.fields.get("kind"), "status": p.fields.get("status"),
+                    "started": started or None, "finished": finished or None,
+                    "milestones": _count_milestones(p.path.read_text(encoding="utf-8"))})
+        names = {p["path"][: -len(".md")] for p in doc["pages"]}
+        stems = {n.rsplit("/", 1)[-1]: n for n in names}
+        for ln in _recent_log(10_000):
+            m = re.match(r"^- (\d{4}-\d{2}-\d{2}) — (.*)$", ln)
+            if not m or not _in_window(m.group(1), win):
+                continue
+            for target in dict.fromkeys(_ref_target(x) for x in re.findall(r"\[\[([^\]]+)\]\]", ln)):
+                full = target if target in names else stems.get(target)
+                if full:
+                    doc["log"].append({"date": m.group(1), "path": full + ".md", "text": m.group(2)})
+    else:
+        mine = _series_of_person(person, pages, index)
+        for s in mine:
+            for date, mp in _meetings_of(s, pages, index):
+                if _is_held(mp) and _in_window(date, win):
+                    doc["meetings"].append({"date": date, "path": rel(mp.path),
+                                            "series": rel(s.path)})
+        doc["meetings"].sort(key=lambda m: (m["date"], m["path"]))
+    # dstask: open and resolved, both through the shared reader. If either is not
+    # ok the document says so and lists nothing (never an empty list standing for it).
+    opened, resolved = _dstask_read(cfg), _dstask_read(cfg, verb="show-resolved")
+    bad = next((r for r in (opened, resolved) if r.state != "ok"), None)
+    tasks = doc["tasks"]
+    if bad is not None:
+        tasks["state"], tasks["detail"] = bad.state, bad.detail
+        return doc
+    owed_tag, waiting_tag = cfg["tasks.owed_tag"], cfg["tasks.waiting_tag"]
+    mine_tag = None if person is None else str(person.fields.get("dstask_tag") or person.slug)
+
+    def mine(t):
+        return mine_tag is None or mine_tag in (t.get("tags") or [])
+
+    def has(t, tag):
+        return bool(tag) and tag in (t.get("tags") or [])
+    persons = {p.slug: p for p in pages if has_tag(p, PERSON_TAG)}
+    tag_map = _person_tags(pages)
+    for t in sorted(opened.tasks, key=lambda t: (_task_date(t.get("created")) or "", str(t.get("uuid")))):
+        if not mine(t):
+            continue
+        if has(t, owed_tag):
+            tasks["owed"].append(_task_json(t))
+            people = sorted({s for tag in (t.get("tags") or []) for s in tag_map.get(tag, ())})
+            thr = _owed_threshold(people, persons, cfg, index)
+            age = _task_age(t)
+            if person is None and thr > 0 and age is not None and age > thr:
+                tasks["late"].append(_task_json(t))
+        if has(t, waiting_tag):
+            tasks["waiting"].append(_task_json(t))
+    for t in sorted(resolved.tasks, key=lambda t: (_task_date(t.get("resolved")) or "", str(t.get("uuid")))):
+        if mine(t) and has(t, owed_tag) and _in_window(_task_date(t.get("resolved")), win):
+            tasks["kept"].append(_task_json(t))
+    if person is None:
+        tasks["owed"] = []
+        tasks["waiting"] = []
+    return doc
+
+
+def _series_of_person(person: Page, pages: list, index: _RefIndex) -> list:
+    return [s for s in pages if has_tag(s, SERIES_TAG)
+            and any(p.path == person.path for p in _series_people(s, index))]
+
+
+def _perf_region(doc: dict) -> str:
+    """The generated Evidence region of a review page: only what was collected,
+    dated, and what dstask could not say."""
+    win = doc["window"]
+    lo = f"after {win['from']}" if win["from_exclusive"] else f"from {win['from']}"
+    out = [f"<!-- BEGIN generated: brain perf — {lo} to {win['to']}, collected {today()} -->"]
+    out.append("Evidence:")
+    out += [f"- {e['date']} — {e['text']}"
+            + (f" — [[{e['page']}]]" if e["page"] else "")
+            + (f" (from [[{e['from']}]])" if e["from"] else "") for e in doc["evidence"]] \
+        or ["- none in the window"]
+    if doc["meetings"]:
+        out.append("Meetings held:")
+        out += [f"- {m['date']} — [[{m['path'][: -len('.md')]}]]" for m in doc["meetings"]]
+    if doc["pages"]:
+        out.append("Pages that started or finished:")
+        for p in doc["pages"]:
+            bits = [f"started {p['started']}" if p["started"] else "",
+                    f"finished {p['finished']}" if p["finished"] else "",
+                    f"milestones {p['milestones'][0]}/{p['milestones'][1]}" if p["milestones"][1] else ""]
+            out.append(f"- [[{p['path'][: -len('.md')]}]] — " + ", ".join(b for b in bits if b))
+    if doc["log"]:
+        out.append("Log entries:")
+        out += [f"- {e['date']} — [[{e['path'][: -len('.md')]}]]" for e in doc["log"]]
+    t = doc["tasks"]
+    if t["state"] != "ok":
+        out.append(f"dstask {t['state']} ({t['detail']}) on {today()}: promises not collected")
+    else:
+        for label, key in (("Kept", "kept"), ("Late", "late"), ("They owe", "waiting"),
+                           ("I owe", "owed")):
+            if t[key]:
+                out.append(f"{label}:")
+                out += [f"- {x['summary']}" + (f" (since {x['since']})" if x["since"] else "")
+                        + (f" (resolved {x['resolved']})" if x["resolved"] else "") for x in t[key]]
+    out.append(GEN_END)
+    return "\n".join(out)
+
+
+_PERF_REGION_RE = re.compile(r"<!-- BEGIN generated: brain perf[^\n]*?-->.*?<!-- END generated -->",
+                             re.DOTALL)
+
+
+def _write_perf_region(text: str, region: str) -> str:
+    """The review body with `region` as its generated Evidence region: replacing
+    the one that is there, else under `## Evidence` (inserted before `## Outcome`,
+    or at the end, when the heading is missing)."""
+    if _PERF_REGION_RE.search(text):
+        return _PERF_REGION_RE.sub(lambda m: region, text, count=1)
+    lines = text.split("\n")
+    clean = _lintable(_blank_generated(text)).split("\n")
+    span = _heading_range(clean, "Evidence")
+    if span is not None:
+        at = _after_leading_comment(lines, span[0] + 1, span[1])
+        if at == span[0] + 1:
+            lines[at:at] = ["", *region.split("\n")]
+        else:
+            lines[at:at] = [*region.split("\n"), ""]
+        return "\n".join(lines)
+    outcome = _heading_range(clean, "Outcome")
+    block = ["## Evidence", "", *region.split("\n"), ""]
+    if outcome is not None:
+        lines[outcome[0]:outcome[0]] = block
+    else:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", *block[:-1], ""]
+    return "\n".join(lines)
+
+
+def _perf_new(args, pages: list, cfg: Config, index: _RefIndex) -> int:
+    subject = None
+    if args.ref and args.ref != "me":
+        subject = index.resolve(args.ref)
+        if subject is None or not has_tag(subject, PERSON_TAG):
+            die(f"'{args.ref}' is not a person page")
+    key = "me" if subject is None else rel(subject.path)
+    cycle = next((c for c in _review_cycles(pages, cfg, index) if c["subject"] == key), None)
+    if cycle is None:
+        who = "you (reviews.cycle and reviews.anchor in brain.toml)" if subject is None else \
+            f"{subject.slug} (review_cycle and review_anchor on their page)"
+        die(f"no review cycle declared for {who}")
+    if cycle["covered"]:
+        die(f"the review due {cycle['date']} already has a page")
+    ns = argparse.Namespace(
+        kind="resource", slug=None if subject else f"review-{cycle['date']}",
+        title=f"Performance review — {cycle['date']}", status="planned", attention=None, summary=None, next=None,
+        due=cycle["date"], horizon=None, parent=None, tags=None, person=False, org=False,
+        event=False, digest_of=None, series=False, perf_review=True, evidence=False,
+        with_=None, cadence=None, grace_days=None, dstask_tag=None,
+        subject=None if subject is None else subject.slug)
+    return cmd_new(ns)
+
+
+def cmd_perf(args) -> int:
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    index = _RefIndex(pages)
+    cfg, _ = _state_config()
+    if args.new:
+        if args.write or args.json:
+            die("--new creates a page: it takes no --write or --json")
+        return _perf_new(args, pages, cfg, index)
+    if not args.ref:
+        die("brain perf <review page> [--write] [--json] | --new [<person>]")
+    path = resolve_page(args.ref)
+    review = next((p for p in pages if p.path.resolve() == path.resolve()), None)
+    if review is None or not has_tag(review, PERF_REVIEW_TAG):
+        die(f"{args.ref} is not a perf-review page (tag perf-review)")
+    if args.write and review.fields.get("status") in ("done", "archived"):
+        die(f"{rel(review.path)} is {review.fields.get('status')}: a finished review is frozen")
+    doc = _perf_collect(review, pages, cfg, index)
+    region = _perf_region(doc)
+    if args.json:
+        import json  # noqa: PLC0415
+        print(json.dumps(doc, indent=2))
+    elif args.write:
+        page = parse_page(review.path)
+        page.body = _write_perf_region(page.body, region)
+        page.fields["updated"] = today()
+        write_page(page)
+        print(rel(review.path))
+    else:
+        print("\n".join(region.split("\n")[1:-1]))
+    return 0
+
+
+# --------------------------------------------------------------------------
 # review — the read-only briefing
 #
 # Writes NOTHING. It is the generated half of a "now" page: the goals rollup,
@@ -3808,8 +5099,9 @@ def _dstask_repo() -> Path:
     return Path(os.environ.get("DSTASK_GIT_REPO") or Path.home() / ".dstask")
 
 
-def _dstask_read(cfg: Config, skip: bool = False) -> DstaskRead:
-    """The open dstask tasks through `<dstask> show-open --`, tri-state plus
+def _dstask_read(cfg: Config, skip: bool = False, verb: str = "show-open") -> DstaskRead:
+    """The open dstask tasks through `<dstask> show-open --` (`verb="show-resolved"`:
+    the resolved ones, for `brain perf`), tri-state plus
     `absent`: the `--` bypasses an active context; a failure, a timeout or
     output that is not a JSON list is `unavailable` with its reason, never "no
     tasks"; no binary (or, without a BRAIN_DSTASK override, no repository)
@@ -3820,7 +5112,7 @@ def _dstask_read(cfg: Config, skip: bool = False) -> DstaskRead:
         return DstaskRead("off", "local.toml", [])
     if not os.environ.get("BRAIN_DSTASK") and not _dstask_repo().is_dir():
         return DstaskRead("absent", f"no dstask repository at {_dstask_repo()}", [])
-    r = _run(["dstask", "show-open", "--"], cfg["tasks.timeout_seconds"])
+    r = _run(["dstask", verb, "--"], cfg["tasks.timeout_seconds"])
     if r.state == "unavailable" and r.returncode is None and "not found" in r.detail:
         return DstaskRead("absent", r.detail, [])
     if r.state != "ok":
@@ -3832,8 +5124,9 @@ def _dstask_read(cfg: Config, skip: bool = False) -> DstaskRead:
         return DstaskRead("unavailable", "dstask output is not JSON", [])
     if not isinstance(data, list):
         return DstaskRead("unavailable", "dstask output is not JSON (a list of tasks)", [])
+    wanted = DSTASK_OPEN if verb == "show-open" else ("resolved",)
     return DstaskRead("ok", None, [t for t in data if isinstance(t, dict)
-                                   and t.get("status") in DSTASK_OPEN])
+                                   and t.get("status") in wanted])
 
 
 def _task_date(value) -> str | None:
@@ -4787,6 +6080,8 @@ TOKEN_TABLE = {
     "config": ("store", "run `brain config --check`"),
     "owed": ("workload", "answer or renegotiate it: brain day"),
     "due_soon": ("workload", "plan it: brain day"),
+    "meetings": ("workload", "hold or re-plan it: brain meet <person>"),
+    "review_missing": ("workload", "create the page: brain perf --new [<person>]"),
     "limit": ("workload", "park one: brain set <page> status planned"),
     "dstask": ("store", "check dstask and DSTASK_GIT_REPO"),
     "dstask_unmatched": ("store", "add the person's tag: dstask <id> modify +<tag>"),
@@ -4800,7 +6095,6 @@ FLAG_ORDER = ("overdue", "due_today", "in_lead", "in_window", "owed_alert", "ove
               "planned_past", "sensitive", "unscheduled")
 REASONS = ("overdue", "owed_alert", "due_lead", "meeting_today", "focus", "owed", "due_soon",
            "quiet")
-SENSITIVE_TAGS = (SERIES_TAG, PERF_REVIEW_TAG, EVIDENCE_TAG)
 LIMIT_GROUPS = ("focus", "active", "tracking")
 _ITEM_BLANK = {
     "type": "page", "id": None, "path": None, "title": None, "kind": None, "status": None,
@@ -4824,10 +6118,6 @@ def _source_class(source: str) -> str:
     return source.split(" ", 1)[0]
 
 
-def _is_sensitive(page: Page) -> bool:
-    return bool(set(page.fields.get("tags") or []) & set(SENSITIVE_TAGS))
-
-
 def _page_item(p: Page, ctx: dict, flags=(), **kw) -> dict:
     """The day item for a page: its identity, the figures that rank it (quiet
     days and threshold) and the flags every section shares."""
@@ -4838,10 +6128,10 @@ def _page_item(p: Page, ctx: dict, flags=(), **kw) -> dict:
         flagset.add(att)
     if status == "blocked":
         flagset.add("blocked")
-    sens = _is_sensitive(p)
+    r = rel(p.path)
+    sens = r in ctx.get("sensitive", ())
     if sens:
         flagset.add("sensitive")
-    r = rel(p.path)
     if r in ctx["over_pages"]:
         flagset.add("over_limit")
     fields = {
@@ -4929,6 +6219,66 @@ def _date_items(pages: list, tasks: list, cfg: Config, index: _RefIndex, ctx: di
             add(ctx["task_item"](t), due, cfg["due.lead_days"])
     out.sort(key=lambda i: (i["date"], i["id"]))
     return out
+
+
+def _meeting_items(pages: list, cfg: Config, index: _RefIndex, ctx: dict) -> tuple:
+    """(overdue, upcoming) day items of the active series: an overdue series (its
+    next meeting plus grace is past, or a planned page is dated before today) and
+    those whose next meeting falls within `meetings.lead_days` (today included).
+    An item stands for a series' next meeting: its path is the planned page when
+    there is one, else the series page."""
+    lead = cfg["meetings.lead_days"]
+    overdue, upcoming = [], []
+    for s in sorted((p for p in pages if has_tag(p, SERIES_TAG)), key=lambda p: rel(p.path)):
+        if s.fields.get("status") != "active":
+            continue
+        st = _series_state(s, pages, cfg, index)
+        nxt = st["next"]
+        if nxt is None:
+            continue
+        days = (datetime.date.fromisoformat(nxt) - _today()).days
+        planned = next((p for d, p in st["planned"] if d == nxt), None)
+        flags = []
+        if st["overdue"]:
+            flags = ["overdue"] + (["planned_past"] if st["planned_past"] else [])
+        elif 0 <= days <= lead or days == 0:
+            flags = ["due_today"] if days == 0 else ["in_lead"]
+        else:
+            continue
+        item = _page_item(planned or s, ctx, flags=flags, type="meeting", id=f"{rel(s.path)}@{nxt}",
+                          title=s.fields.get("title") or s.slug, next=None, date=nxt,
+                          days_until=days, people=sorted(p.slug for p in st["people"]),
+                          quiet_days=None, quiet_threshold=None, threshold_source=None)
+        (overdue if st["overdue"] else upcoming).append(item)
+    key = lambda i: (i["date"], i["id"])  # noqa: E731
+    return sorted(overdue, key=key), sorted(upcoming, key=key)
+
+
+def _prepare_items(pages: list, cfg: Config, index: _RefIndex, ctx: dict, cycles: list) -> list:
+    """The Prepare section: perf-review pages still open and dated within
+    `reviews.lead_days`, and the review a declared cycle asks for that has no page."""
+    lead = cfg["reviews.lead_days"]
+    out = []
+    for p in pages:
+        due = _valid_due(p)
+        if not has_tag(p, PERF_REVIEW_TAG) or p.fields.get("status") in ("done", "archived") \
+                or due is None:
+            continue
+        days = _days_until(due)
+        if 0 <= days <= lead:
+            out.append(_page_item(p, ctx, type="review", date=due, days_until=days,
+                                  quiet_days=None, quiet_threshold=None, threshold_source=None))
+    for c in cycles:
+        if not c["missing"]:
+            continue
+        person = c["person"]
+        out.append(_item(
+            type="review", id=f"review:{c['subject']}@{c['date']}",
+            title="Performance review to schedule" if person is None
+            else f"Review of {person.fields.get('title') or person.slug} to schedule",
+            people=[] if person is None else [person.slug], date=c["date"], days_until=c["days"],
+            sensitive=person is not None, flags=["sensitive"] if person is not None else []))
+    return sorted(out, key=lambda i: (i["date"], i["id"]))
 
 
 def _limit_groups(pages: list, cfg: Config) -> list:
@@ -5150,7 +6500,7 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
     groups = _limit_groups(pages, cfg)
     over_pages = {r for key, mx, items in groups if mx > 0 and len(items) > mx for r in items}
     ctx = {"thresholds": d["thresholds"], "activity": act, "over_pages": over_pages,
-           "quiet_days": d["quiet_days"]}
+           "quiet_days": d["quiet_days"], "sensitive": set(_sensitive_paths(pages, index))}
 
     # -- dstask: open tasks, owed and waiting ---------------------------------
     read = _dstask_read(cfg, skip=no_dstask)
@@ -5202,6 +6552,11 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
     in_lead = [i for i in due_soon if "in_lead" in i["flags"]]
     for i in dated:
         i.pop("_lead", None)
+
+    # -- series and reviews -------------------------------------------------------
+    meet_overdue, meetings = _meeting_items(pages, cfg, index, ctx)
+    cycles = _review_cycles(pages, cfg, index)
+    prepare = _prepare_items(pages, cfg, index, ctx, cycles)
 
     # -- quiet and goals --------------------------------------------------------
     quiet_pages = [p for p, q in d["quiet"]]
@@ -5266,6 +6621,14 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
             f"{len(owed_alert)} owed past {min(a['threshold'] for a in owed_alert)}d"))
     if in_lead:
         tokens.append(_token("due_soon", len(in_lead), f"{len(in_lead)} due soon"))
+    if meet_overdue:
+        n = len(meet_overdue)
+        tokens.append(_token("meetings", n, f"{n} meeting{'s' if n != 1 else ''} overdue"))
+    missing = [c for c in cycles if c["missing"]]
+    if missing:
+        n = len(missing)
+        tokens.append(_token("review_missing", n,
+                             f"{n} review{'s' if n != 1 else ''} to schedule"))
     over = [(key, len(items), mx) for key, mx, items in groups if mx > 0 and len(items) > mx]
     if over:
         tokens.append(_token("limit", len(over), ", ".join(f"{k} {n}>{m}" for k, n, m in over),
@@ -5349,11 +6712,13 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
                "items": items} for key, mx, items in groups if mx > 0]
     counted = [by_path[r] for r in sorted({r for _, _, items in groups for r in items})]
     sections = {
-        "overdue": overdue, "owed": owed, "due_soon": due_soon, "meetings": [], "prepare": [],
+        "overdue": sorted(overdue + meet_overdue, key=lambda i: (i["date"], i["id"])),
+        "owed": owed, "due_soon": due_soon, "meetings": meetings, "prepare": prepare,
         "in_flight": in_flight, "quiet": quiet_items + goal_items, "waiting": waiting,
         "blocked": blocked, "horizon": horizon, "unscheduled": unscheduled,
     }
-    candidates = [("overdue", i["date"], i) for i in overdue]
+    candidates = [("overdue", i["date"], i) for i in overdue + meet_overdue]
+    candidates += [("meeting_today", i["date"], i) for i in meetings if i["days_until"] == 0]
     candidates += [("owed_alert", -(i["age_days"] or 0), i) for i in owed if "owed_alert" in i["flags"]]
     candidates += [("due_lead", i["date"], i) for i in in_lead]
     # Focus picks rank by due date (undated last), then id (§D6 rank 5).
@@ -5370,7 +6735,8 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
     seen_sensitive = {i["id"] for sec in sections.values() for i in sec if i["sensitive"]}
     summary = {
         "overdue": len(overdue), "owed": len(owed), "owed_alert": len(owed_alert),
-        "due_lead": len(in_lead), "due_soon": len(due_soon), "meetings_today": 0,
+        "due_lead": len(in_lead), "due_soon": len(due_soon),
+        "meetings_today": sum(1 for i in meetings if i["days_until"] == 0),
         "quiet": len(quiet_pages), "waiting": len(waiting), "blocked": len(blocked),
         "unscheduled": len(unscheduled), "sensitive": len(seen_sensitive),
         "over_limits": [k for k, _, _ in over], "first_pick": pick[0]["item"]["id"] if pick else None,
@@ -6396,7 +7762,8 @@ def _item_line(item: dict, label: str | None = None) -> str:
     if item["type"] == "task" and item["people"]:
         bits.append(", ".join(item["people"]))
     if item["date"]:
-        bits.append(f"due {item['date']} ({_when(item)})")
+        bits.append(f"{'meeting' if item['type'] == 'meeting' else 'due'} {item['date']} "
+                    f"({_when(item)})")
     if item["type"] == "task" and item["age_days"] is not None and not item["date"]:
         bits.append(f"{item['age_days']}d old")
     if item["quiet_days"] is not None and "over_threshold" in item["flags"]:
@@ -6694,7 +8061,7 @@ def cmd_config(args) -> int:
 # Regenerated from the staged tree by the pre-commit hook, so they may be
 # staged without anyone having asked.
 def _generated_files() -> set:
-    return {"index.md"} | {m for m, _ in DIRECTORIES}
+    return {"index.md", MEETINGS_MOC} | {m for m, _ in DIRECTORIES}
 
 
 def _git_store(*args, input_text: str | None = None, check: bool = False) -> RunResult:
@@ -7981,7 +9348,10 @@ def main() -> int:
 
     mv = sub.add_parser("mv", help="move/rename a page, rewriting [[links]] store-wide")
     mv.add_argument("page")
-    mv.add_argument("dest", help="<bucket>/<slug> (e.g. archive/foo); .md optional")
+    mv.add_argument("dest", nargs="?", help="<bucket>/<slug> (e.g. archive/foo); .md optional")
+    mv.add_argument("--neutral", action="store_true",
+                    help="give a sensitive page with a readable stem a fresh neutral ID "
+                         "(a series' meeting pages follow it)")
     mv.add_argument("--event", action="store_true",
                     help="adopt a note you wrote for yourself, mis-filed in raw/, as an event page")
     mv.add_argument("--parent", help="with --event: the page it serves")
@@ -8023,7 +9393,9 @@ def main() -> int:
 
     n = sub.add_parser("new", help="create a schema-perfect page")
     n.add_argument("kind", choices=KINDS)
-    n.add_argument("slug", help="page slug; may carry subdirectories (scripts/deploy)")
+    n.add_argument("slug", nargs="?",
+                   help="page slug; may carry subdirectories (scripts/deploy). Omitted for a "
+                        "sensitive page, which gets a neutral ID")
     n.add_argument("--title")
     n.add_argument("--status", choices=STATUSES)
     n.add_argument("--attention", choices=ATTENTIONS)
@@ -8045,6 +9417,24 @@ def main() -> int:
     shape.add_argument("--digest-of", metavar="RAW_FILE",
                        help="the compiled reading of a raw/ file (resource + "
                             "tags:[digest], source + sha256 pinned)")
+    shape.add_argument("--series", action="store_true",
+                       help="a recurring 1:1 or group meeting (resource + tags:[series]; "
+                            "a neutral ID; needs --with)")
+    shape.add_argument("--perf-review", action="store_true", dest="perf_review",
+                       help="a performance review (resource + tags:[perf-review]; with "
+                            "--subject <person> a neutral ID)")
+    shape.add_argument("--evidence", action="store_true",
+                       help="an evidence page (resource + tags:[evidence]; with "
+                            "--subject <person> a neutral ID)")
+    n.add_argument("--with", dest="with_", metavar="PERSON[,PERSON]",
+                   help="--series: the person pages the meeting is with")
+    n.add_argument("--cadence", help="--series: how often it meets (Nd, Nw, Nm)")
+    n.add_argument("--grace-days", dest="grace_days", type=int,
+                   help="--series: days it may run past its next meeting")
+    n.add_argument("--dstask-tag", dest="dstask_tag",
+                   help="--series: the dstask tag its promises are collected under")
+    n.add_argument("--subject", help="--perf-review/--evidence: the person page it is about "
+                                     "(absent: yourself)")
     n.set_defaults(func=cmd_new)
 
     s = sub.add_parser("set", help="set one frontmatter field (validated)")
@@ -8141,6 +9531,39 @@ def main() -> int:
     cg.add_argument("--check", action="store_true",
                     help="validate brain.toml and local.toml: exit 1 on any error")
     cg.set_defaults(func=cmd_config)
+
+    mt = sub.add_parser("meet", help="a meeting of a 1:1 or group series: create or refresh its "
+                                     "page (open topics carried, promises listed)")
+    mt.add_argument("ref", help="a series ID, or the person a 1:1 series is with")
+    mt.add_argument("--date", metavar="YYYY-MM-DD|today",
+                    help="the meeting's date (default: today)")
+    mode = mt.add_mutually_exclusive_group()
+    mode.add_argument("--prep", action="store_true",
+                      help="read only: last and next, open topics, promises, last decisions")
+    mode.add_argument("--list", action="store_true",
+                      help="read only: the series' meetings, newest first")
+    mt.set_defaults(func=cmd_meet)
+
+    ev = sub.add_parser("evidence", help="prepend one evidence line to a person's (or your own) "
+                                        "evidence page")
+    ev.add_argument("words", nargs="+", metavar="[SUBJECT] TEXT",
+                    help="[person] and the line's text; the subject is a person page, absent "
+                         "means yourself")
+    ev.add_argument("--page", metavar="REF", help="the page the line points at")
+    ev.add_argument("--from", dest="from_", metavar="PERSON",
+                    help="who said it or reported it")
+    ev.add_argument("--date", metavar="YYYY-MM-DD", help="the date of the event (default: today)")
+    ev.set_defaults(func=cmd_evidence)
+
+    pf = sub.add_parser("perf", help="assemble a performance review's evidence (--write puts it "
+                                    "on the page), or create the next review page (--new)")
+    pf.add_argument("ref", nargs="?", help="the review page; with --new, the person (absent: you)")
+    pf.add_argument("--write", action="store_true",
+                    help="replace the page's generated Evidence region (refuses a done review)")
+    pf.add_argument("--json", action="store_true")
+    pf.add_argument("--new", action="store_true",
+                    help="create the review page the declared cycle asks for")
+    pf.set_defaults(func=cmd_perf)
 
     tg = sub.add_parser("tag", help="add and remove tags: brain tag PAGE +a -b")
     tg.add_argument("page")

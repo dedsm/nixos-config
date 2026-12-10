@@ -32,7 +32,8 @@ def fm(title="T", kind="project", status="active", created="2026-12-01", extra="
     if status == "active":
         f["started"] = created
     f.update(fields)                      # a field may replace a default (owner, updated)
-    lines = [f"{k}: {v}" for k, v in f.items()]
+    lines = [f'{k}: "{v}"' if isinstance(v, str) and v.startswith("[[") else f"{k}: {v}"
+             for k, v in f.items()]
     if tags:
         lines.append(f"tags: [{', '.join(tags)}]")
     return "---\n" + "\n".join(lines) + "\n" + extra + "---\n\n# " + title + "\n"
@@ -56,6 +57,8 @@ class WorkloadCase(SandboxCase):
         self.store = self.sb.root / "s"
         shutil.copytree(TEMPLATES, self.store)
         self.tasks_file = self.sb.root / "tasks.json"
+        self.resolved_file = self.sb.root / "resolved.json"
+        self.resolved_file.write_text("[]", encoding="utf-8")
         self.argv_log = self.sb.root / "dstask.argv"
         self.shims = {}
         self.env = {"BRAIN_DIR": str(self.store), **tclock(self.day),
@@ -69,11 +72,37 @@ class WorkloadCase(SandboxCase):
     def use_dstask(self, mode):
         if mode not in self.shims:
             self.shims[mode] = fake_dstask.install(self.sb.root / f"bin-{mode}", mode,
-                                                   tasks=self.tasks_file)
+                                                   tasks=self.tasks_file,
+                                                   resolved=self.resolved_file)
         self.env["BRAIN_DSTASK"] = str(self.shims[mode])
 
     def tasks(self, items):
         self.tasks_file.write_text(json.dumps(items), encoding="utf-8")
+
+    def resolved(self, items):
+        self.resolved_file.write_text(json.dumps(items), encoding="utf-8")
+
+    def series(self, sid="n-0000a1", title="1:1 with Pat", with_=("pat-doe",), cadence="1w",
+               created="2026-12-01", status="active", extra="", **fields):
+        """A series page (and its people, when they have none yet)."""
+        for who in with_:
+            if not (self.store / f"resources/{who}.md").exists():
+                self.person(who)
+        links = "with:\n" + "".join(f'  - "[[{w}]]"\n' for w in with_)
+        if cadence:
+            links += f"cadence: {cadence}\n"
+        self.put(f"resources/{sid}.md", fm(title, "resource", status, created=created,
+                                           extra=links + extra, tags=["series"], **fields))
+        return f"resources/{sid}.md"
+
+    def meeting(self, sid, date, status="done", topics=(), title="1:1 with Pat", decisions=()):
+        """A meeting page of series `sid` at its neutral path."""
+        body = "\n## Topics\n" + "".join(f"- [ ] {t}\n" for t in topics)
+        body += "\n## Notes\n\n## Decisions\n" + "".join(f"- {d}\n" for d in decisions)
+        rel = f"resources/{sid}/{date}-{sid}.md"
+        self.put(rel, fm(f"{title} — {date}", "resource", status, created=date,
+                         extra=f'parent: "[[{sid}]]"\n', tags=["event"]) + body)
+        return rel
 
     def config(self, text):
         (self.store / "brain.toml").write_text(text, encoding="utf-8")
@@ -146,4 +175,32 @@ class WorkloadCase(SandboxCase):
             return load_brain()
 
 
-__all__ = ["DAY", "NO_DATE", "V", "WorkloadCase", "fm", "task", "Path"]
+class SeriesCase(WorkloadCase):
+    def call(self, name, *args, day=None, seed=None, **kw):
+        """A brain.py function, called in this process under the test environment."""
+        env = {**self.sb.env, **self.env}
+        if day:
+            env["BRAIN_TODAY"] = day
+        if seed:
+            env["BRAIN_TEST_SEED"] = seed
+        with mock.patch.dict(os.environ, env, clear=True):
+            b = load_brain()
+            return getattr(b, name)(*args, **kw)
+
+    def state(self, rel, day=None):
+        """The `_series_state` of the series page at `rel`, as a dict."""
+        env = {**self.sb.env, **self.env}
+        if day:
+            env["BRAIN_TODAY"] = day
+        with mock.patch.dict(os.environ, env, clear=True):
+            b = load_brain()
+            pages = [p for p in b._pages_at("worktree") if p.has_fm]
+            page = next(p for p in pages if b.rel(p.path) == rel)
+            return b._series_state(page, pages, b._load_config())
+
+    def check(self, *args, day=None):
+        r = self.b("check", *args, extra={"BRAIN_TODAY": day} if day else None)
+        return r.returncode, r.stderr
+
+
+__all__ = ["DAY", "NO_DATE", "V", "WorkloadCase", "SeriesCase", "fm", "task", "Path"]

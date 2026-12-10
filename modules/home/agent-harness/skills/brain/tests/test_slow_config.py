@@ -210,11 +210,13 @@ class StagedFields(StoreCase):
         self.assertEqual(code, 1)
         self.assertIn("broken link [[pat-doe]]", err)
 
-    def test_a_series_and_its_person_commit_together(self):
+    def test_a_series_and_its_person_commit_one_after_the_other(self):
+        """N2 (v20): a series and the person it names are never in one commit."""
         self.put("resources/pat-doe.md", page(kind="resource", tags=["person"]))
         self.put("resources/n-0000a1.md", page(kind="resource", tags=["series"],
                                                extra='with:\n  - "[[pat-doe]]"\ncadence: 1w\n'))
-        self.ok("commit", "-m", "series", "resources/pat-doe.md", "resources/n-0000a1.md")
+        self.ok("commit", "-m", "person", "resources/pat-doe.md")
+        self.ok("commit", "-m", "series", "resources/n-0000a1.md")
 
 
 class StagedPersonal(StoreCase):

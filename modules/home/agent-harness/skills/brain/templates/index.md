@@ -28,6 +28,7 @@ _(none)_
 ## Maps of Content
 
 - [[goals]] — `active` — the quarter's judgment — the ordering and NOT-doing list `brain review` can't generate
+- [[meetings]] — `active` — Directory of recurring 1:1 and group meetings — who they are with, how often, last and next
 - [[now]] — `active` — why the current ordering — the judgment `brain review` can't generate
 - [[orgs]] — `active` — Directory of organisations — employers, clients, vendors, counterparties, and where they appear
 - [[people]] — `active` — Directory of people — who they are, how to reach them, where they appear

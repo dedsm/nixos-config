@@ -215,8 +215,10 @@ class Pick(WorkloadCase):
         self.assertEqual(doc["summary"]["more"]["due_soon"], 2)
 
     def test_a_sensitive_pick_is_named_in_day_but_not_in_its_prompt_line(self):
+        self.person()
         self.put("resources/n-0000a1.md", fm("Review of Pat Doe", "resource", "active",
-                                             tags=["perf-review"], subject="me", due="2026-12-05"))
+                                             tags=["perf-review"], due="2026-12-05",
+                                             extra='subject: "[[pat-doe]]"\n'))
         doc = self.day_json()
         (item,) = doc["sections"]["overdue"]
         self.assertTrue(item["sensitive"])
@@ -317,7 +319,8 @@ class Invariant(WorkloadCase):
     """Every workload token has an item in a section that shows it."""
 
     SECTIONS = {"overdue": ["overdue"], "quiet": ["quiet"], "goals": ["quiet"],
-                "owed": ["owed"], "due_soon": ["due_soon"], "limit": ["in_flight"]}
+                "owed": ["owed"], "due_soon": ["due_soon"], "limit": ["in_flight"],
+                "meetings": ["overdue"], "review_missing": ["prepare"]}
 
     def test_the_table_covers_every_workload_token(self):
         b = self.module()
@@ -333,6 +336,11 @@ class Invariant(WorkloadCase):
         self.put("projects/q1.md", fm("Q1", created="2026-10-01"))
         self.put("goals/g1.md", fm("G1", "goal", created="2026-10-01"))
         self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
+        self.put("resources/n-0000a1.md", fm("1:1 with Pat", "resource", created="2026-11-01",
+                                             extra='with:\n  - "[[pat-doe]]"\ncadence: 1w\n',
+                                             tags=["series"]))
+        self.config(OWED + "[due]\nlead_days = 3\n[limits.active]\nmax = 1\n"
+                    '[reviews]\ncycle = "6m"\nanchor = 2026-01-08\nlead_days = 30\n')
         doc = self.day_json()
         fired = {t["key"] for t in doc["tokens"] if t["class"] == "workload"}
         self.assertEqual(fired, set(self.SECTIONS))
