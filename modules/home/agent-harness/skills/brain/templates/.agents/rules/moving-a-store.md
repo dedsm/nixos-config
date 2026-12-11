@@ -1,6 +1,6 @@
 ---
 trigger: model_decision
-description: "Moving a store that is not encrypted (state plain, a v19 store or a hand-made repository) into a new encrypted one: the steps, the copy, the checks that decide, and the remotes. Read when a command says the store is not encrypted, before moving any store's content."
+description: "Moving a store that is not encrypted (state plain, a v19 store or a hand-made repository) into a new encrypted one: the steps, the copy, the checks that decide, the remotes, and every other machine (rebuild first). Read when a command says the store is not encrypted, before moving any store's content."
 ---
 
 # Moving a store
@@ -79,6 +79,14 @@ comm -23 tmp/old.paths tmp/new.paths | diff - tmp/renamed.list
    with a name that says nothing about its content, then `git -C <new> remote add origin <url>`
    and `git -C <new> push -u origin main` (the pre-push check runs). Once the push is confirmed,
    delete the old server repository: its history holds every page in plaintext.
+
+9. **Every other machine** with a clone of the old store, in this order. A CLI older than v20
+   with an unlocked v20 clone stages plaintext and pushes it, and nothing in v20 can stop that,
+   so the rebuild comes first:
+   1. Rebuild that machine to v20 (its CLI then refuses to write to the old clone).
+   2. Move the old clone aside and cut it off: `mv ~/brain ~/brain-v19`, then
+      `git -C ~/brain-v19 remote remove origin`.
+   3. `brain clone <url> ~/brain`, then `brain encrypt --unlock` (your GPG key).
 
 Activity dates restart at the move (every page's first commit is the root commit). The old store
 and any backup of it still hold plaintext: delete them when nothing reads them. Never commit to

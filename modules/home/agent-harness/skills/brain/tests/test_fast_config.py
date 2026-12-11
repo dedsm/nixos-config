@@ -457,6 +457,8 @@ class ConfigVerb(SandboxCase):
         self.assertRegex(out, r"(?m)^inbox\.age_days +3 +built-in \(not configurable\)$")
         self.assertRegex(out, r"(?m)^page\.oversize_lines +300 +built-in \(not configurable\)$")
         self.assertRegex(out, r"(?m)^snooze\.days +30 +built-in \(not configurable\)$")
+        self.assertRegex(out, r"(?m)^encryption scope +every file but \.gitattributes, "
+                              r"\.gitignore, \.git-crypt/ +built-in \(not configurable\)$")
 
     def test_brain_toml_values_show_their_source(self):
         (self.store / "brain.toml").write_text("[quiet]\nordinary = 10\n", encoding="utf-8")

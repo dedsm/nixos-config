@@ -174,6 +174,7 @@ class N2(GitSeries):
         code, err = self.staged_check("resources/n-0000a2.md", "resources/lee-poe.md")
         self.assertEqual(code, 0, err)
 
+    @budget(1.5, "`brain init` (git-crypt init, the hooks, the template) before the staged gate")
     def test_a_root_commit_is_exempt(self):
         store = self.sb.root / "fresh"
         env = {"BRAIN_DIR": str(store), **tclock(DAY), **git_dates(DAY)}

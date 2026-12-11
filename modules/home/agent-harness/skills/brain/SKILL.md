@@ -41,8 +41,10 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
      moves into a new store by `~/brain/.agents/rules/moving-a-store.md` (or the file named by
      the refusal's absolute path; an older store holds an older manual). Do that, with the
      user's go-ahead, and write nothing into the old one.
-   - **A new machine** gets the store with **`brain clone <url> ~/brain`** then `brain encrypt
-     --unlock`, never plain `git clone` (no hooks, no filter).
+   - **A new machine**: rebuild it to v20 **first** (an older CLI with an unlocked v20 clone
+     stages and pushes plaintext); move any old clone aside and remove its origin; then
+     **`brain clone <url> ~/brain`** and `brain encrypt --unlock`, never plain `git clone` (no
+     hooks, no filter).
 1. **Read** `~/brain/AGENTS.md` (the core of the operating manual: structure, page schema, the
    `brain` CLI, committing, guardrails, and the index of topic rules — the source of truth), then
    `~/brain/PERSONAL.md` (the owner's own standing instructions; they may tighten the manual,
@@ -217,8 +219,9 @@ latest conventions after a rebuild shipped a new template/CLI.
    `brain hooks --check` (the rebuild, `brain init`, `brain clone` and `brain encrypt --unlock`
    install them), report, log — done. The store auto-pushes, so rollback of a bad step undoes one
    tight commit, never a force-push: `git -C ~/brain revert --no-commit <sha>`, then `brain commit
-   <the paths it changed>`. A plain `git revert` or `git cherry-pick` skips the gate and the push
-   refuses it; the way out is in `.agents/rules/encryption.md` ("Undoing a commit").
+   <the paths it changed>`. A plain `git revert` skips the gate and the push refuses it; the way
+   out is in `.agents/rules/encryption.md` ("Undoing a commit"). Never cherry-pick (it skips the
+   gate and nothing catches it): `git cherry-pick --no-commit`, then `brain commit`.
 2. **If it reports pending judgment migrations**, do the backfill (judgment: show the diff and
    ask before applying):
    - Migrate page frontmatter to the current schema (add/rename/drop fields). Backfill `created`

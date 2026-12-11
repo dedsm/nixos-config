@@ -88,13 +88,6 @@ export default {
   },
   "tokens": [
     {
-      "key": "version_drift",
-      "class": "store",
-      "count": 1,
-      "detail": "store v19 < cli v20 — run brain sync",
-      "remedy": "run `brain sync`"
-    },
-    {
       "key": "hooks",
       "class": "store",
       "count": 1,

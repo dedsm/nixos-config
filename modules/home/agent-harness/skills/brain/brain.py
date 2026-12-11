@@ -1305,6 +1305,7 @@ def _builtin_rules() -> list:
         ("now.max_lines / now.stale_days", f"{NOW_MAX_LINES} / {NOW_STALE_DAYS}"),
         ("snooze.days", str(SNOOZE_DAYS)),
         ("shape tags", ", ".join(SHAPE_TAGS)),
+        ("encryption scope", f"every file but {', '.join(FIXED_FILES)}, {CRYPT_DIR}/"),
     ]
 
 
@@ -7993,7 +7994,9 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
         tokens.append(_token("encryption", len(enc), "; ".join(d for d, _ in enc),
                              remedy="; ".join(dict.fromkeys(r for _, r in enc))))
     sv = store_version()
-    if sv != TEMPLATE_VERSION:
+    # A plain store's only remedy is the move (the `encryption` token says so):
+    # `brain sync` refuses it, so drift is not offered as a second remedy.
+    if sv != TEMPLATE_VERSION and crypt.state != "plain":
         seen = "unstamped" if sv is None else f"v{sv}"
         tokens.append(_token("version_drift",
                              1, f"store {seen} < cli v{TEMPLATE_VERSION} — run brain sync"))
@@ -8995,7 +8998,9 @@ def _health(args) -> int:
         }, indent=2))
     elif args.notify:
         ordered = sorted(toks, key=lambda t: t["class"] != "workload")
-        lines = _notify_text(ordered, cfg["notify.repeat"])
+        # A locked store's brain.toml is ciphertext, so its repeat policy is
+        # unknown: "store locked" is sent once per change (design M7).
+        lines = _notify_text(ordered, "change" if locked else cfg["notify.repeat"])
         if lines:
             print("\n".join(lines))
             return 1
@@ -9228,11 +9233,23 @@ def _notify_lines(tokens: list, seen: list, repeat: str) -> tuple:
 
 
 def _notify_text(tokens: list, repeat: str) -> list:
-    """The lines `health --notify` prints. Under `change` the set just
-    computed is remembered (ids only), so what clears and returns is new again."""
-    if repeat != "change":
-        return _notify_lines(tokens, [], repeat)[0]
+    """The lines `health --notify` prints. The set just computed is remembered
+    (ids only), so under `change` what clears and returns is new again. Under
+    `always` remembering is best effort (an unusable state file is the claim's
+    error, never repaired here); it keeps the set current for a run that
+    compares, such as a locked store's."""
     key = _notify_store_key()
+    if repeat != "change":
+        try:
+            with _notify_locked():
+                data = _notify_read()
+                entry = dict(data["stores"].get(key) or {})
+                entry["sent"] = sorted(_notify_token_id(t) for t in tokens)
+                data["stores"][key] = entry
+                _notify_write(data)
+        except (NotifyStateError, OSError):
+            pass
+        return _notify_lines(tokens, [], repeat)[0]
     try:
         with _notify_locked():
             data = _notify_read()
@@ -9341,8 +9358,12 @@ def _day_text(doc: dict, full: bool = False, window: int = 14) -> str:
     s = doc["summary"]
     d = datetime.date.fromisoformat(doc["date"])
     version = doc["store"]["version"]
+    if version is not None:
+        shown = f"v{version}"
+    else:
+        shown = "locked" if doc["sources"]["encryption"]["state"] == "locked" else "unstamped"
     head = (f"brain day — {_WEEKDAYS[d.weekday()]} {doc['date']}"
-            f" · store {f'v{version}' if version is not None else 'unstamped'}"
+            f" · store {shown}"
             f" · dstask {doc['sources']['dstask']['state']}")
     fetched = doc["sources"]["remote"]["fetched_at"]
     if fetched:

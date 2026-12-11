@@ -24,24 +24,30 @@ confidential; a sensitive page has a neutral ID (`meetings-and-reviews.md`).
 | plain | a repository that was never encrypted (a v19 store) | reading. Every writer, `commit` and `sync` refuse: see `moving-a-store.md` |
 
 A `locked` message that starts with `brain hooks --install` means the clone has no hooks (a plain
-`git clone`): install them first. Never `git clone` a store: use `brain clone <url> ~/brain`,
-then `brain encrypt --unlock`.
+`git clone`): install them first. Never `git clone` a store.
+
+**A new machine**, in this order: rebuild it to v20 first (an older CLI with an unlocked v20
+clone stages plaintext and pushes it); move any old clone aside and remove its origin
+(`mv ~/brain ~/brain-v19`, `git -C ~/brain-v19 remote remove origin`); then
+`brain clone <url> ~/brain` and `brain encrypt --unlock`.
 
 ## Commits: generated messages only
 
 A commit message is plaintext on the remote forever, so only generated ones are accepted
 (`projects: 2 files, log`, `brain sync: stamp v20`). `brain commit <paths…>` with **no `-m`**
 writes it; the narrative goes in `--log "<entry>"`, which lands in the encrypted `log.md`. A
-`-m` with free text, a merge commit and git's own messages (`git revert`, `git cherry-pick`) are
-refused: rebase, never merge. **Never `--no-verify`** on a commit or a push, and never name a page
+`-m` with free text, a merge commit and git's own messages (a plain `git revert`'s) are refused:
+rebase, never merge. **Never `--no-verify`** on a commit or a push, and never name a page
 in a dstask summary or anywhere outside the store.
 
 **Undoing a commit** is a new commit, never a force-push: `git -C ~/brain revert --no-commit
 <sha>`, then `brain commit <the paths it changed>` (`git -C ~/brain diff --cached --name-only`
-lists them). A plain `git revert` or `git cherry-pick` commits without the gate and with git's own
-message, so the push refuses it (`brain-gate: …: commit message is not generated`). To recover
-when that commit is the last one: `git -C ~/brain reset --soft HEAD~1`, then `brain commit <the
-paths it staged>`.
+lists them). A plain `git revert` commits without the gate and with git's own message, so the
+push refuses it (`brain-gate: …: commit message is not generated`). To recover when that commit
+is the last one: `git -C ~/brain reset --soft HEAD~1`, then `brain commit <the paths it
+staged>`. **Never cherry-pick**: the copy keeps a generated message, so nothing refuses it,
+though the gate never ran. Replay a change with `git -C ~/brain cherry-pick --no-commit <sha>`,
+then `brain commit <the paths it changed>`.
 
 **The first commit of a new store** (`brain init` never commits):
 

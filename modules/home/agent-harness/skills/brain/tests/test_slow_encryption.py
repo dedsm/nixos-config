@@ -11,7 +11,8 @@ import json
 import os
 import unittest
 
-from fixture import TEMPLATES, SandboxCase, budget, git_dates, require_tools, tclock, tree_bytes
+from fixture import (TEMPLATES, SandboxCase, budget, git_dates, quiet, require_tools, tclock,
+                     tree_bytes)
 
 DAY = "2026-12-09"
 HEADER = b"\0GITCRYPT\0"
@@ -582,6 +583,39 @@ class LockedAndPlain(StoreCase):
         self.assertEqual(doc["sources"]["encryption"]["state"], "plain")
         self.assertIn("encryption", [t["key"] for t in doc["tokens"]])
 
+    def test_a_plain_store_offers_the_move_not_sync(self):
+        """`brain sync` refuses a plain store, so the only remedy is the
+        `encryption` token's: no `version_drift` beside it."""
+        plain = self.sb.mkstore("pl", plain=True)
+        doc = json.loads(self.b("health", "--json", "--no-fetch", store=plain).stdout)
+        keys = [t["key"] for t in doc["tokens"]]
+        self.assertIn("encryption", keys)
+        self.assertNotIn("version_drift", keys)
+        self.assertNotIn("brain sync", self.b("health", "--hook", "--no-fetch", store=plain).stdout)
+
+    @budget(3, "a clone, five health runs, an unlock and a lock: git-crypt rewrites the whole "
+               "tree twice")
+    def test_a_locked_store_notifies_once_per_change(self):
+        """§M7: its brain.toml is ciphertext, so the repeat policy is `change`
+        whatever the store says; unlocking and locking again is a change."""
+        clone = self.locked_clone()
+        r = self.b("health", "--notify", "--no-fetch", store=clone)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("store is locked", r.stdout)
+        r = self.b("health", "--notify", "--no-fetch", store=clone)
+        self.assertEqual((r.returncode, quiet(r.stdout)), (0, ""))
+        # unlocked (an always store): the remembered set follows; locked again: sent again
+        self.ok("encrypt", "--unlock", "--key-file", str(self.key), store=clone)
+        self.b("health", "--notify", "--no-fetch", store=clone)
+        self.ok("encrypt", "--lock", store=clone)
+        r = self.b("health", "--notify", "--no-fetch", store=clone)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("store is locked", r.stdout)
+
+    def test_day_text_says_the_store_is_locked(self):
+        r = self.b("day", store=self.locked_clone())
+        self.assertRegex(quiet(r.stdout), r"(?m)^brain day — \w{3} \S+ · store locked · ")
+
     def test_every_writer_refuses_a_locked_store_and_writes_nothing(self):
         self.every_writer_refuses(self.locked_clone(),
                                   "store is locked (git-crypt): run `brain encrypt --unlock`")
@@ -710,8 +744,8 @@ class Lock(StoreCase):
         self.assertEqual(json.loads(self.ok("encrypt", "--status", "--json").stdout)["state"],
                          "unlocked")
 
-    @budget(3, "two locks and two unlocks: git-crypt decrypts and re-encrypts the whole tree "
-               "each time")
+    @budget(4, "two locks and two unlocks: git-crypt decrypts and re-encrypts the whole tree "
+               "each time (measured 3.3 s under a full parallel run)")
     def test_lock_then_unlock_twice_leaves_git_clean(self):
         for _ in range(2):
             self.ok("encrypt", "--lock")

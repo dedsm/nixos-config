@@ -222,8 +222,10 @@ in
       home.file.".claude/skills/brain/SKILL.md".source = brain.skillMd;
       home.file.".claude/skills/brain/templates".source = brain.templates;
       home.file.".local/bin/claude-brain-health.sh".source = brain.claudeHealthHook;
-      # The day mod (pane, prompt line, /day): Claude Code loads a plugin folder
-      # under ~/.claude/skills as it does the skill. See docs/brain-mod.md.
+      # The day mod (pane, prompt line, /day), installed beside the skill. That
+      # Claude Code loads a hooks-module mod from ~/.claude/skills is
+      # UNVERIFIED (only `claude plugin test`/`validate` ran); check it after
+      # the first rebuild, see docs/brain-mod.md ("Loading: unverified").
       home.file.".claude/skills/brain-day".source = brain.claudeMod;
     })
 
