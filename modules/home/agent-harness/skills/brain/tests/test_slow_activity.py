@@ -423,8 +423,12 @@ class Degraded(History):
         self.assertIn("activity clock degraded (shallow clone", r.stderr)
         self.assertIn("`created` only", r.stderr)
 
-    @budget(4, "waits out the clock's real 2 s budget (ACTIVITY_BUDGET), a fixed constant")
     def test_a_slow_git_gives_clock_within_the_budget(self):
+        # A test lifts the clock's budget (ACTIVITY_BUDGET: a loaded machine
+        # must not degrade a result) unless BRAIN_TEST_CLOCK_BUDGET names one.
+        # This one names a small one: whichever read overruns it (the hanging
+        # `log`, or an earlier one on a loaded machine), the clock degrades the
+        # same way, so the answer does not depend on the load.
         self.page()
         self.commit("2026-11-01")
         slow = self.sb.root / "slowgit"
@@ -432,12 +436,13 @@ class Degraded(History):
                         f'exec "{self.git_bin}" "$@"\n', encoding="utf-8")
         slow.chmod(0o755)
         t0 = time.monotonic()
-        r = self.b("day", "--json", extra={"BRAIN_GIT": str(slow)})
+        r = self.b("day", "--json", extra={"BRAIN_GIT": str(slow),
+                                           "BRAIN_TEST_CLOCK_BUDGET": "0.3"})
         elapsed = time.monotonic() - t0
         doc = json.loads(r.stdout)
-        self.assertLess(elapsed, 20, "the 2 s budget did not hold")     # loose: parallel load
+        self.assertLess(elapsed, 20, "the budget did not hold")     # loose: parallel load
         self.assertEqual(doc["sources"]["clock"]["state"], "degraded")
-        self.assertIn("time budget", doc["sources"]["clock"]["detail"])
+        self.assertIn("time budget exceeded (0.3 s)", doc["sources"]["clock"]["detail"])
         self.assertIn("clock", [t["key"] for t in doc["tokens"]])
         self.assertEqual(self.cache_files(), [])
 

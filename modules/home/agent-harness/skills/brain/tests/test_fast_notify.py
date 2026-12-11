@@ -7,14 +7,28 @@ import datetime
 import json
 import os
 import re
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from subprocess import DEVNULL
 
 from fixture import SandboxCase, load_brain, quiet
 
 DT = datetime.datetime
+
+
+def utc_offset(zone: str, instant: str) -> int:
+    """libc's UTC offset, in seconds, for `zone` at `instant` (what the CLI's
+    local time reading gets from TZ), with this process's zone put back."""
+    when = DT.fromisoformat(instant).timestamp()
+    try:
+        with mock.patch.dict(os.environ, {"TZ": zone}):
+            time.tzset()
+            return time.localtime(when).tm_gmtoff
+    finally:
+        time.tzset()
 
 
 class SlotRule(unittest.TestCase):
@@ -113,6 +127,11 @@ class Claim(SandboxCase):
         # from TZ (as a real clock's would): in Amsterdam 01:00Z on 2027-03-28
         # is 03:00 CEST, the first reading after the skipped 02:30; in UTC it
         # is 01:00, before the slot. The same three instants, two answers.
+        # Without the tz database (a build sandbox has no /usr/share/zoneinfo)
+        # libc reads an unknown zone as UTC, and this test would only see UTC's
+        # answers: say so instead (the Nix check points TZDIR at tzdata).
+        self.assertEqual(utc_offset("Europe/Amsterdam", "2027-03-28T01:00+00:00"), 7200,
+                         "Europe/Amsterdam is not in the tz database: set TZDIR")
         self.local(f'[stores."{self.store.resolve()}".notify]\ndays = ["sun"]\nat = "02:30"\n')
         instants = ("2027-03-28T00:59+00:00", "2027-03-28T01:00+00:00", "2027-03-28T01:15+00:00")
         self.assertEqual([self.claim(i, "Europe/Amsterdam").returncode for i in instants],

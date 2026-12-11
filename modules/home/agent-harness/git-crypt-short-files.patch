@@ -1,0 +1,36 @@
+git-crypt 0.8.0 loses a plaintext file shorter than its 22-byte header in
+`smudge` and `diff` (the textconv): it writes the bytes it read into the
+buffered std::cout, then inserts the input's empty streambuf, which sets
+failbit, and a failed std::cout never flushes. A staged change to such a
+file is then invisible to `git diff --quiet` and its hunks to the gate.
+Only insert the rest when there is some. Used by modules/home/agent-harness/brain.nix.
+
+--- a/commands.cpp
++++ b/commands.cpp
+@@ -896,7 +896,12 @@
+ 		std::clog << "git-crypt: file contains sensitive information, you can use 'git filter-branch'" << std::endl;
+ 		std::clog << "git-crypt: to remove its old versions from the history." << std::endl;
+ 		std::cout.write(reinterpret_cast<char*>(header), std::cin.gcount()); // include the bytes which we already read
+-		std::cout << std::cin.rdbuf();
++		if (std::cin.good() && std::cin.peek() != std::char_traits<char>::eof()) {
++			// Inserting an empty streambuf sets failbit on std::cout, and a failed
++			// stream discards what it buffered: a file shorter than the header
++			// would come out empty.
++			std::cout << std::cin.rdbuf();
++		}
+ 		return 0;
+ 	}
+ 
+@@ -937,7 +942,11 @@
+ 	if (in.gcount() != sizeof(header) || std::memcmp(header, "\0GITCRYPT\0", 10) != 0) {
+ 		// File not encrypted - just copy it out to stdout
+ 		std::cout.write(reinterpret_cast<char*>(header), in.gcount()); // include the bytes which we already read
+-		std::cout << in.rdbuf();
++		if (in.good() && in.peek() != std::char_traits<char>::eof()) {
++			// As in smudge: never insert an empty streambuf, which would fail
++			// std::cout and lose a file shorter than the header.
++			std::cout << in.rdbuf();
++		}
+ 		return 0;
+ 	}
+ 

@@ -420,7 +420,7 @@ def _clock() -> dict:
         return _CLOCK
     clock = {"today": None, "now": None}
     if os.environ.get("BRAIN_TEST") != "1":
-        for var in ("BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED"):
+        for var in ("BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED", "BRAIN_TEST_CLOCK_BUDGET"):
             if os.environ.get(var):
                 print(f"brain: {var} ignored (set BRAIN_TEST=1)", file=sys.stderr)
         _CLOCK = clock
@@ -482,6 +482,25 @@ def _random():
             import secrets  # noqa: PLC0415
             _RANDOM = secrets.SystemRandom()
     return _RANDOM
+
+
+def _clock_budget(budget: float | None) -> float | None:
+    """The seconds the activity clock gets for a read given `budget` (None: no
+    limit). Under BRAIN_TEST=1 a limit is the machine's speed leaking into a
+    result, so it is lifted, unless BRAIN_TEST_CLOCK_BUDGET names one (seconds):
+    the test of the budget sets a small one. Never set: the full builds."""
+    if budget is None or os.environ.get("BRAIN_TEST") != "1":
+        return budget
+    raw = os.environ.get("BRAIN_TEST_CLOCK_BUDGET")
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = -1.0
+    if not seconds > 0:
+        die(f"BRAIN_TEST_CLOCK_BUDGET={raw!r} is not a positive number of seconds")
+    return seconds
 
 
 def _refuse_test_clock() -> None:
@@ -7845,6 +7864,7 @@ def _activity(pages: list, cfg: Config, as_of, *, budget: float | None = ACTIVIT
     `budget` seconds (None: no limit, the full build) for the history read;
     on overrun, a shallow clone, no git or a git failure the clock is
     `degraded` and every page's date is its `created` alone."""
+    budget = _clock_budget(budget)
     deadline = None if budget is None else time.monotonic() + budget
     try:
         state, detail, hist, head = _clock_history(deadline)
@@ -12321,7 +12341,12 @@ def cmd_commit(args) -> int:
         except StagedTreeError as e:
             die(f"cannot read the staged log.md: {e}")
         _stage_text("log.md", _log_insert(cur, entry))
-    if _git_store("diff", "--cached", "--quiet").returncode == 0:
+    # --no-textconv: whether anything is staged is a question about blobs. With
+    # the textconv, git compares decrypted text, and a textconv that drops or
+    # mangles a file (git-crypt 0.8.0 printed nothing for a file shorter than
+    # its header) would hide a real change; it also decrypts every staged file
+    # twice to answer a yes-or-no question.
+    if _git_store("diff", "--cached", "--quiet", "--no-textconv").returncode == 0:
         die("nothing to commit — none of the given paths changed")
     message = args.message
     if message and is_mechanical_message(message) and MECHANICAL_TRAILER not in message:
@@ -12643,8 +12668,8 @@ def _post_commit_push(say) -> dict:
     if gate_refused(push):
         return failed(next(ln for ln in push.stderr.splitlines() if ln.startswith(GATE_MARK)))
     # Push rejected: the remote likely moved.
-    clean = (_git_store("diff", "--quiet").returncode == 0
-             and _git_store("diff", "--cached", "--quiet").returncode == 0)
+    clean = (_git_store("diff", "--quiet", "--no-textconv").returncode == 0
+             and _git_store("diff", "--cached", "--quiet", "--no-textconv").returncode == 0)
     if not clean:
         say("brain: not pushed — the remote moved, and the store has other uncommitted "
             "changes (another session?). The next commit made with a clean tree pushes it; "
@@ -13938,7 +13963,8 @@ def cmd_sync(args) -> int:
     # store dirty whenever nothing else changed.
     _reindex_staged()
 
-    if plan or changed or ignored or git("diff", "--cached", "--quiet").returncode != 0:
+    if plan or changed or ignored or \
+            git("diff", "--cached", "--quiet", "--no-textconv").returncode != 0:
         _append_log_entry(f"brain sync: mechanical refresh, {gap}")
         _stage_paths(["log.md"])
         r = git("commit", "-m", mechanical(msg_refresh(sv, TEMPLATE_VERSION)))

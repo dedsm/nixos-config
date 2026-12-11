@@ -12,6 +12,16 @@ let
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   jq = "${pkgs.jq}/bin/jq";
 
+  # git-crypt as the store uses it: the CLI bakes it in (and writes it into a
+  # store's filter and textconv config), the tests run it, and the home
+  # generation installs it. Patched: 0.8.0's `smudge` and `diff` print nothing
+  # for a plaintext file shorter than git-crypt's 22-byte header (a
+  # `.brain-version`, a short capture), which hid such a file's staged change
+  # from the gate's hunks and from `git diff --quiet` (see the patch).
+  gitCrypt = pkgs.git-crypt.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./git-crypt-short-files.patch ];
+  });
+
   # The skill's source: SKILL.md (the mechanism), brain.py (the CLI),
   # templates/ (the canonical manual + store scaffold) and tests/. Only the
   # test checks below take it whole; what gets installed comes from the
@@ -62,7 +72,7 @@ let
     substituteInPlace $out/bin/brain \
       --replace-fail '@git@' '${pkgs.git}/bin/git' \
       --replace-fail '@dstask@' '${pkgs.dstask}/bin/dstask' \
-      --replace-fail '@gitcrypt@' '${pkgs.git-crypt}/bin/git-crypt' \
+      --replace-fail '@gitcrypt@' '${gitCrypt}/bin/git-crypt' \
       --replace-fail '@nvim@' '${nvim}/bin/nvim'
     # The commit-hook shims `brain hooks --install` writes exec this very
     # binary, so they always name the build that installed them.
@@ -335,12 +345,16 @@ let
           pkgs.python3
           pkgs.git
           pkgs.dstask
-          pkgs.git-crypt
+          gitCrypt
           pkgs.gnupg
         ];
       }
       ''
         export HOME=$TMPDIR GIT_CONFIG_NOSYSTEM=1 PYTHONDONTWRITEBYTECODE=1
+        # The sandbox has no /usr/share/zoneinfo: without the tz database a
+        # zone named in TZ (the DST tests' Europe/Amsterdam) silently reads as
+        # UTC. glibc looks in TZDIR; macOS reads its own /usr/share/zoneinfo.
+        export TZDIR=${pkgs.tzdata}/share/zoneinfo
         export GIT_AUTHOR_NAME=brain-test GIT_AUTHOR_EMAIL=brain-test@example.invalid
         export GIT_COMMITTER_NAME=brain-test GIT_COMMITTER_EMAIL=brain-test@example.invalid
         git config --global user.name brain-test
@@ -374,6 +388,7 @@ in
     skillMd
     templates
     cli
+    gitCrypt
     tests
     fastTests
     hookTests

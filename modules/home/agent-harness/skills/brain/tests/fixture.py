@@ -86,14 +86,24 @@ GPG_TOOLS = ("gpg", "gpg2", "gpg-agent", "gpgconf", "gpg-connect-agent", "git-cr
 setup_seconds = 0.0
 
 
+_setup_depth = 0
+
+
 @contextlib.contextmanager
 def _setup_cost():
-    global setup_seconds
+    """Count the time inside as setup. Only the outermost of nested ones counts
+    (a template store compiles brain.py, probes the CLI and builds a variant on
+    top of the base store): counting each would subtract the same seconds
+    twice and give a test a negative time."""
+    global setup_seconds, _setup_depth
     t0 = time.perf_counter()
+    _setup_depth += 1
     try:
         yield
     finally:
-        setup_seconds += time.perf_counter() - t0
+        _setup_depth -= 1
+        if _setup_depth == 0:
+            setup_seconds += time.perf_counter() - t0
 
 
 _CODE = None

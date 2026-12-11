@@ -1,10 +1,14 @@
 """The single clock: BRAIN_TODAY / BRAIN_NOW / BRAIN_TEST_SEED, honoured only
-under BRAIN_TEST=1, and the gate's refusal while any of them is set."""
+under BRAIN_TEST=1, and the gate's refusal while any of them is set; and the
+activity clock's budget, lifted under BRAIN_TEST=1 unless
+BRAIN_TEST_CLOCK_BUDGET names one."""
 
 from __future__ import annotations
 
 import ast
+import contextlib
 import datetime
+import io
 import os
 import random
 import re
@@ -31,12 +35,14 @@ class ClockOverride(SandboxCase):
     def test_now_and_seed_ignored_without_brain_test(self):
         before = datetime.date.today().isoformat()
         r = self.sb.brain("today", extra={"BRAIN_NOW": "2030-01-02T08:00",
-                                          "BRAIN_TEST_SEED": "7"})
+                                          "BRAIN_TEST_SEED": "7",
+                                          "BRAIN_TEST_CLOCK_BUDGET": "0.5"})
         after = datetime.date.today().isoformat()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(r.stdout.strip(), {before, after})
         self.assertEqual(r.stderr.count("BRAIN_NOW ignored (set BRAIN_TEST=1)"), 1)
         self.assertEqual(r.stderr.count("BRAIN_TEST_SEED ignored (set BRAIN_TEST=1)"), 1)
+        self.assertEqual(r.stderr.count("BRAIN_TEST_CLOCK_BUDGET ignored (set BRAIN_TEST=1)"), 1)
 
     def test_today_override(self):
         r = self.sb.brain("today", extra={"BRAIN_TEST": "1", "BRAIN_TODAY": "2030-01-01"})
@@ -104,7 +110,8 @@ class ClockOverride(SandboxCase):
 class InProcessClock(unittest.TestCase):
     def _load(self, env: dict):
         clean = {k: v for k, v in os.environ.items()
-                 if k not in ("BRAIN_TEST", "BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED")}
+                 if k not in ("BRAIN_TEST", "BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED",
+                              "BRAIN_TEST_CLOCK_BUDGET")}
         clean.update(env)
         patcher = mock.patch.dict(os.environ, clean, clear=True)
         patcher.start()
@@ -135,6 +142,26 @@ class InProcessClock(unittest.TestCase):
     def test_now_override(self):
         b = self._load({"BRAIN_TEST": "1", "BRAIN_NOW": "2030-01-02T08:00"})
         self.assertEqual(b._now(), datetime.datetime(2030, 1, 2, 8, 0))
+
+    def test_the_activity_clock_budget_is_lifted_under_brain_test(self):
+        """A machine's load must not decide a test's result: under BRAIN_TEST=1
+        the clock's budget is lifted unless BRAIN_TEST_CLOCK_BUDGET names one;
+        a full build (None) stays unlimited; a bad value is an error."""
+        b = self._load({})
+        self.assertEqual(b._clock_budget(b.ACTIVITY_BUDGET), b.ACTIVITY_BUDGET)
+        b = self._load({"BRAIN_TEST_CLOCK_BUDGET": "0.5"})          # ignored without
+        self.assertEqual(b._clock_budget(b.ACTIVITY_BUDGET), b.ACTIVITY_BUDGET)
+        b = self._load({"BRAIN_TEST": "1"})
+        self.assertIsNone(b._clock_budget(b.ACTIVITY_BUDGET))
+        b = self._load({"BRAIN_TEST": "1", "BRAIN_TEST_CLOCK_BUDGET": "0.5"})
+        self.assertEqual(b._clock_budget(b.ACTIVITY_BUDGET), 0.5)
+        self.assertIsNone(b._clock_budget(None))
+        for bad in ("0", "-1", "soon"):
+            b = self._load({"BRAIN_TEST": "1", "BRAIN_TEST_CLOCK_BUDGET": bad})
+            with self.subTest(bad=bad), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit):
+                b._clock_budget(b.ACTIVITY_BUDGET)
+            self.assertIn("BRAIN_TEST_CLOCK_BUDGET", err.getvalue())
 
     def test_seed_makes_random_reproducible(self):
         b1 = self._load({"BRAIN_TEST": "1", "BRAIN_TEST_SEED": "42"})

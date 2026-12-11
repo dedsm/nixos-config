@@ -176,11 +176,12 @@ in
     # (pages, index, log) is mutable user data - never symlinked/managed here.
     # Existing stores catch up to template changes via `/brain --sync`.
     (lib.mkIf brainAnywhere {
-      # git-crypt for `git-crypt status` and the manual's fallbacks; the CLI
-      # bakes in its own path.
+      # git-crypt for `git-crypt status` and the manual's fallbacks: the
+      # patched build the CLI bakes in (brain.nix), so a fallback that writes
+      # the filter config names the same git-crypt.
       home.packages = [
         brain.cli
-        pkgs.git-crypt
+        brain.gitCrypt
       ];
 
       home.activation.bootstrapBrain = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

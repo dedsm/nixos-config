@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import concurrent.futures as cf
+import contextlib
 import io
 import json
 import multiprocessing as mp
@@ -356,12 +357,17 @@ def main(argv=None) -> int:
           f"{cpu:.1f}s summed, skipped={skip})")
     if times_file and run:
         prev.update({k: round(v, 3) for k, v in times.items()})
+        # Replaced, never rewritten in place: two runs at once (two checkouts,
+        # two sessions) must not leave each other a torn file.
+        tmp = f"{times_file}.{os.getpid()}.tmp"
         try:
             os.makedirs(os.path.dirname(times_file), exist_ok=True)
-            with open(times_file, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(prev, f, indent=0, sort_keys=True)
+            os.replace(tmp, times_file)
         except OSError:
-            pass
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
     bad = bool(fails or xpass or load_errors or not run or (a.strict_budget and over))
     print("FAILED" if bad else "OK")
     return 1 if bad else 0
