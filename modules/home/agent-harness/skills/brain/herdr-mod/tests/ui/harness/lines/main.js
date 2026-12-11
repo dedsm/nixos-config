@@ -1,10 +1,11 @@
 // Render-snapshot harness for the pure decisions of the actions package, printed as lines: what a
-// hand-off does with the terminals herdr reports, whether ctrl-shift-s opens or closes the strip, when an edit tab is closed, the toast texts, the
+// hand-off does with the terminals herdr reports, whether ctrl-shift-s opens or closes the strip, which space is the brain's, when an edit tab is closed, the toast texts, the
 // hand-off texts and the argv the dialogs build. fixture.js is written by tests/ui/run.py.
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { captureArgv, chipsFor, previewLine, whereLine } from "./capture.js";
 import { fillArgv } from "./flow.js";
+import { pickSpace } from "./tabs.js";
 import { targetOf } from "./actions.js";
 import { fillHandoff } from "./handoffs.js";
 import { doneText, removedText, savedText, sentText } from "./notices.js";
@@ -13,6 +14,7 @@ import FIXTURE from "./fixture.js";
 
 const KINDS = {
   session: (c) => planText(sessionPlan(c.store, c.terms)),
+  space: (c) => String(pickSpace(c.known, c.spaces, c.panes, c.labelled)),
   close: (c) => closePlan(c.seen, c.term, c.age ?? null),
   strip: (c) => JSON.stringify(stripPlan(c.focus, c.strip)),
   target: (c) => {

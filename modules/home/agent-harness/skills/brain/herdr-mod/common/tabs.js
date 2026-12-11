@@ -26,30 +26,45 @@ export function isShown(viewId) {
   return false;
 }
 
-// The brain space: the id remembered in shared(), else the space holding a terminal labelled with the
-// store, else one of this name holding a brain pane. Null when there is none.
-export function findSpace(ui, name) {
-  const known = getSpace();
-  const all = spaces();
-  for (const s of all) if (s.id === known) return s.id;
+// The name the space is made with.
+export const SPACE_NAME = "brain";
+
+// Is this space the brain's own: named "brain" by someone (a space nobody named takes its name from
+// where its first terminal is, so a terminal in a folder called brain does not make it ours), or
+// holding a brain pane. A remembered id or a session terminal alone is not enough: either can point at
+// a space of the person's own work.
+function isBrain(space, allPanes) {
+  if (space.named === true && space.name === SPACE_NAME) return true;
+  for (const t of space.tabs) for (const p of allPanes) if (p.tab === t.id && p.mod === "brain") return true;
+  return false;
+}
+
+// The brain space among the brain's own: the id remembered in shared(), else the one holding a
+// terminal in `labelled` (the store's session), else the first. Null when there is none. Pure.
+export function pickSpace(known, all, allPanes, labelled) {
+  const own = [];
+  for (const s of all) if (isBrain(s, allPanes)) own.push(s);
+  for (const s of own) if (s.id === known) return s.id;
+  for (const p of allPanes) {
+    if (!labelled.includes(p.terminal)) continue;
+    for (const s of own) for (const t of s.tabs) if (t.id === p.tab) return s.id;
+  }
+  return own[0]?.id ?? null;
+}
+
+export function findSpace(ui) {
   const label = ui?.session?.label ?? "";
   const eq = label.indexOf("=");
+  const labelled = [];
   if (eq > 0) {
     const key = label.slice(0, eq);
     const want = label.slice(eq + 1);
     for (const term of terminals()) {
       if (term.labels?.[key] !== want) continue;
-      for (const p of panes()) {
-        if (p.terminal !== term.address && p.terminal !== term.id) continue;
-        for (const s of all) for (const t of s.tabs) if (t.id === p.tab) return s.id;
-      }
+      for (const id of [term.address, term.id]) if (id) labelled.push(id);
     }
   }
-  for (const s of all) {
-    if (s.name !== name) continue;
-    for (const t of s.tabs) for (const p of panes()) if (p.tab === t.id && p.mod === "brain") return s.id;
-  }
-  return null;
+  return pickSpace(getSpace(), spaces(), panes(), labelled);
 }
 
 export async function waitFor(find, cx) {
@@ -120,11 +135,11 @@ export async function addMissing(ui, spaceId, cx) {
 }
 
 // Makes the space: a shell tab first, because a space cannot start with a mod tab. Resolves
-// {space, shell} (ids), or null when the space did not appear.
-export async function makeSpace(name, folder, cx) {
+// {space, shell} (ids), or null when the space did not appear. `focus: false` keeps what is shown.
+export async function makeSpace(folder, cx, focus = true) {
   const before = new Set();
   for (const s of spaces()) before.add(s.id);
-  run("space.new", { name, folder, tab: "shell", machine: "" });
+  run("space.new", { name: SPACE_NAME, folder, tab: "shell", machine: "", ...(focus ? {} : { focus: false }) });
   const space = await waitFor(() => {
     for (const s of spaces()) if (!before.has(s.id)) return s;
     return null;

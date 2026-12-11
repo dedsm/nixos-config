@@ -10,7 +10,7 @@ import { closeOverlay, focused, openOverlay, terminals, panes, spaces } from "he
 import { labelTerminal, sendToTerminal, terminalArgv } from "./data.js";
 import { fillHandoff, OPEN_KEY } from "./handoffs.js";
 import { addWatch, clock, dropWatch, getPending, getSpace, getStrip, getWatch, putPending, putSpace, putStrip } from "./state.js";
-import { closeTab, findSpace, newTab, selectTab, tabTerminal, waitFor } from "./tabs.js";
+import { closeTab, findSpace, makeSpace, newTab, selectSpace, selectTab, tabTerminal, waitFor } from "./tabs.js";
 
 // Another copy that is making the session has this long before we stop waiting for its label.
 const PENDING_MS = 10000;
@@ -76,17 +76,30 @@ export function planText(plan) {
 
 // ---- making and reaching the session ---------------------------------------------------------
 
+// The brain space the session tab goes in, made when there is none: never the space in front, which is
+// the person's own. {space, shell} (`shell`: the tab a new space starts with), or null.
+async function sessionSpace(ui, folder, show, cx) {
+  const found = findSpace(ui);
+  if (found) { putSpace(found); return { space: found, shell: null }; }
+  const made = await makeSpace(folder, cx, show === true);
+  if (made) putSpace(made.space);
+  return made;
+}
+
 // Makes the session tab with `task` as its first message and labels its terminal. {ok, message, tab}.
 export async function startSession(ui, task, show, cx) {
   const store = ui.session?.folder ?? ui.store?.path;
   putPending({ store, since: clock() });
   try {
-    const args = { name: "session", folder: store, argv: ui.session.argv, focus: show === true };
+    const where = await sessionSpace(ui, store, show, cx);
+    if (!where) return { ok: false, message: "the brain space did not appear", tab: null };
+    const args = { name: "session", space: where.space, folder: store, argv: ui.session.argv, focus: show === true };
     if (task) args.task = task;
-    const space = getSpace();
-    if (space) args.space = space;
     const tab = await newTab(args, cx);
     if (!tab) return { ok: false, message: "the session tab did not appear", tab: null };
+    // a new space began with a shell tab; the session tab takes its place
+    if (where.shell) closeTab(where.shell);
+    if (where.shell && show === true) { selectSpace(where.space); selectTab(tab); }
     const terminal = await waitFor(() => tabTerminal(tab), cx);
     if (!terminal) return { ok: false, message: "the session started, but its terminal was not found to label", tab };
     const r = await labelTerminal(terminal, ui.session.label);
@@ -153,8 +166,6 @@ export function stripPlan(focus, strip) {
   return { do: "show" };
 }
 
-// The space brain-open makes (its tabs hold the views).
-const SPACE_NAME = "brain";
 // The share of the window the strip takes.
 const STRIP = { width: 1, height: 0.45 };
 
@@ -174,9 +185,6 @@ async function sessionTerminal(ui, cx) {
     return { ok: false, message: plan.message };
   }
   if (plan.dropLabel) await labelTerminal(plan.dropLabel, `${labelKey(label)}=`);
-  // made in the brain space when there is one (else in the space in front, like any new tab)
-  const space = findSpace(ui, SPACE_NAME);
-  if (space) putSpace(space);
   const first = fillHandoff(ui, OPEN_KEY, {});
   const r = await startSession(ui, first.text, false, cx);
   return r.ok ? { ok: true, terminal: r.terminal } : { ok: false, message: r.message };

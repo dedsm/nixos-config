@@ -11,8 +11,6 @@ import { planTabs } from "./plan.js";
 import { addMissing, closeTab, findSpace, liveTabIds, makeSpace, selectSpace, selectTab } from "./tabs.js";
 import { kit } from "./ui.js";
 
-const SPACE_NAME = "brain";
-
 export default class BrainOpen extends View {
   init(_props, cx) {
     this.phase = "working";
@@ -49,13 +47,13 @@ export default class BrainOpen extends View {
       return;
     }
 
-    let space = findSpace(ui, SPACE_NAME);
+    let space = findSpace(ui);
     let shell = null;
     if (space) {
       putSpace(space);
       selectSpace(space);
     } else {
-      const made = await makeSpace(SPACE_NAME, ui.session?.folder ?? ui.store?.path ?? "", cx);
+      const made = await makeSpace(ui.session?.folder ?? ui.store?.path ?? "", cx);
       if (!made) { this.fail("the brain space did not appear", cx); return; }
       space = made.space;
       shell = made.shell;
@@ -66,7 +64,8 @@ export default class BrainOpen extends View {
     const added = await addMissing(ui, space, cx);
     const tabs = getTabs();
     const first = ui.views?.[0]?.id;
-    if (shell && first && tabs[first]) selectTab(tabs[first]);
+    // A space the session strip made has no view tab yet: show the first, as for a space made here.
+    if ((shell || added.length === ui.views?.length) && first && tabs[first]) selectTab(tabs[first]);
     // A space cannot start with a mod tab, so it began with a shell tab: once a view tab exists the
     // shell tab has done its job (a space of mod tabs only stays listed and usable, V1).
     if (shell && added.length > 0) closeTab(shell);

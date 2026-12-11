@@ -111,6 +111,33 @@ def session_cases() -> list:
     ]
 
 
+def space_cases() -> list:
+    def space(id, name, named, *tabs):
+        return {"id": id, "name": name, "named": named, "tabs": [{"id": t} for t in tabs]}
+
+    def pane(tab, terminal=None, mod=None):
+        return {"tab": tab, "terminal": terminal, "mod": mod}
+
+    work = space("sp-work", "nixos-config", False, "tb1")
+    brain = space("sp-brain", "brain", True, "tb2")
+    views = space("sp-views", "notes", True, "tb3")
+    folder = space("sp-folder", "brain", False, "tb4")
+    session_in_work = [pane("tb1", "t1")]
+    case = lambda name, known, spaces, panes, labelled=(): {  # noqa: E731
+        "name": name, "known": known, "spaces": spaces, "panes": panes, "labelled": list(labelled)}
+    return [
+        case("no space at all", None, [], []),
+        case("only a session terminal in a work space", None, [work], session_in_work, ["t1"]),
+        case("a remembered id with nothing of the brain's", "sp-work", [work], session_in_work, ["t1"]),
+        case("a space nobody named, in a folder called brain", None, [folder], [pane("tb4", "t4")], ["t4"]),
+        case("named brain", None, [work, brain], session_in_work, ["t1"]),
+        case("holds a brain view", None, [work, views], [pane("tb3", mod="brain")]),
+        case("remembered wins", "sp-views", [brain, views], [pane("tb3", mod="brain")]),
+        case("the session's space before the first", None, [brain, views],
+             [pane("tb3", "t3", "brain"), pane("tb3", "t3")], ["t3"]),
+    ]
+
+
 def lines_cases(ui: dict) -> dict:
     page = golden("page")
     day = golden("day")
@@ -122,6 +149,7 @@ def lines_cases(ui: dict) -> dict:
     task_row = {"stem": None, "actions": picks["task"]["actions"]}
     return {
         "session": {"kind": "session", "cases": session_cases()},
+        "space": {"kind": "space", "cases": space_cases()},
         "strip": {"kind": "strip", "cases": [
             {"name": "never opened", "focus": {"pane": "p1", "terminal": "t1"}, "strip": None},
             {"name": "up, with the keyboard", "focus": {"pane": None, "terminal": "t9"}, "strip": {"overlay": "o4", "terminal": "t9"}},

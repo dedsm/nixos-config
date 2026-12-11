@@ -1,0 +1,17 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "no space at all: null"
+  div :id[Str("ln-1")]
+    text "only a session terminal in a work space: null"
+  div :id[Str("ln-2")]
+    text "a remembered id with nothing of the brain's: null"
+  div :id[Str("ln-3")]
+    text "a space nobody named, in a folder called brain: null"
+  div :id[Str("ln-4")]
+    text "named brain: sp-brain"
+  div :id[Str("ln-5")]
+    text "holds a brain view: sp-views"
+  div :id[Str("ln-6")]
+    text "remembered wins: sp-views"
+  div :id[Str("ln-7")]
+    text "the session's space before the first: sp-views"
