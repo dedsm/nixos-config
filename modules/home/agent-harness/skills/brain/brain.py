@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""brain — deterministic frontmatter tooling for the ~/brain tracking store.
+"""brain — deterministic frontmatter tooling for a brain tracking store.
 
 This is the single source of truth for the store's schema and the only thing
 that should ever write page frontmatter. It is Nix-managed and shipped from
 nixos-config alongside the brain skill; do NOT edit the deployed copy. See the
-governance note in ~/brain/AGENTS.md before changing any rule here.
+governance note in the store's AGENTS.md before changing any rule here.
+
+The store is the one `--store PATH` names (before the verb), else $BRAIN_DIR, else
+the folder `brain` in your home directory (the default store).
 
 Subcommands:
   check     validate frontmatter + internal links + state readings + brain.toml
@@ -22,6 +25,8 @@ Subcommands:
   review    read-only briefing: goals, horizon, focus, attention, blocked, overdue, unverified, dstask
   day       the daily view: a ranked pick list, limits, owed and due-soon work (--json:
             brain.day/1; never fetches, never writes)
+  ui        the handshake of the brain space (herdr): this store's views, the session's
+            argv, hand-off texts, reserved keys, watch patterns (--json: brain.ui/1)
   new       create a schema-perfect page in the right bucket
   set       set one frontmatter field (validated), stamping dates
   unset     remove one optional frontmatter field (never a required one)
@@ -106,6 +111,18 @@ from typing import NamedTuple
 
 TEMPLATE_VERSION = 20     # bump with templates/AGENTS.md; `.brain-version` mirrors it
 VERSION_FILE = ".brain-version"
+
+# The contract registry: every JSON document this CLI emits, by name and major
+# (`schema` is "<name>/<major>"). Each has schemas/<name>.v<major>.json and a
+# golden document under tests/golden/; `brain ui --json` publishes this table so
+# a consumer (the brain space) can refuse a major it does not render. Adding keys
+# or enum values stays within a major; a major changes only together with the
+# consumers' declared majors.
+CONTRACTS = {"brain.day": 1, "brain.health": 1, "brain.ui": 1}
+
+
+def _contract(name: str) -> str:
+    return f"{name}/{CONTRACTS[name]}"
 
 # `goal` is the quarterly outcomes layer: 3-5 live at a time, due = quarter
 # end, children linked via the existing `parent` field. Deliberately no new
@@ -323,8 +340,32 @@ ACTIVITY_BUDGET = 2.0
 # Helpers
 # --------------------------------------------------------------------------
 
+def default_store() -> Path:
+    """The store a run reaches when neither `--store` nor BRAIN_DIR names one."""
+    return Path.home() / "brain"
+
+
 def brain_dir() -> Path:
-    return Path(os.environ.get("BRAIN_DIR", str(Path.home() / "brain")))
+    """The store of this run: `--store PATH` (main() puts it in BRAIN_DIR, so a
+    child process such as a git hook sees the same store), else BRAIN_DIR, else
+    the default store."""
+    return Path(os.environ.get("BRAIN_DIR") or str(default_store()))
+
+
+def resolved_store() -> str:
+    """The store as an absolute path with symlinks resolved: what the session
+    argv, the hooks' `store:` line and local.toml's tables name."""
+    return _store_key(os.path.abspath(brain_dir()))
+
+
+def is_default_store() -> bool:
+    return resolved_store() == _store_key(str(default_store()))
+
+
+def _store_arg() -> str:
+    """The resolved store, quoted for a command line a remedy prints: remedies
+    name a `brain` command or this path, never a fixed default."""
+    return shlex.quote(resolved_store())
 
 
 # --------------------------------------------------------------------------
@@ -596,7 +637,8 @@ class ConfigKey(NamedTuple):
     key: str
     type: str                 # int | bool | str | list | date
     default: object
-    valid: dict               # lo/hi, choices, pattern, subset, nonempty, item_pattern
+    valid: dict               # lo/hi, choices, pattern, subset, nonempty, item_pattern,
+    #                           nonblank_items
     overridable_by: str       # "" or what overrides it below the flag
     doc: str
 
@@ -633,6 +675,14 @@ _QUIET_OVER = "page or ancestor `quiet_days`"
 _DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 _TAG_PAT = r"[A-Za-z0-9_.-]+"
 _CADENCE_PAT = r"[1-9]\d*[dwm]"    # a zero count never moves a date on: refused
+
+# The brain space's views (`brain ui`, design v21 §2.1): the standard ids, in
+# their default order, and the three every store has. A store module's view is
+# `module:<name>`.
+VIEW_IDS = ("today", "meetings", "reviews", "people", "inbox", "browse")
+ALWAYS_VIEWS = ("today", "inbox", "browse")
+MODULE_VIEW_RE = re.compile(r"module:[a-z0-9-]{1,40}")
+_VIEW_NOTE = "view ids: " + ", ".join(VIEW_IDS) + ", module:<name>"
 
 CONFIG_KEYS = tuple(
     _limit_keys("focus", ["goal", "initiative", "project"], ["active", "blocked"], ["focus"])
@@ -692,14 +742,26 @@ CONFIG_KEYS = tuple(
         _ck("day.pick_max", "int", 7, "most items in the day view's pick list", lo=1, hi=20),
         _ck("day.focus_reserve", "int", 2,
             "pick-list places kept for `focus` work (at most `pick_max`)", lo=0, hi=5),
+        _ck("ui.order", "list", [],
+            "the brain space's tab order: these views first, the rest in the default order",
+            view_ids=True, note=_VIEW_NOTE),
+        _ck("ui.show", "list", [], "views shown even when the store has no content for them",
+            view_ids=True, note=_VIEW_NOTE),
+        _ck("ui.hide", "list", [],
+            "views hidden even when detected (today, inbox and browse are always shown)",
+            view_ids=True, note=_VIEW_NOTE),
     ]
 )
 # Per-machine only: valid in local.toml, refused in brain.toml.
-LOCAL_ONLY_KEYS = ("tasks.enabled",)
+LOCAL_ONLY_KEYS = ("tasks.enabled", "session.agent")
 _TASKS_ENABLED = _ck("tasks.enabled", "bool", True,
                      "read dstask on this machine (false = the task source is off here)",
                      "local.toml only")
-ALL_CONFIG_KEYS = CONFIG_KEYS + (_TASKS_ENABLED,)
+_SESSION_AGENT = _ck("session.agent", "list", ["claude"],
+                     "the agent command the brain space's session tab runs, with BRAIN_DIR "
+                     "set to this store", "local.toml only", nonempty=True,
+                     nonblank_items=True, note="a command and its arguments, none blank")
+ALL_CONFIG_KEYS = CONFIG_KEYS + (_TASKS_ENABLED, _SESSION_AGENT)
 CONFIG_BY_KEY = {k.key: k for k in ALL_CONFIG_KEYS}
 # The keys a store's table in local.toml may hold.
 MACHINE_KEYS = frozenset(k.key for k in CONFIG_KEYS if k.key.startswith("notify.")) \
@@ -788,10 +850,15 @@ def _check_value(ck: ConfigKey, v) -> str | None:
         for i, item in enumerate(v):
             if type(item) is not str:
                 return f"item {i + 1}: expected string, got {_toml_type(item)}"
+            if spec.get("nonblank_items") and not item.strip():
+                return f"item {i + 1}: must not be blank"
             if "subset" in spec and item not in spec["subset"]:
                 return f'item "{item}" is not one of ' + ", ".join(spec["subset"])
             if "item_pattern" in spec and not re.fullmatch(spec["item_pattern"], item):
                 return f'item "{item}" does not match {spec["item_pattern"]}'
+            if spec.get("view_ids") and item not in VIEW_IDS \
+                    and not MODULE_VIEW_RE.fullmatch(item):
+                return f'item "{item}" is not a view ({_VIEW_NOTE})'
             if ck.key == "schema.extra_fields" and item in FIELDS_BY_NAME:
                 return f'"{item}" is already a built-in field'
     return None
@@ -896,7 +963,7 @@ def _validate_config_values(flat: dict, tag: str, errors: list, allowed=None) ->
     for key, val in flat.items():
         if allowed is not None and key not in allowed:
             errors.append(f"{tag}{key}: not a machine key — a store's table in local.toml "
-                          f"holds only tasks.enabled and notify.*")
+                          f"holds only {', '.join(LOCAL_ONLY_KEYS)} and notify.*")
             continue
         why = _check_value(CONFIG_BY_KEY[key], val)
         if why:
@@ -917,6 +984,13 @@ def _cross_key_errors(values: dict, tag: str) -> list:
     if values["day.focus_reserve"] > values["day.pick_max"]:
         errs.append(f"{tag}day.focus_reserve: must not exceed day.pick_max "
                     f"({values['day.focus_reserve']} > {values['day.pick_max']})")
+    for view in values["ui.hide"]:
+        if view in ALWAYS_VIEWS:
+            errs.append(f'{tag}ui.hide: "{view}" is always shown — '
+                        f'{", ".join(ALWAYS_VIEWS[:-1])} and {ALWAYS_VIEWS[-1]} cannot be hidden')
+    for view in values["ui.show"]:
+        if view in values["ui.hide"]:
+            errs.append(f'{tag}ui.show: "{view}" is in both ui.show and ui.hide')
     return errs
 
 
@@ -945,7 +1019,8 @@ def _config_from_texts(brain_text: str | None, local_text: str | None = None,
                 if key in flat:
                     del flat[key]
                     errs.append(f"{BRAIN_TOML}: {key}: not a store key — it is per machine: "
-                                f'set it under [stores."<path>".tasks] in local.toml')
+                                f'set it under [stores."<path>".{key.rpartition(".")[0]}] '
+                                f"in local.toml")
             good = _validate_config_values(flat, f"{BRAIN_TOML}: ", errs)
             merged = {**{k.key: k.default for k in ALL_CONFIG_KEYS}, **good}
             if not errs:
@@ -3143,8 +3218,8 @@ def cmd_check(args) -> int:
         try:
             all_errors += [
                 f"{m}: raw/ is immutable — captured inputs are never edited. Restore "
-                f"it (git -C ~/brain restore --staged --worktree {m}) and record the "
-                f"correction on the page that compiles it"
+                f"it (git -C {_store_arg()} restore --staged --worktree {m}) and record "
+                f"the correction on the page that compiles it"
                 for m in _staged_raw_modifications()]
         except StagedTreeError as e:
             all_errors.append(f"cannot read the staged tree: {e}")
@@ -3277,7 +3352,7 @@ def _stamp_drop_error() -> str | None:
     if head is None or store_version(staged=True) is not None:
         return None
     return (f"{VERSION_FILE}: the commit would drop the store's stamp (HEAD has v{head}): "
-            f"restore it (git -C ~/brain restore --staged --worktree {VERSION_FILE})")
+            f"restore it (git -C {_store_arg()} restore --staged --worktree {VERSION_FILE})")
 
 
 def _skew_error(store_v: int | None, cli_v: int | None = None) -> str | None:
@@ -7528,8 +7603,9 @@ TOKEN_TABLE = {
     "unreadable": ("store", "fix or move the file: brain check"),
     "links": ("store", "run `brain links`"),
     "now_rot": ("store", "rewrite mocs/now.md"),
-    "behind": ("store", "git -C ~/brain pull --rebase before writing"),
-    "ahead": ("store", "push: git -C ~/brain push"),
+    # behind and ahead: the remedy names the resolved store (_remote_remedy).
+    "behind": ("store", "pull --rebase in the store before writing"),
+    "ahead": ("store", "push the store"),
     "config": ("store", "run `brain config --check`"),
     "owed": ("workload", "answer or renegotiate it: brain day"),
     "due_soon": ("workload", "plan it: brain day"),
@@ -7556,7 +7632,13 @@ _ITEM_BLANK = {
     "attention": None, "next": None, "people": [], "date": None, "days_until": None,
     "age_days": None, "quiet_days": None, "quiet_threshold": None, "threshold_source": None,
     "next_milestone": None, "task": None, "sensitive": False, "flags": [],
+    # v21 (within brain.day/1): the page's stem (a meeting item's is its page's,
+    # null while it has none; a task's is null), a meeting item's series as a
+    # PageRef, and the item's actions (filled by `brain do`'s package; [] until then).
+    "stem": None, "series": None, "actions": [],
 }
+# What the app icon's badge counts: Pick items that need the person today.
+BADGE_REASONS = ("overdue", "owed_alert", "meeting_today")
 
 
 def _item(**kw) -> dict:
@@ -7591,7 +7673,7 @@ def _page_item(p: Page, ctx: dict, flags=(), **kw) -> dict:
         flagset.add("over_limit")
     fields = {
         "type": "review" if has_tag(p, PERF_REVIEW_TAG) else "page",
-        "id": r, "path": r, "title": f.get("title") or p.slug,
+        "id": r, "path": r, "stem": p.slug, "title": f.get("title") or p.slug,
         "kind": f.get("kind"), "status": status, "attention": att,
         "next": f.get("next") or None, "sensitive": sens, "flags": list(flagset),
     }
@@ -7603,6 +7685,12 @@ def _page_item(p: Page, ctx: dict, flags=(), **kw) -> dict:
             fields["threshold_source"] = _source_class(thr.source)
     fields.update(kw)
     return _item(**fields)
+
+
+def _page_ref_json(p: Page, sensitive: bool) -> dict:
+    """The contracts' PageRef (design v21 §1.2)."""
+    return {"path": rel(p.path), "stem": p.slug, "title": p.fields.get("title") or p.slug,
+            "sensitive": bool(sensitive)}
 
 
 def _valid_due(p: Page) -> str | None:
@@ -7701,6 +7789,8 @@ def _meeting_items(pages: list, cfg: Config, index: _RefIndex, ctx: dict) -> tup
         else:
             continue
         item = _page_item(planned or s, ctx, flags=flags, type="meeting", id=f"{rel(s.path)}@{nxt}",
+                          stem=planned.slug if planned else None,
+                          series=_page_ref_json(s, rel(s.path) in ctx.get("sensitive", ())),
                           title=s.fields.get("title") or s.slug, next=None, date=nxt,
                           days_until=days, people=sorted(p.slug for p in st["people"]),
                           quiet_days=None, quiet_threshold=None, threshold_source=None)
@@ -7986,7 +8076,7 @@ def _empty_state(cfg: Config) -> dict:
                     "unscheduled": 0, "sensitive": 0, "over_limits": [], "first_pick": None,
                     "more": {r: 0 for r in REASONS},
                     "balance": {"deep_on": [], "others_quiet": 0, "owed_alert": 0, "line": None},
-                    "line": "no brain store"},
+                    "badge": None, "line": "no brain store"},
         "pick": [],
         "sections": {k: [] for k in ("overdue", "owed", "due_soon", "meetings", "prepare",
                                       "in_flight", "quiet", "waiting", "blocked", "horizon",
@@ -8220,11 +8310,13 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
     remote = _remote_state(fetch=fetch) if git["state"] == "ok" else None
     if remote:
         if remote["behind"]:
+            fix = f"git -C {_store_arg()} pull --rebase before writing"
             tokens.append(_token("behind", remote["behind"],
-                                 f"{remote['behind']} commit(s) behind remote — "
-                                 f"git -C ~/brain pull --rebase before writing"))
+                                 f"{remote['behind']} commit(s) behind remote — {fix}",
+                                 remedy=fix))
         if remote["ahead"]:
-            tokens.append(_token("ahead", remote["ahead"], f"{remote['ahead']} unpushed commit(s)"))
+            tokens.append(_token("ahead", remote["ahead"], f"{remote['ahead']} unpushed commit(s)",
+                                 remedy=f"push: git -C {_store_arg()} push"))
 
     tagged = bool(owed_tag or waiting_tag)
     if tagged and read.state in ("unavailable", "absent"):
@@ -8283,6 +8375,7 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
         "over_limits": [k for k, _, _ in over], "first_pick": pick[0]["item"]["id"] if pick else None,
         "more": more,
         "balance": _balance(ctx, cfg, counted, {rel(p.path) for p in quiet_pages}, owed_alert),
+        "badge": _badge(pick),
     }
     summary["line"] = _summary_line(summary, limits, pick)
     return {
@@ -8294,6 +8387,14 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
         # sections, so the briefing reads the same state (never in a document).
         "collect": d, "dstask": read,
     }
+
+
+def _badge(pick: list) -> str | None:
+    """`summary.badge`: how many Pick items need the person today (overdue,
+    owed past the alert, a meeting today), as the app icon's text; None at 0.
+    It never names anything."""
+    n = sum(1 for e in pick if e["reason"] in BADGE_REASONS)
+    return str(n) if n else None
 
 
 def _limit_segments(limits: list) -> list:
@@ -8966,6 +9067,33 @@ def _personal_pointer() -> str | None:
     return f"Brain owner's instructions: {path} — read before writing to the store"
 
 
+def _enclosing_store(d: Path) -> str | None:
+    """The brain store `d` is in (the nearest folder at or above it holding a
+    `.brain-version`), resolved, or None."""
+    try:
+        d = d.expanduser().resolve()
+    except (OSError, RuntimeError):
+        return None
+    for folder in (d, *d.parents):
+        if (folder / VERSION_FILE).is_file():
+            return _store_key(str(folder))
+    return None
+
+
+def _store_hook_lines(d: Path | None = None) -> list:
+    """What a SessionStart hook says about the store itself (design v21 §2.6,
+    §8.2): `store: <path>` when this run's store is not the default one, and,
+    for `where --hook`'s folder `d`, a warning when that folder is in another
+    brain store, so a session started there by hand sees the mismatch."""
+    here = resolved_store()
+    lines = [] if is_default_store() else [f"store: {here}"]
+    other = _enclosing_store(d) if d is not None else None
+    if other is not None and other != here:
+        lines.append(f"this folder is the brain store {other}, but brain works in {here}: "
+                     f"start with BRAIN_DIR={shlex.quote(other)}")
+    return lines
+
+
 def _hook_text(tokens: list, pointer: bool = True) -> str:
     """What a SessionStart hook prints: each store token as a line with its
     remedy, then at most one Workload line (information the agent mentions only
@@ -9001,7 +9129,7 @@ def _health(args) -> int:
         # no store on this machine — never nag, never fail
         if args.json:
             import json  # noqa: PLC0415
-            print(json.dumps({"schema": "brain.health/1", "date": today(), "ok": True,
+            print(json.dumps({"schema": _contract("brain.health"), "date": today(), "ok": True,
                               "tokens": [], "issues": [], "sources": S["sources"], "hook": ""},
                              indent=2))
         return 0
@@ -9011,7 +9139,7 @@ def _health(args) -> int:
     if args.json:
         import json  # noqa: PLC0415 — only the JSON paths pay the import
         print(json.dumps({
-            "schema": "brain.health/1", "date": today(), "ok": not toks,
+            "schema": _contract("brain.health"), "date": today(), "ok": not toks,
             "tokens": [_public_token(t) for t in toks],
             "issues": [{"key": t["key"], "detail": t["detail"]} for t in toks],
             "sources": S["sources"], "hook": hook,
@@ -9026,8 +9154,9 @@ def _health(args) -> int:
             return 1
         return 0
     elif args.hook:
-        if hook:
-            print(hook)
+        text = "\n".join(_store_hook_lines() + ([hook] if hook else []))
+        if text:
+            print(text)
     else:
         text = _hook_text(toks, pointer=False)
         if text:
@@ -9293,7 +9422,7 @@ _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 def _day_doc(S: dict) -> dict:
     now = _now()
     return {
-        "schema": "brain.day/1", "date": today(),
+        "schema": _contract("brain.day"), "date": today(),
         "generated_at": now.astimezone().isoformat(timespec="seconds"),
         "store": S["store"], "config": S["config"], "sources": S["sources"],
         "limits": S["limits"], "summary": S["summary"], "pick": S["pick"],
@@ -9435,6 +9564,230 @@ def cmd_day(args) -> int:
         return 0
     except Exception as e:  # noqa: BLE001
         print(f"brain day: internal error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+
+
+# --------------------------------------------------------------------------
+# ui — the brain space's handshake (brain.ui/1; design v21 §1.4, §2.1)
+#
+# The herdr mod renders what brain computes and decides nothing: which views
+# (tabs) this store has and why, the session's argv, the hand-off texts, the
+# capture preview forms, the keys it reserves and the paths whose change means
+# "reload" all come from here. Detection reads page frontmatter only (never the
+# activity cache), so `ui` writes nothing.
+# --------------------------------------------------------------------------
+
+# id -> (title, the read its tab runs, refresh interval in seconds or None).
+# Today and Meetings poll because dstask lives in a repository the watch does
+# not see.
+_STANDARD_VIEWS = {
+    "today": ("Today", ["day", "--json"], 300),
+    "meetings": ("Meetings", ["meet", "--series", "--json"], 300),
+    "reviews": ("Reviews", ["perf", "--list", "--json"], None),
+    "people": ("People", ["pages", "--tag", PERSON_TAG, "--json"], None),
+    "inbox": ("Inbox", ["inbox", "--json"], None),
+    "browse": ("Browse", ["pages", "--json"], None),
+}
+_HIDDEN_REASON = {
+    "meetings": "no series or meeting page",
+    "reviews": "no review cycle, review or evidence page",
+    "people": "no person page",
+}
+# Hand-off templates (a session's first or next message); the mod fills only
+# these placeholders, from the item it was invoked on.
+HANDOFF_PLACEHOLDERS = ("path", "stem", "title", "entry_id", "store")
+HANDOFFS = {
+    "process_inbox": "Process the brain inbox (raw/inbox.md) with the brain skill: file each "
+                     "entry, then commit.",
+    "file_entry": "File the brain inbox entry {entry_id} (run brain inbox --json to read it) "
+                  "with the brain skill, then remove it from raw/inbox.md and commit.",
+    "summarise_meeting": "Summarise the meeting {path} with the brain skill: fill ## Notes and "
+                         "## Decisions from what is on the page and what I tell you; carry "
+                         "decisions that outlive it to the series' parent. Ask before writing.",
+    "draft_review": "Draft ## Assessment of the review {path} from its ## Evidence (run brain "
+                    "perf {stem} --write first if the region is stale). Show me the draft "
+                    "before writing.",
+    "update_page": "Review {path} with the brain skill: compare status, next and Current state "
+                   "with its recent activity and log, propose changes, and wait for my OK.",
+    "open": "This session works in the brain store {store}. Run brain day and wait.",
+}
+# A hand-off that applies only where the store has what its view detects: a
+# content rule, so [ui] show/hide (a display choice) moves neither.
+_HANDOFF_VIEW = {"summarise_meeting": "meetings", "draft_review": "reviews"}
+# The inbox line forms, for the capture dialog's preview only (brain composes
+# the line it writes); above RAW_OVER_CHARS the dialog offers a raw capture.
+CAPTURE_FORMS = {"inbox": "{text}", "about": "re: [[{stem}]] — {text}"}
+CAPTURE_RAW_OVER_CHARS = 500
+# The mod's fixed keys (design v21 §2.3): no mnemonic brain emits may be one.
+RESERVED_KEYS = ("j", "k", "h", "l", "enter", "backspace", "tab", "/", "a", "c", "C", "e", "N",
+                 "s", "S", "r", "1", "2", "3", "4", "5", "6", "7", "8", "9", "?", "esc")
+# What a change under the store means a reload (design v21 §2.5): anything but
+# .git and tmp/, plus the refs a commit or pull moves. `.git/brain/**` (the
+# activity cache, written by reads), the index and the objects stay out, or a
+# view would reload itself in a loop.
+WATCH = {"include": ["**"],
+         "include_git": [".git/HEAD", ".git/refs/**", ".git/packed-refs", ".git/logs/HEAD"],
+         "ignore": [".git/**", "tmp/**"]}
+
+
+def _n(count: int, word: str, plural: str | None = None) -> str:
+    return f"{count} {word if count == 1 else (plural or word + 's')}"
+
+
+def _detected_views(pages: list, cfg: Config) -> dict:
+    """{standard view id: the reason it applies, or None} from the store's pages.
+    Archived pages (the archive/ bucket, or status archived) make no view: an
+    archived person's review cycle included."""
+    pages = [p for p in pages if p.has_fm]
+    live = [p for p in pages if not rel(p.path).startswith("archive/")
+            and p.fields.get("status") != "archived"]
+    index = _RefIndex(pages)
+    series = [p for p in live if has_tag(p, SERIES_TAG)]
+    meetings = [p for p in live if not has_tag(p, SERIES_TAG)
+                and (up := index.parent_of(p)) is not None and has_tag(up, SERIES_TAG)]
+    people = [p for p in live if has_tag(p, PERSON_TAG)]
+    cycles = _review_cycles(live, cfg, index)
+    reviews = [p for p in live if has_tag(p, PERF_REVIEW_TAG)]
+    evidence = [p for p in live if has_tag(p, EVIDENCE_TAG)]
+    found = {v: "always" for v in ALWAYS_VIEWS}
+    found["meetings"] = (f"detected: {_n(len(series), 'series', 'series')}" if series
+                         else f"detected: {_n(len(meetings), 'meeting page')}" if meetings
+                         else None)
+    parts = ([_n(len(cycles), "review cycle")] if cycles else []) \
+        + ([_n(len(reviews), "review page")] if reviews else []) \
+        + ([_n(len(evidence), "evidence page")] if evidence else [])
+    found["reviews"] = "detected: " + ", ".join(parts) if parts else None
+    found["people"] = f"detected: {_n(len(people), 'person page')}" if people else None
+    return found
+
+
+def _view_entry(view_id: str, reason: str) -> dict:
+    title, command, interval = _STANDARD_VIEWS[view_id]
+    return {"id": view_id, "kind": view_id, "name": None, "mod": None, "title": title,
+            "tab_name": title, "props": {"view": view_id}, "command": list(command),
+            "reason": reason, "refresh": {"interval_s": interval}}
+
+
+def _ui_views(pages: list | None, cfg: Config, why_partial: str | None) -> tuple:
+    """(views_state, views, hidden, detected). `pages` None: the store could not
+    be read (locked, or none), so only the always-on views, `partial`, and [ui]
+    unread. `detected`: the view ids the store's pages make, before [ui]."""
+    if pages is None:
+        views = [_view_entry(v, "always") for v in VIEW_IDS if v in ALWAYS_VIEWS]
+        hidden = [{"id": v, "reason": why_partial} for v in VIEW_IDS if v not in ALWAYS_VIEWS]
+        return "partial", views, hidden, set(ALWAYS_VIEWS)
+    found = _detected_views(pages, cfg)
+    detected = {v for v, why in found.items() if why is not None}
+    for v in cfg["ui.show"]:
+        if v in found:
+            found[v] = "brain.toml: forced"
+    hidden = []
+    for v in VIEW_IDS:
+        if v in cfg["ui.hide"] and v not in ALWAYS_VIEWS:
+            hidden.append({"id": v, "reason": "brain.toml: hidden"})
+        elif found[v] is None:
+            hidden.append({"id": v, "reason": _HIDDEN_REASON[v]})
+    gone = {h["id"] for h in hidden}
+    default = [v for v in VIEW_IDS if v not in gone]
+    first = [v for v in dict.fromkeys(cfg["ui.order"]) if v in default]
+    order = first + [v for v in default if v not in first]
+    return "complete", [_view_entry(v, found[v]) for v in order], hidden, detected
+
+
+def _ui_config(readable: bool) -> Config:
+    """The config `ui` applies: brain.toml only from a readable store (a locked
+    one's is ciphertext), local.toml always; a file that does not validate
+    contributes nothing, as for `day`."""
+    def text(path: Path) -> str | None:
+        # Undecodable, unreadable or still ciphertext: that file contributes
+        # nothing, and the other still applies.
+        try:
+            return _read_text_or_none(path)
+        except ConfigUnavailable:
+            return None
+
+    store = str(brain_dir())
+    brain_text = text(brain_dir() / BRAIN_TOML) if readable else None
+    try:
+        return _config_from_texts(brain_text, text(_local_config_path()), store)
+    except ConfigUnavailable:
+        return _default_config()
+
+
+def _store_head(state: str, version, remedy) -> dict:
+    """The contracts' StoreHead (design v21 §1.2)."""
+    return {"path": resolved_store(), "version": version, "cli_version": TEMPLATE_VERSION,
+            "state": state, "interrupted": False, "remedy": remedy}
+
+
+def _ui_store() -> tuple:
+    """(StoreHead, readable): `off` when there is no store; a folder that is no
+    git repository yet reads as `unlocked`, as `day` reads it."""
+    if not _has_store():
+        return _store_head("off", None, f"no brain store at {resolved_store()}: `brain init` "
+                                        f"or `brain clone <url>`"), False
+    st = _crypt_state(hooks=False)
+    if st.state == "locked":
+        st = _crypt_state()
+        return _store_head("locked", None, st.remedy), False
+    if st.state == "plain":
+        return _store_head("plain", store_version(), _state_message(st)), True
+    return _store_head("unlocked", store_version(), None), True
+
+
+def _ui_doc() -> dict:
+    head, readable = _ui_store()
+    cfg = _ui_config(readable)
+    pages = _pages_at("worktree") if readable else None
+    why = "store locked" if head["state"] == "locked" else "no store"
+    views_state, views, hidden, detected = _ui_views(pages, cfg, why)
+    store = resolved_store()
+    return {
+        "schema": _contract("brain.ui"),
+        "generated_at": _now().astimezone().isoformat(timespec="seconds"),
+        "store": head,
+        "contracts": dict(CONTRACTS),
+        "views_state": views_state,
+        "views": views,
+        "hidden": hidden,
+        "store_mods": [],
+        "session": {"argv": ["env", f"BRAIN_DIR={store}", *cfg["session.agent"]],
+                    "label": f"brain.store={store}", "folder": store},
+        "handoffs": {k: v for k, v in HANDOFFS.items()
+                     if _HANDOFF_VIEW.get(k) is None or _HANDOFF_VIEW[k] in detected},
+        "capture": {"forms": dict(CAPTURE_FORMS), "raw_over_chars": CAPTURE_RAW_OVER_CHARS},
+        "keys": {"reserved": list(RESERVED_KEYS)},
+        "watch": {k: list(v) for k, v in WATCH.items()},
+    }
+
+
+def _ui_text(doc: dict) -> str:
+    s = doc["store"]
+    version = f", v{s['version']}" if s["version"] is not None else ""
+    out = [f"store    {s['path']} ({s['state']}{version})"]
+    if s["remedy"]:
+        out.append(f"         {s['remedy']}")
+    out.append(f"views    {doc['views_state']}")
+    width = max(len(v["id"]) for v in doc["views"] + doc["hidden"])
+    out += [f"  {v['id']:<{width}}  {v['reason']}" for v in doc["views"]]
+    if doc["hidden"]:
+        out.append("hidden")
+        out += [f"  {h['id']:<{width}}  {h['reason']}" for h in doc["hidden"]]
+    out.append("session  " + shlex.join(doc["session"]["argv"]))
+    return "\n".join(out)
+
+
+def cmd_ui(args) -> int:
+    try:
+        doc = _ui_doc()
+        if args.json:
+            import json  # noqa: PLC0415
+            print(json.dumps(doc, indent=2))
+        else:
+            print(_ui_text(doc))
+        return 0
+    except Exception as e:  # noqa: BLE001 — the contract: exit 2, nothing on stdout
+        print(f"brain ui: internal error: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
 
 
@@ -10982,11 +11335,11 @@ def _where_hook(res: dict, session: str | None) -> str:
         return ""
     ref = f"\nSession reference, for filing this session later: {session}" if session else ""
     filing = ("If the user asks to put this session in the brain, follow "
-              "~/brain/.agents/rules/file-a-session.md: find where it belongs, propose a "
-              "filing plan, discuss it, and write only what they agree to.")
+              f"{resolved_store()}/.agents/rules/file-a-session.md: find where it belongs, "
+              "propose a filing plan, discuss it, and write only what they agree to.")
     if st == "tracked":
         nxt = f"; next: {res['next']}" if res.get("next") else ""
-        return (f"~/brain: this workspace ({res['claim']}) is tracked by [[{res['page']}]] "
+        return (f"brain: this workspace ({res['claim']}) is tracked by [[{res['page']}]] "
                 f"({res['status']}{nxt}). At natural checkpoints — a commit, a PR, a "
                 f"decision, the end of a task — offer the user a one-line brain update "
                 f"(a `brain log` entry, a new `next`, `verified today`, a decision for "
@@ -10994,18 +11347,22 @@ def _where_hook(res: dict, session: str | None) -> str:
                 f"unasked, at most once per checkpoint. " + filing + ref)
     cands = ", ".join(f"[[{c}]]" for c in res.get("candidates") or []) or "none found"
     areas = ", ".join(f"[[{a}]]" for a in res.get("areas") or []) or "none"
-    return (f"~/brain: this workspace ({res['workspace']}) is not tracked yet. Once, at "
+    return (f"brain: this workspace ({res['workspace']}) is not tracked yet. Once, at "
             f"the first natural pause after the user's request is handled (never "
             f"before), ask whether the brain should track it: under which page (likely "
             f"pages: {cands}; areas: {areas}; or a new project), ignore it for good, or "
             f"decide later. Record the answer with `brain track <page>`, `brain ignore` "
-            f"or `brain snooze` (asks again in {SNOOZE_DAYS} days) and commit ~/brain. "
+            f"or `brain snooze` (asks again in {SNOOZE_DAYS} days) and commit with `brain "
+            f"commit`. "
             f"If they don't answer, drop it for this session. " + filing + ref)
 
 
 def cmd_where(args) -> int:
+    prefix = _store_hook_lines(Path(args.dir or os.getcwd())) if args.hook else []
     if not brain_dir().is_dir():
-        return 0  # no store on this machine: say nothing, fail nothing
+        if prefix:
+            print("\n".join(prefix))
+        return 0  # no store on this machine: say nothing else, fail nothing
     if args.all:
         pages = [pg for pg in (parse_page(x) for x in all_pages()) if pg.has_fm]
         for key, owners in sorted(_claims(pages).items()):
@@ -11023,6 +11380,8 @@ def cmd_where(args) -> int:
         res = _where(d)
     except Exception:  # noqa: BLE001 — a hook must never break a session
         if args.hook:
+            if prefix:
+                print("\n".join(prefix))
             return 0
         raise
     if args.hook:
@@ -11031,6 +11390,7 @@ def cmd_where(args) -> int:
         if st.state == "plain":
             text = "\n".join(x for x in (_store_line(_token(
                 "encryption", 1, _encryption_findings(st)[0][0])), text) if x)
+        text = "\n".join(prefix + ([text] if text else []))
         if text:
             print(text)
         return 0
@@ -11039,7 +11399,7 @@ def cmd_where(args) -> int:
         print(json.dumps(res, indent=2))
         return 0
     if res["state"] == "store":
-        print("inside ~/brain itself")
+        print(f"inside the brain store itself ({resolved_store()})")
         return 0
     print(f"workspace  {res['workspace']}" + (f"  (subfolder {res['sub']})" if res["sub"] else ""))
     st = res["state"]
@@ -11495,7 +11855,7 @@ def _state_refusal(args) -> int | None:
     readers have nothing to read (day and health give the locked document,
     `where --hook` the locked line). None: run the command."""
     if args.cmd in ("init", "clone", "encrypt", "hooks", "hook", "version", "today", "check",
-                    "day", "health", "notify") and not _is_writer(args):
+                    "day", "health", "notify", "ui") and not _is_writer(args):
         return None
     if args.cmd == "config" and args.defaults:
         return None
@@ -11510,6 +11870,8 @@ def _state_refusal(args) -> int | None:
     if st.state != "locked" or args.cmd not in _PAGE_READERS:
         return None
     if args.cmd == "where" and args.hook:
+        for line in _store_hook_lines(Path(args.dir or os.getcwd())):
+            print(line)
         if not st.hooks:
             print(_store_line(_token("hooks", 1, "commit gate not installed — run brain hooks "
                                                  "--install")))
@@ -11525,14 +11887,30 @@ def _installed() -> bool:
 
 
 # Commands that neither write nor cache anything, whatever store they read.
-_READ_ONLY = frozenset({"today", "q", "links", "check", "config", "where", "hook"})
+_READ_ONLY = frozenset({"today", "q", "links", "check", "config", "where", "hook", "ui"})
+
+
+def _apply_store_flag(store: str | None) -> None:
+    """`--store PATH`: this run's store, exactly as BRAIN_DIR would set it (and
+    in BRAIN_DIR, so the git hooks and any other child see it too). Given with a
+    BRAIN_DIR that names another store, --store wins, with a warning."""
+    if store is None:
+        return
+    if not store.strip():
+        die("--store needs a path")
+    path = os.path.abspath(os.path.expanduser(store))
+    env = os.environ.get("BRAIN_DIR")
+    if env and _store_key(os.path.abspath(env)) != _store_key(path):
+        print(f"warning: --store {path} wins over BRAIN_DIR={env}", file=sys.stderr)
+    os.environ["BRAIN_DIR"] = path
 
 
 def _real_store_guard(args) -> None:
-    """Never reach the owner's real store by accident: with no BRAIN_DIR, a
-    command that writes or caches is refused while BRAIN_TEST is set (a test
-    or an acceptance run whose setup failed) or when this is not the installed
-    CLI (a checkout), unless BRAIN_ALLOW_REAL_STORE=1."""
+    """Never reach the owner's real store by accident: with neither --store nor
+    BRAIN_DIR (main() turns --store into BRAIN_DIR before this runs), a command
+    that writes or caches is refused while BRAIN_TEST is set (a test or an
+    acceptance run whose setup failed) or when this is not the installed CLI (a
+    checkout), unless BRAIN_ALLOW_REAL_STORE=1."""
     if os.environ.get("BRAIN_DIR") or os.environ.get("BRAIN_ALLOW_REAL_STORE") == "1":
         return
     if args.cmd in _READ_ONLY or (args.cmd == "version" and not args.stamp) \
@@ -11544,13 +11922,16 @@ def _real_store_guard(args) -> None:
            else f"this CLI is not the installed one ({Path(__file__).resolve()})"
            if not _installed() else None)
     if why:
-        die(f"refusing `{args.cmd}` on the default store {brain_dir()}: BRAIN_DIR is not set "
-            f"and {why} — set BRAIN_DIR to the store you mean, or BRAIN_ALLOW_REAL_STORE=1 "
-            f"for the real one")
+        die(f"refusing `{args.cmd}` on the default store {brain_dir()}: neither --store nor "
+            f"BRAIN_DIR is set and {why} — pass --store (or set BRAIN_DIR) to the store you "
+            f"mean, or BRAIN_ALLOW_REAL_STORE=1 for the real one")
 
 
 def main() -> int:
     p = argparse.ArgumentParser(prog="brain", description=__doc__.splitlines()[0])
+    p.add_argument("--store", metavar="PATH",
+                   help="the store for this run (before the verb), as BRAIN_DIR sets it; "
+                        "wins over BRAIN_DIR")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("check", help="validate frontmatter (the gate)")
@@ -11720,6 +12101,11 @@ def main() -> int:
     dy.add_argument("--no-dstask", action="store_true", help="do not read dstask")
     dy.set_defaults(func=cmd_day)
 
+    ui = sub.add_parser("ui", help="the brain space's handshake: this store's views (and why "
+                                   "others are hidden), the session argv, hand-off texts")
+    ui.add_argument("--json", action="store_true", help="brain.ui/1")
+    ui.set_defaults(func=cmd_ui)
+
     h = sub.add_parser("health",
                        help="store vitals and workload tokens; exit 1 when something needs "
                             "attention (2 on an internal error)")
@@ -11849,7 +12235,8 @@ def main() -> int:
 
     ini = sub.add_parser("init", help="create a new, encrypted store from the template "
                                       "(no commit)")
-    ini.add_argument("dir", nargs="?", help="where (default: $BRAIN_DIR or ~/brain)")
+    ini.add_argument("dir", nargs="?", help="where (default: --store, else $BRAIN_DIR, else brain in your home "
+                          "folder)")
     ikey = ini.add_mutually_exclusive_group()
     ikey.add_argument("--gpg-key", metavar="ID",
                       help="the GPG key the store key is encrypted to (default: git's "
@@ -11861,7 +12248,8 @@ def main() -> int:
     cl = sub.add_parser("clone", help="clone a store, install its hooks, then unlock it "
                                       "(--key-file) or say how")
     cl.add_argument("url")
-    cl.add_argument("dir", nargs="?", help="where (default: $BRAIN_DIR or ~/brain)")
+    cl.add_argument("dir", nargs="?", help="where (default: --store, else $BRAIN_DIR, else brain in your home "
+                          "folder)")
     cl.add_argument("--key-file", metavar="F", help="unlock with this exported git-crypt key")
     cl.set_defaults(func=cmd_clone)
 
@@ -11919,6 +12307,7 @@ def main() -> int:
     sn.set_defaults(func=cmd_snooze)
 
     args = p.parse_args()
+    _apply_store_flag(args.store)
     _clock()  # validate the test clock and announce an override once, up front
     _real_store_guard(args)
     refusal = _state_refusal(args)

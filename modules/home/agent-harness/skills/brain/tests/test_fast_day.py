@@ -571,7 +571,26 @@ class Documents(WorkloadCase):
 
 class Hook(WorkloadCase):
     """`health --hook`, `--class`, `--notify` and the exit codes. The activity
-    clock is given as ok so a clean store is clean."""
+    clock is given as ok so a clean store is clean. The store is the default one
+    here (HOME/brain links to it), which the hook does not name; a store that is
+    not the default gets a `store:` line first."""
+
+    def setUp(self):
+        super().setUp()
+        home = self.sb.root / "home-default"
+        home.mkdir()
+        (home / "brain").symlink_to(self.store)
+        self.env["HOME"] = str(home)
+
+    def test_a_store_other_than_the_default_is_named_first(self):
+        self.put("projects/o1.md", fm("O1", due="2026-12-05"))
+        code, out, _ = self.hook(extra={"HOME": str(self.sb.home)})
+        self.assertEqual(code, 1)
+        self.assertEqual(out.splitlines(), [f"store: {self.store.resolve()}",
+                                            "Workload: 1 overdue — run brain day"])
+        self.put("projects/o1.md", fm("O1"))
+        code, out, _ = self.hook(extra={"HOME": str(self.sb.home)})
+        self.assertEqual((code, out.splitlines()), (0, [f"store: {self.store.resolve()}"]))
 
     def hook(self, *args, **kw):
         return self.inproc("health", "--no-fetch", "--hook", *args, clock_ok=True, **kw)
@@ -712,6 +731,71 @@ class ReviewStillWorks(WorkloadCase):
         self.assertEqual([g["ref"] for g in doc["goals"]], ["g2"])
         self.assertEqual([g["ref"] for g in doc["horizon"]], ["g1"])
         self.assertEqual(doc["dstask_open"], 0)
+
+
+class ItemsV21(WorkloadCase):
+    """v21's additions within brain.day/1 (design v21 §1.5): `stem`, `series`
+    and `actions` on every item, and `summary.badge`."""
+
+    def items(self, doc):
+        return [i for sec in doc["sections"].values() for i in sec] + [p["item"] for p in doc["pick"]]
+
+    def test_stem_per_item_type(self):
+        self.config(OWED)
+        self.series()
+        self.meeting("n-0000a1", "2026-12-02")
+        self.meeting("n-0000a1", "2026-12-09", "planned")
+        self.put("projects/o1.md", fm("O1", due="2026-12-05")
+                 + "\n## Milestones\n\n- [ ] 2026-12-12 — cut\n")
+        self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
+        doc = self.day_json()
+        by_type = {}
+        for i in self.items(doc):
+            by_type.setdefault(i["type"], []).append(i)
+        self.assertEqual({i["stem"] for i in by_type["page"] if i["id"] == "projects/o1.md"},
+                         {"o1"})
+        self.assertEqual({i["stem"] for i in by_type["milestone"]}, {"o1"})
+        self.assertEqual({i["stem"] for i in by_type["task"]}, {None})
+        meeting = by_type["meeting"][0]
+        self.assertEqual(meeting["stem"], "2026-12-09-n-0000a1")
+        self.assertEqual(meeting["series"], {"path": "resources/n-0000a1.md", "stem": "n-0000a1",
+                                             "title": "1:1 with Pat", "sensitive": True})
+        self.assertTrue(all(i["series"] is None for t, items in by_type.items()
+                            if t != "meeting" for i in items))
+        self.assertTrue(all(i["actions"] == [] for i in self.items(doc)))
+
+    def test_a_meeting_item_without_its_page_has_no_stem(self):
+        self.series()
+        self.meeting("n-0000a1", "2026-12-02")             # next (12-09) has no page yet
+        meeting = next(i for i in self.items(self.day_json()) if i["type"] == "meeting")
+        self.assertIsNone(meeting["stem"])
+        self.assertEqual(meeting["series"]["stem"], "n-0000a1")
+
+    def test_badge_counts_what_needs_the_person_today(self):
+        self.assertIsNone(self.day_json()["summary"]["badge"])
+        self.config(OWED)
+        self.series()
+        self.meeting("n-0000a1", "2026-12-02")             # a meeting today (12-09)
+        self.put("projects/o1.md", fm("O1", due="2026-12-05"))                   # overdue
+        self.put("projects/f1.md", fm("F1", attention="focus", next="go"))       # not counted
+        self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
+        doc = self.day_json()
+        reasons = sorted(p["reason"] for p in doc["pick"])
+        self.assertEqual(reasons, ["focus", "meeting_today", "overdue", "owed_alert"])
+        self.assertEqual(doc["summary"]["badge"], "3")
+
+    def test_badge_is_null_when_locked(self):
+        self.put("projects/o1.md", fm("O1", due="2026-12-05"))
+
+        def locked(b):
+            b._crypt_state = lambda hooks=True: b.CryptState(
+                "locked", "no key on this checkout", "brain encrypt --unlock (needs your GPG key)")
+        code, out, err = self.inproc("day", "--json", setup=locked)
+        self.assertEqual(code, 0, err)
+        doc = json.loads(out)
+        self.assertEqual(doc["sources"]["encryption"]["state"], "locked")
+        self.assertIsNone(doc["summary"]["badge"])
+        self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])
 
 
 if __name__ == "__main__":

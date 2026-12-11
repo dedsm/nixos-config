@@ -22,7 +22,7 @@ class RealStoreGuard(SandboxCase):
         r = self.brain("new", "project", "x", BRAIN_TEST="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"refusing `new` on the default store {self.sb.home / 'brain'}", r.stderr)
-        self.assertIn("BRAIN_DIR is not set and BRAIN_TEST is set", r.stderr)
+        self.assertIn("neither --store nor BRAIN_DIR is set and BRAIN_TEST is set", r.stderr)
         self.assertIn("BRAIN_ALLOW_REAL_STORE=1", r.stderr)
         self.assertFalse((self.sb.home / "brain").exists())
 

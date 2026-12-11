@@ -2,7 +2,17 @@
 horizon and milestones): a store directory without git, a fake dstask the CLI
 reaches through BRAIN_DSTASK, page and task builders, and an in-process runner
 that can replace the activity clock. Not a test module (the name does not match
-the discovery pattern)."""
+the discovery pattern).
+
+It is also the acceptance blocks' fixture-content command (v21):
+
+    python3 tests/workload.py seed STORE [--profile full|minimal]
+
+writes the `full` or `minimal` profile's pages (PROFILES) into STORE and
+commits each group with `brain commit` (a generated message), so a later write
+meets a clean tree. Commits carry fixed dates (the test clock's day, else DAY),
+so the content and the history are deterministic. The fast tests build the
+same two stores in process with `WorkloadCase.seed(profile)` (no git)."""
 
 from __future__ import annotations
 
@@ -106,6 +116,10 @@ class WorkloadCase(SandboxCase):
 
     def config(self, text):
         (self.store / "brain.toml").write_text(text, encoding="utf-8")
+
+    def seed(self, profile="full"):
+        """The seed profile's pages in this (git-less) store."""
+        return write_profile(self.store, profile)
 
     def put(self, rel, text):
         p = self.store / rel
@@ -214,4 +228,132 @@ class SeriesCase(WorkloadCase):
         return r
 
 
-__all__ = ["DAY", "NO_DATE", "V", "WorkloadCase", "SeriesCase", "fm", "task", "Path"]
+# -- the seed profiles ----------------------------------------------------------
+# Invented, varied content every later package's tests and acceptance blocks
+# build on: `full` has a work chain with milestones and a due date, two people,
+# a 1:1 series with one held meeting, your own review and evidence pages, pages
+# for the four example store modules (a book, a maintenance job with a date, a
+# decision, a second project) and two inbox lines; `minimal` only the area, the
+# goal and project-x (no person, series, review or evidence).
+
+SEED_SERIES = "n-0000a1"
+_INBOX = ("# Inbox\n\nUnprocessed captures. Compile into pages, then delete the line.\n\n"
+          "- 2026-12-01 09:30 — look into the backup schedule\n"
+          "- 2026-12-01 10:15 — re: [[project-x]] — ask when the first review is\n")
+
+
+def _work_chain() -> dict:
+    return {
+        "areas/example-area.md": fm("Example area", "area", "active"),
+        "goals/example-goal.md": fm("Example goal", "goal", "active", due="2026-12-31",
+                                    parent="[[example-area]]"),
+        "projects/project-x.md": (
+            fm("Project X", "project", "active", due="2026-12-20", attention="focus",
+               next="draft the plan", parent="[[example-goal]]")
+            + "\n## Milestones\n\n- [x] 2026-11-20 — kickoff\n"
+              "- [ ] 2026-12-15 — first review\n- [ ] 2027-01-10 — launch\n"),
+    }
+
+
+def profile_groups(profile: str = "full") -> list:
+    """The commits a profile makes, in order: [{path: text}]. Sensitive pages
+    (the series, its meeting) are committed apart from the people they name (N2)."""
+    if profile == "minimal":
+        return [_work_chain()]
+    if profile != "full":
+        raise ValueError(f"unknown seed profile {profile!r} (full or minimal)")
+    sid = SEED_SERIES
+    first = {
+        **_work_chain(),
+        "projects/project-y.md": fm("Project Y", "project", "planned"),
+        "resources/pat-doe.md": fm("Pat Doe", "resource", "active", tags=["person"]),
+        "resources/sam-roe.md": fm("Sam Roe", "resource", "active", tags=["person"]),
+        "resources/example-book.md": fm("An example book", "resource", "active", tags=["book"]),
+        "resources/clear-gutters.md": fm("Clear the gutters", "resource", "active",
+                                         due="2026-12-14", tags=["maintenance"]),
+        "resources/plain-text-notes.md": fm("Keep notes in plain text", "resource", "active",
+                                            tags=["decision"]),
+        "raw/inbox.md": _INBOX,
+    }
+    second = {
+        f"resources/{sid}.md": fm("1:1 with Pat", "resource", "active", created="2026-12-01",
+                                  extra='with:\n  - "[[pat-doe]]"\ncadence: 1w\n',
+                                  tags=["series"]),
+        f"resources/{sid}/2026-12-02-{sid}.md": (
+            fm("1:1 with Pat — 2026-12-02", "resource", "done", created="2026-12-02",
+               extra=f'parent: "[[{sid}]]"\n', tags=["event"])
+            + "\n## Topics\n- [ ] agree the review date\n- [x] covered\n"),
+        "resources/evidence-self.md": (
+            fm("Evidence", "resource", "active", created="2026-12-01", tags=["evidence"])
+            + "\n## Evidence\n\n- 2026-11-20 — shipped the kickoff notes\n"
+              "- 2026-11-10 — reviewed the plan\n"),
+        "resources/review-example.md": (
+            fm("Review", "resource", "planned", created="2026-12-01", due="2027-01-08",
+               tags=["perf-review"]) + "\n## Evidence\n\n## Outcome\n"),
+    }
+    return [first, second]
+
+
+def write_profile(store: Path, profile: str = "full") -> list:
+    """Every file of the profile, written into `store` (no commit): its paths."""
+    paths = []
+    for group in profile_groups(profile):
+        for relp, text in group.items():
+            p = Path(store) / relp
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+            paths.append(relp)
+    return paths
+
+
+def _brain_inproc(*argv) -> int:
+    """`brain ARGV` in this process (a fresh module), as a shell would run it."""
+    b = load_brain()
+    with mock.patch.object(sys, "argv", ["brain", *map(str, argv)]):
+        try:
+            return b.main() or 0
+        except SystemExit as e:
+            if isinstance(e.code, str):
+                print(e.code, file=sys.stderr)
+                return 1
+            return e.code or 0
+
+
+def seed(store: Path, profile: str = "full") -> int:
+    """Write the profile into `store` and commit each group with `brain commit`
+    (no -m: the message is generated). Exit code of the first failure, else 0."""
+    store = Path(store).resolve()
+    day = os.environ.get("BRAIN_TODAY") or DAY
+    stamp = f"{day}T09:00:00+01:00"
+    dates = {k: os.environ.get(k) or stamp for k in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")}
+    with mock.patch.dict(os.environ, dates):
+        for group in profile_groups(profile):
+            for relp, text in group.items():
+                p = store / relp
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text, encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = _brain_inproc("--store", store, "commit", *group)
+            if code:
+                print(f"seed: brain commit failed ({code})", file=sys.stderr)
+                return code
+    return 0
+
+
+def main(argv: list) -> int:
+    import argparse  # noqa: PLC0415
+    p = argparse.ArgumentParser(prog="workload.py")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("seed", help="write a fixture profile into a store and commit it")
+    s.add_argument("store")
+    s.add_argument("--profile", choices=("full", "minimal"), default="full")
+    args = p.parse_args(argv)
+    return seed(Path(args.store), args.profile)
+
+
+__all__ = ["DAY", "NO_DATE", "V", "WorkloadCase", "SeriesCase", "fm", "task", "Path",
+           "profile_groups", "write_profile", "seed", "SEED_SERIES"]
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

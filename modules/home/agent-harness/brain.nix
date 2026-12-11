@@ -71,7 +71,7 @@ let
   # is plain text the CLI writes itself — nothing harness-specific lives in it.)
   healthContext =
     syncHint:
-    ''"~/brain store health (lines below come from `brain health --hook`):\n" + $m + "\nOffer the remedy of a store issue once in your first reply (a sync issue: offer ${syncHint}), even if the user asked about something else. If they decline or ignore it, drop it for the rest of the session - never nag twice. The Workload line is information: mention it only if the user asks about their work."'';
+    ''"brain store health (lines below come from `brain health --hook`):\n" + $m + "\nOffer the remedy of a store issue once in your first reply (a sync issue: offer ${syncHint}), even if the user asked about something else. If they decline or ignore it, drop it for the rest of the session - never nag twice. A `store:` line only names the store this session works in; it is not an issue and has no remedy. The Workload line is information: mention it only if the user asks about their work."'';
 
   # `brain health --hook`, run the way both SessionStart hooks run it. Exit 2 is
   # the CLI's "internal error" (nothing on stdout), so a crash is not mistaken
@@ -306,11 +306,14 @@ in
     ;
 
   # Claude Code SessionStart hook: surface `brain health --hook` — deterministic
-  # text: a line per store issue with its remedy, one Workload line, and the
-  # PERSONAL.md pointer (the tokens are in `brain health --json`) — at the start
-  # of every session. No model in the loop, silent when the store is clean or
-  # absent, and fail-open (always exits 0) so a broken store can't block a
-  # session; a crashed `brain health` is said, never silent (`healthRun`).
+  # text: a leading `store: <path>` line when the run's store is not the default
+  # one (v21; it names the store, it is not an issue), a line per store issue
+  # with its remedy, one Workload line, and the PERSONAL.md pointer (the tokens
+  # are in `brain health --json`) — at the start of every session. No model in
+  # the loop, silent when the default store is clean or absent (so output no
+  # longer by itself means an issue), and fail-open (always exits 0) so a broken
+  # store can't block a session; a crashed `brain health` is said, never silent
+  # (`healthRun`).
   #
   # The output is JSON rather than plain text because the two audiences need
   # different channels: a SessionStart hook's plain stdout is only added to

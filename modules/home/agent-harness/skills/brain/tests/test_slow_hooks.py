@@ -357,5 +357,44 @@ class PostCommit(HookCase):
         self.assertNotIn("--force", text.split("def _hook_post_commit")[1].split("\ndef ")[0])
 
 
+class SessionHooksNameTheStore(SandboxCase):
+    """The SessionStart texts name the store they work in (design v21 §2.6,
+    §8.2): `health --hook` and `where --hook` add `store: <path>` for a store
+    other than the default and stay silent about the default; `where --hook`
+    warns from inside another brain store's folder, not from its own."""
+
+    def setUp(self):
+        super().setUp()
+        require_tools("git")
+        self.home = self.sb.root                  # HOME/brain is the default store
+        self.default = self.sb.mkstore("brain")
+        self.other = self.sb.mkstore("other")
+        self.env = {"HOME": str(self.home), **tclock(DAY)}
+
+    def hook(self, store, *args):
+        r = self.sb.brain(*args, extra={**self.env, "BRAIN_DIR": str(store)})
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        return r.stdout.splitlines()
+
+    def test_the_default_store_is_not_named(self):
+        for args in (("health", "--no-fetch", "--hook"),
+                     ("where", "--hook", "--dir", self.default / "projects")):
+            with self.subTest(args=args):
+                self.assertFalse([ln for ln in self.hook(self.default, *args)
+                                  if ln.startswith("store:") or "this folder is" in ln])
+
+    def test_another_store_is_named_first(self):
+        line = f"store: {self.other.resolve()}"
+        self.assertEqual(self.hook(self.other, "health", "--no-fetch", "--hook")[0], line)
+        self.assertEqual(self.hook(self.other, "where", "--hook", "--dir",
+                                   self.other / "projects"), [line])
+
+    def test_where_warns_from_another_stores_folder(self):
+        lines = self.hook(self.default, "where", "--hook", "--dir", self.other / "projects")
+        self.assertEqual(lines[0], f"this folder is the brain store {self.other.resolve()}, but "
+                                   f"brain works in {self.default.resolve()}: start with "
+                                   f"BRAIN_DIR={self.other.resolve()}")
+
+
 if __name__ == "__main__":
     unittest.main()

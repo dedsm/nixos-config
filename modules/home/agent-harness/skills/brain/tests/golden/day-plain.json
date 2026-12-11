@@ -68,6 +68,7 @@
       "owed_alert": 0,
       "line": null
     },
+    "badge": null,
     "line": "nothing pending"
   },
   "pick": [],

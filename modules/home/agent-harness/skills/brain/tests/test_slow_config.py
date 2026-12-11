@@ -70,6 +70,19 @@ class StagedConfig(StoreCase):
         self.assertEqual(code, 1)
         self.assertEqual(err.count("limits.focus.max: expected integer"), 1)
 
+    def test_ui_errors_fail_the_gate_with_their_key(self):
+        """[ui] (v21): an always-on view hidden, one id in show and hide, an
+        unknown view id: each refuses the commit, named."""
+        for text, needle in (('[ui]\nhide = ["inbox"]\n', 'ui.hide: "inbox" is always shown'),
+                             ('[ui]\nshow = ["people"]\nhide = ["people"]\n',
+                              'ui.show: "people" is in both ui.show and ui.hide'),
+                             ('[ui]\norder = ["calendar"]\n', 'item "calendar" is not a view')):
+            with self.subTest(text=text):
+                self.stage("brain.toml", text)
+                code, err = self.staged_check()
+                self.assertEqual(code, 1)
+                self.assertEqual(err.count(needle), 1, err)
+
     def test_unknown_table_suggestion_in_the_gate(self):
         self.stage("brain.toml", "[limit.focus]\nmax = 2\n")
         code, err = self.staged_check()

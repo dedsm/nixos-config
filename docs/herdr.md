@@ -22,6 +22,10 @@ Workspaces are called *spaces*, and plugins are JavaScript *mods*. The app's gui
 own files is `~/.config/herdr-app/AGENTS.md`, rewritten on every start; `herdr-app --skill`
 is the short version for agents.
 
+The brain store gets a space of its own in herdr-desktop (brain v21, being built): see
+[`brain-space.md`](./brain-space.md) for what the CLI computes for it (`brain ui`) and how its
+tabs follow the store.
+
 It coexists with tmux (`dedsm.tmux`): separate programs, separate servers.
 
 ### The terminal herdr, removed

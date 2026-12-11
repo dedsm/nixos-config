@@ -105,3 +105,11 @@
 # pick_max = 7
 # pick-list places kept for `focus` work (at most `pick_max`) (0–5)
 # focus_reserve = 2
+
+# [ui]
+# the brain space's tab order: these views first, the rest in the default order (view ids: today, meetings, reviews, people, inbox, browse, module:<name>)
+# order = []
+# views shown even when the store has no content for them (view ids: today, meetings, reviews, people, inbox, browse, module:<name>)
+# show = []
+# views hidden even when detected (today, inbox and browse are always shown) (view ids: today, meetings, reviews, people, inbox, browse, module:<name>)
+# hide = []

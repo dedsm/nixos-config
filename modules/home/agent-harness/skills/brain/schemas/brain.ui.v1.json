@@ -1,0 +1,363 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.ui/1",
+  "description": "The document `brain ui --json` prints: the brain space's handshake (design v21 §1.4). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "generated_at",
+    "store",
+    "contracts",
+    "views_state",
+    "views",
+    "hidden",
+    "store_mods",
+    "session",
+    "handoffs",
+    "capture",
+    "keys",
+    "watch"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.ui/1"
+      ]
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "contracts": {
+      "type": "object",
+      "required": [
+        "brain.day",
+        "brain.health",
+        "brain.ui"
+      ],
+      "properties": {
+        "brain.day": {
+          "type": "integer"
+        },
+        "brain.health": {
+          "type": "integer"
+        },
+        "brain.ui": {
+          "type": "integer"
+        }
+      }
+    },
+    "views_state": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial"
+      ]
+    },
+    "views": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "mod",
+          "title",
+          "tab_name",
+          "props",
+          "command",
+          "reason",
+          "refresh"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "today",
+              "meetings",
+              "reviews",
+              "people",
+              "inbox",
+              "browse",
+              "module",
+              "store_mod"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mod": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "tab_name": {
+            "type": "string"
+          },
+          "props": {
+            "type": "object",
+            "required": [
+              "view"
+            ],
+            "properties": {
+              "view": {
+                "type": "string"
+              }
+            }
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refresh": {
+            "type": "object",
+            "required": [
+              "interval_s"
+            ],
+            "properties": {
+              "interval_s": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "hidden": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "store_mods": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "enabled",
+          "trusted",
+          "installed",
+          "reason"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "trusted": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "required": [
+        "argv",
+        "label",
+        "folder"
+      ],
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "label": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        }
+      }
+    },
+    "handoffs": {
+      "type": "object",
+      "required": [
+        "process_inbox",
+        "file_entry",
+        "update_page",
+        "open"
+      ],
+      "properties": {
+        "process_inbox": {
+          "type": "string"
+        },
+        "file_entry": {
+          "type": "string"
+        },
+        "summarise_meeting": {
+          "type": "string"
+        },
+        "draft_review": {
+          "type": "string"
+        },
+        "update_page": {
+          "type": "string"
+        },
+        "open": {
+          "type": "string"
+        }
+      }
+    },
+    "capture": {
+      "type": "object",
+      "required": [
+        "forms",
+        "raw_over_chars"
+      ],
+      "properties": {
+        "forms": {
+          "type": "object",
+          "required": [
+            "inbox",
+            "about"
+          ],
+          "properties": {
+            "inbox": {
+              "type": "string"
+            },
+            "about": {
+              "type": "string"
+            }
+          }
+        },
+        "raw_over_chars": {
+          "type": "integer"
+        }
+      }
+    },
+    "keys": {
+      "type": "object",
+      "required": [
+        "reserved"
+      ],
+      "properties": {
+        "reserved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "watch": {
+      "type": "object",
+      "required": [
+        "include",
+        "include_git",
+        "ignore"
+      ],
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_git": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -52,17 +52,23 @@ def check(instance, schema: dict, path: str = "$") -> list:
 
 
 def main(argv: list) -> int:
-    """`schemacheck.py SCHEMA < INSTANCE`: print `ok` (exit 0) or each violation (exit 1)."""
+    """`schemacheck.py SCHEMA [INSTANCE]` (the instance from stdin without one):
+    print `ok` (exit 0) or each violation (exit 1)."""
     import json
     import sys
 
-    if len(argv) != 2:
-        print("usage: schemacheck.py SCHEMA.json < INSTANCE.json", file=sys.stderr)
+    if len(argv) not in (2, 3):
+        print("usage: schemacheck.py SCHEMA.json [INSTANCE.json]  (else the instance on stdin)",
+              file=sys.stderr)
         return 2
     with open(argv[1], encoding="utf-8") as f:
         schema = json.load(f)
     try:
-        instance = json.load(sys.stdin)
+        if len(argv) == 3:
+            with open(argv[2], encoding="utf-8") as f:
+                instance = json.load(f)
+        else:
+            instance = json.load(sys.stdin)
     except ValueError as e:
         print(f"$: not JSON: {e}")
         return 1

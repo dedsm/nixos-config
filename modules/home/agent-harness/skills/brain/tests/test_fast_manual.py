@@ -26,6 +26,22 @@ def whole_manual() -> str:
     return AGENTS + "".join(p.read_text(encoding="utf-8") for p in sorted(RULES.glob("*.md")))
 
 
+# What v21's packages add before the manual describes v21 as a whole: the
+# manual changes only with the template bump (plan v21 WP11, which empties these).
+PENDING_V21_VERBS = {"ui": "the brain space's handshake; the v21 manual (app.md) names it"}
+PENDING_V21_TABLES = {"ui": "brain.toml [ui]; the v21 manual describes the views",
+                      "session": "local.toml's session agent; the v21 manual describes it"}
+# The shipped files that still run a command in the default store (`git -C
+# ~/brain ...`, `cd ~/brain && ...`): a session started with BRAIN_DIR (or
+# --store) on another store would pull, revert or merge in the default one. The
+# v21 bump (WP11) names the resolved store instead and empties this set; a new
+# file that gains one fails the test below.
+PENDING_V21_HOME_COMMANDS = {
+    "SKILL.md", "templates/AGENTS.md", "templates/.agents/rules/capture-and-query.md",
+    "templates/.agents/rules/encryption.md", "templates/.agents/rules/moving-a-store.md",
+    "templates/.agents/rules/review-and-lint.md", "templates/.agents/rules/tooling.md"}
+
+
 class Version(unittest.TestCase):
     def test_the_manual_is_the_clis_version(self):
         m = re.search(r"brain-template v(\d+)", AGENTS)
@@ -47,8 +63,26 @@ class Verbs(SandboxCase):
         manual = whole_manual()
         verbs = self.verbs()
         self.assertGreater(len(verbs), 30)
-        missing = [v for v in verbs if not re.search(rf"brain {re.escape(v)}(?![\w-])", manual)]
+        missing = [v for v in verbs if not re.search(rf"brain {re.escape(v)}(?![\w-])", manual)
+                   and v not in PENDING_V21_VERBS]
         self.assertEqual(missing, [], "the manual (AGENTS.md and the rules) must name each verb")
+
+    def test_pending_v21_entries_are_still_missing_from_the_manual(self):
+        """An entry the manual now covers must leave the allow-list."""
+        manual = whole_manual()
+        for verb in PENDING_V21_VERBS:
+            self.assertIn(verb, self.verbs())
+            self.assertNotRegex(manual, rf"brain {re.escape(verb)}(?![\w-])")
+        text = rule("config.md")
+        for t in PENDING_V21_TABLES:
+            self.assertFalse(f"[{t}" in text or f"`{t}." in text, t)
+
+    def test_commands_in_the_default_store_are_only_the_pending_ones(self):
+        home_cmd = re.compile(r"(?:git -C|cd) ~/brain\b")
+        files = [SKILL / "SKILL.md", TEMPLATES / "AGENTS.md", *sorted(RULES.glob("*.md"))]
+        found = {str(f.relative_to(SKILL)) for f in files
+                 if home_cmd.search(f.read_text(encoding="utf-8"))}
+        self.assertEqual(found, PENDING_V21_HOME_COMMANDS)
 
     def test_the_core_has_a_tooling_row_for_every_v20_verb(self):
         for verb in ("day", "config", "tag", "meet", "evidence", "perf", "encrypt", "init",
@@ -141,7 +175,8 @@ class Rules(unittest.TestCase):
     def test_config_md_covers_every_table_and_the_machine_file(self):
         text = rule("config.md")
         tables = {ck.key.split(".")[0] for ck in load_brain().ALL_CONFIG_KEYS}
-        missing = [t for t in sorted(tables) if f"[{t}" not in text and f"`{t}." not in text]
+        missing = [t for t in sorted(tables) if f"[{t}" not in text and f"`{t}." not in text
+                   and t not in PENDING_V21_TABLES]
         self.assertEqual(missing, [])
         for needle in ("local.toml", "brain config", "--page", "quiet_days", "precedence"):
             self.assertIn(needle, text.lower() if needle == "precedence" else text)

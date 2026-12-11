@@ -85,6 +85,7 @@
       "owed_alert": 1,
       "line": "deep on o1, s1 (active 8d ago) · 1 other counted page quiet · 1 owed past 3d"
     },
+    "badge": "2",
     "line": "active 3/1 ⚠ · 1 overdue · 2 owed ⚠ · 1 due soon · 1 quiet · next: agree scope"
   },
   "pick": [
@@ -114,7 +115,10 @@
           "overdue",
           "focus",
           "over_limit"
-        ]
+        ],
+        "stem": "o1",
+        "series": null,
+        "actions": []
       }
     },
     {
@@ -152,7 +156,10 @@
         "sensitive": false,
         "flags": [
           "owed_alert"
-        ]
+        ],
+        "stem": null,
+        "series": null,
+        "actions": []
       }
     },
     {
@@ -181,7 +188,10 @@
           "in_lead",
           "in_window",
           "over_limit"
-        ]
+        ],
+        "stem": "s1",
+        "series": null,
+        "actions": []
       }
     },
     {
@@ -214,7 +224,10 @@
           "priority": "P2"
         },
         "sensitive": false,
-        "flags": []
+        "flags": [],
+        "stem": null,
+        "series": null,
+        "actions": []
       }
     },
     {
@@ -242,7 +255,10 @@
         "flags": [
           "over_threshold",
           "over_limit"
-        ]
+        ],
+        "stem": "q1",
+        "series": null,
+        "actions": []
       }
     }
   ],
@@ -271,7 +287,10 @@
           "overdue",
           "focus",
           "over_limit"
-        ]
+        ],
+        "stem": "o1",
+        "series": null,
+        "actions": []
       }
     ],
     "owed": [
@@ -307,7 +326,10 @@
         "sensitive": false,
         "flags": [
           "owed_alert"
-        ]
+        ],
+        "stem": null,
+        "series": null,
+        "actions": []
       },
       {
         "type": "task",
@@ -336,7 +358,10 @@
           "priority": "P2"
         },
         "sensitive": false,
-        "flags": []
+        "flags": [],
+        "stem": null,
+        "series": null,
+        "actions": []
       }
     ],
     "due_soon": [
@@ -363,7 +388,10 @@
           "in_lead",
           "in_window",
           "over_limit"
-        ]
+        ],
+        "stem": "s1",
+        "series": null,
+        "actions": []
       }
     ],
     "meetings": [],
@@ -391,7 +419,10 @@
         "flags": [
           "focus",
           "over_limit"
-        ]
+        ],
+        "stem": "o1",
+        "series": null,
+        "actions": []
       },
       {
         "type": "page",
@@ -414,7 +445,10 @@
         "sensitive": false,
         "flags": [
           "over_limit"
-        ]
+        ],
+        "stem": "q1",
+        "series": null,
+        "actions": []
       },
       {
         "type": "page",
@@ -437,7 +471,10 @@
         "sensitive": false,
         "flags": [
           "over_limit"
-        ]
+        ],
+        "stem": "s1",
+        "series": null,
+        "actions": []
       }
     ],
     "quiet": [
@@ -463,7 +500,10 @@
         "flags": [
           "over_threshold",
           "over_limit"
-        ]
+        ],
+        "stem": "q1",
+        "series": null,
+        "actions": []
       },
       {
         "type": "page",
@@ -486,7 +526,10 @@
         "sensitive": false,
         "flags": [
           "orphaned"
-        ]
+        ],
+        "stem": "q1",
+        "series": null,
+        "actions": []
       }
     ],
     "waiting": [
@@ -520,7 +563,10 @@
           "priority": "P2"
         },
         "sensitive": false,
-        "flags": []
+        "flags": [],
+        "stem": null,
+        "series": null,
+        "actions": []
       }
     ],
     "blocked": [
@@ -545,7 +591,10 @@
         "sensitive": false,
         "flags": [
           "blocked"
-        ]
+        ],
+        "stem": "w1",
+        "series": null,
+        "actions": []
       }
     ],
     "horizon": [
@@ -571,7 +620,10 @@
         },
         "task": null,
         "sensitive": false,
-        "flags": []
+        "flags": [],
+        "stem": "y1",
+        "series": null,
+        "actions": []
       }
     ],
     "unscheduled": [
@@ -596,7 +648,10 @@
         "sensitive": false,
         "flags": [
           "unscheduled"
-        ]
+        ],
+        "stem": "u1",
+        "series": null,
+        "actions": []
       }
     ]
   },

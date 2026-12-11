@@ -1,0 +1,160 @@
+{
+  "schema": "brain.ui/1",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "contracts": {
+    "brain.day": 1,
+    "brain.health": 1,
+    "brain.ui": 1
+  },
+  "views_state": "complete",
+  "views": [
+    {
+      "id": "today",
+      "kind": "today",
+      "name": null,
+      "mod": null,
+      "title": "Today",
+      "tab_name": "Today",
+      "props": {
+        "view": "today"
+      },
+      "command": [
+        "day",
+        "--json"
+      ],
+      "reason": "always",
+      "refresh": {
+        "interval_s": 300
+      }
+    },
+    {
+      "id": "inbox",
+      "kind": "inbox",
+      "name": null,
+      "mod": null,
+      "title": "Inbox",
+      "tab_name": "Inbox",
+      "props": {
+        "view": "inbox"
+      },
+      "command": [
+        "inbox",
+        "--json"
+      ],
+      "reason": "always",
+      "refresh": {
+        "interval_s": null
+      }
+    },
+    {
+      "id": "browse",
+      "kind": "browse",
+      "name": null,
+      "mod": null,
+      "title": "Browse",
+      "tab_name": "Browse",
+      "props": {
+        "view": "browse"
+      },
+      "command": [
+        "pages",
+        "--json"
+      ],
+      "reason": "always",
+      "refresh": {
+        "interval_s": null
+      }
+    }
+  ],
+  "hidden": [
+    {
+      "id": "meetings",
+      "reason": "no series or meeting page"
+    },
+    {
+      "id": "reviews",
+      "reason": "no review cycle, review or evidence page"
+    },
+    {
+      "id": "people",
+      "reason": "no person page"
+    }
+  ],
+  "store_mods": [],
+  "session": {
+    "argv": [
+      "env",
+      "BRAIN_DIR=<store>",
+      "claude"
+    ],
+    "label": "brain.store=<store>",
+    "folder": "<store>"
+  },
+  "handoffs": {
+    "process_inbox": "Process the brain inbox (raw/inbox.md) with the brain skill: file each entry, then commit.",
+    "file_entry": "File the brain inbox entry {entry_id} (run brain inbox --json to read it) with the brain skill, then remove it from raw/inbox.md and commit.",
+    "update_page": "Review {path} with the brain skill: compare status, next and Current state with its recent activity and log, propose changes, and wait for my OK.",
+    "open": "This session works in the brain store {store}. Run brain day and wait."
+  },
+  "capture": {
+    "forms": {
+      "inbox": "{text}",
+      "about": "re: [[{stem}]] — {text}"
+    },
+    "raw_over_chars": 500
+  },
+  "keys": {
+    "reserved": [
+      "j",
+      "k",
+      "h",
+      "l",
+      "enter",
+      "backspace",
+      "tab",
+      "/",
+      "a",
+      "c",
+      "C",
+      "e",
+      "N",
+      "s",
+      "S",
+      "r",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "?",
+      "esc"
+    ]
+  },
+  "watch": {
+    "include": [
+      "**"
+    ],
+    "include_git": [
+      ".git/HEAD",
+      ".git/refs/**",
+      ".git/packed-refs",
+      ".git/logs/HEAD"
+    ],
+    "ignore": [
+      ".git/**",
+      "tmp/**"
+    ]
+  }
+}

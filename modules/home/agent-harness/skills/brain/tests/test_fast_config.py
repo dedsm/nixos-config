@@ -105,8 +105,8 @@ class Registry(unittest.TestCase):
 
     def test_the_sources_of_the_machine_layer(self):
         self.assertEqual(set(self.b.MACHINE_KEYS),
-                         {"tasks.enabled", "notify.enabled", "notify.days", "notify.at",
-                          "notify.repeat"})
+                         {"tasks.enabled", "session.agent", "notify.enabled", "notify.days",
+                          "notify.at", "notify.repeat"})
 
 
 class Parsing(unittest.TestCase):
