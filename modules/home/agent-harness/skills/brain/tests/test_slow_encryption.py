@@ -578,7 +578,7 @@ class LockedAndPlain(StoreCase):
 
     def test_every_writer_refuses_a_plain_store_and_writes_nothing(self):
         plain = self.sb.mkstore("pl", plain=True)
-        self.every_writer_refuses(plain, "this store is not encrypted, and v20 stores are")
+        self.every_writer_refuses(plain, "this store is not encrypted: create an encrypted store with `brain init`")
         doc = json.loads(self.ok("day", "--json", store=plain).stdout)
         self.assertEqual(doc["sources"]["encryption"]["state"], "plain")
         self.assertIn("encryption", [t["key"] for t in doc["tokens"]])

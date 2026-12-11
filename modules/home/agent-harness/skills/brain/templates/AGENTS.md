@@ -249,7 +249,6 @@ This file is the always-loaded core; the rest of the manual is topic files in `.
 | change or explain a threshold, limit, schedule or a page's quiet or due date | `config.md` |
 | create or edit a 1:1 series, a meeting, evidence or a review; rename a page about a person | `meetings-and-reviews.md` |
 | a command says the store is locked or not encrypted; a push or commit is refused; the hook says "not pushed" | `encryption.md` |
-| a store is not encrypted (`plain`), or its content must move into a new one | `moving-a-store.md` |
 | a message says it comes from the brain space; use a view, module, `brain ui` or `brain do` | `app.md` |
 | need to know why a command, the gate or a health flag behaves as it does | `tooling.md` |
 | want a rule, the schema or a hook changed — or the CLI misbehaves | `maintaining.md` |
@@ -283,8 +282,9 @@ locally or `--no-verify` past the gate. If the CLI itself misbehaves, report it 
   store is read-only until `brain encrypt --unlock`; a new machine gets the store with
   `brain clone`, never plain `git clone` (which has no hooks and no filter); when the
   post-commit hook says two machines changed the same file, follow
-  `.agents/rules/encryption.md`; a store that is not encrypted moves by
-  `.agents/rules/moving-a-store.md`. Paths are not hidden: a file name says nothing confidential.
+  `.agents/rules/encryption.md`; a store that is not encrypted is refused (create one with
+  `brain init`, with the owner's go-ahead). Never copy, move or back up the store before or after
+  a sync or upgrade: git history and the auto-push are the backup. Paths are not hidden: a file name says nothing confidential.
 - **The store auto-pushes** to its remote (post-commit hook) when one exists, auto-reconciling a
   moved remote (`pull --rebase` + retry, never force). Never force-push, never disable the hooks.
 - **Stamps are not work**: `verified` records a re-check and does not reset quiet (activity does,

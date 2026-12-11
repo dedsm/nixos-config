@@ -39,12 +39,11 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
    - **Locked** (every file is ciphertext, the manual too, or a command says "store is
      locked"): run **`brain encrypt --unlock`**, which needs your GPG key, before anything else.
      Do not edit a file or `git add` in a locked store: it would be committed in plaintext.
-   - **Plain** (never encrypted, a v19 store: reading works, every writer refuses): the content
-     moves into a new store by `<store>/.agents/rules/moving-a-store.md` (or the file named by
-     the refusal's absolute path; an older store holds an older manual). Do that, with the
-     user's go-ahead, and write nothing into the old one.
+   - **Plain** (never encrypted: reading works, every writer refuses): create an encrypted store
+     with `brain init` and copy the content in, with the user's go-ahead; write nothing into the
+     plain one.
    - **A new machine**: rebuild it to the current version **first** (an older CLI with an unlocked
-     clone stages and pushes plaintext); move any old clone aside and remove its origin; then
+     clone stages and pushes plaintext); then
      **`brain clone <url> <store>`** and `brain encrypt --unlock`, never plain `git clone` (no
      hooks, no filter).
 1. **Read** `<store>/AGENTS.md` (the core of the operating manual: structure, page schema, the
@@ -218,7 +217,9 @@ report exactly what you observed (command, input, expected vs actual), and propo
 Run when invoked with `--sync` (or `sync`) — brings this machine's existing store up to the
 latest conventions after a rebuild shipped a new template/CLI.
 
-1. **Run the verb.** `brain sync --dry-run` to show the plan, then **`brain sync`**. The CLI owns
+1. **Run the verb.** `brain sync --dry-run` to show the plan, then **`brain sync`**. It runs in
+   place on the store: never copy, move or back up the store before or after it (git history and
+   the auto-push to the remote are the backup, a revert is the rollback). The CLI owns
    the whole mechanical phase — replace `<store>/AGENTS.md` (and its `CLAUDE.md` import stub) and
    the topic rules in `.agents/rules/` with the canonical manual (deleting rule files the template
    dropped), create missing bucket dirs / scaffold files (**never overwriting an existing one**:
@@ -250,7 +251,7 @@ latest conventions after a rebuild shipped a new template/CLI.
      added), so the stamp is unattended.
    - **v20 specifically:** nothing to backfill: v20 is mechanical for an encrypted, unlocked
      store, so `brain sync` stamps it unattended. A store that was never encrypted (`plain`)
-     is refused: it moves into a new store by `moving-a-store.md`, which is the one rollout.
+     is refused.
    - **v11 specifically:** the people directory's "Where they appear" column is now **generated
      from the link graph** by `reindex` (which the mechanical sync commit already ran). Diff the
      regenerated column against the pre-sync cells (`git -C <store> show HEAD~1:mocs/people.md`,

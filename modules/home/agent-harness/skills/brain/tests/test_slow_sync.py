@@ -402,17 +402,15 @@ class V22Bump(StoreCase):
     def test_init_creates_no_modules_folder_either(self):
         self.assertFalse((self.store / "modules").exists())
 
-    def test_a_plain_store_is_refused_and_the_message_names_a_file_that_exists(self):
+    def test_a_plain_store_is_refused_and_the_remedy_names_no_procedure_or_file(self):
         plain = self.sb.mkstore("v19", plain=True)
         env = {**self.env, "BRAIN_DIR": str(plain)}
         head = self.sb.git(plain, "rev-parse", "HEAD").stdout
         r = self.sb.brain("sync", extra=env)
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("Moving a store", r.stderr)
-        named = re.findall(r"(/\S*/\.agents/rules/[a-z-]+\.md)", r.stderr)
-        self.assertEqual(len(named), 1, r.stderr)
-        self.assertTrue(Path(named[0]).is_file(), named[0])
-        self.assertIn("# Moving a store", Path(named[0]).read_text(encoding="utf-8"))
+        self.assertIn("this store is not encrypted: create an encrypted store with `brain init` "
+                      "and copy its content in", r.stderr)
+        self.assertNotRegex(r.stderr, r"(?i)moving a store|\.agents/rules|\.md")
         self.assertEqual(self.sb.git(plain, "rev-parse", "HEAD").stdout, head)
         self.assertEqual(plain.joinpath(".brain-version").read_text(encoding="utf-8"), "19\n")
 

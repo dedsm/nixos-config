@@ -97,8 +97,8 @@
       "key": "encryption",
       "class": "store",
       "count": 1,
-      "detail": "store is not encrypted (plain): v20 stores are — create a store with `brain init` and move the content into it ('Moving a store' in <templates>/.agents/rules/moving-a-store.md)",
-      "remedy": "move it into a new store (the manual's 'Moving a store')"
+      "detail": "store is not encrypted (plain)",
+      "remedy": "create an encrypted store with `brain init` and copy its content in"
     }
   ]
 }

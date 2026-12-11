@@ -21,14 +21,13 @@ confidential; a sensitive page has a neutral ID (`meetings-and-reviews.md`).
 |---|---|---|
 | unlocked | the key is in this clone and the filter names git-crypt | everything |
 | locked | a fresh clone, or after `--lock`: every file, this manual included, is ciphertext | `brain encrypt --unlock` (needs your GPG key), `--repoint`, `hooks --install`, `version`. Nothing else: **do not run `git add` or edit a file** |
-| plain | a repository that was never encrypted (a v19 store) | reading. Every writer, `commit` and `sync` refuse: see `moving-a-store.md` |
+| plain | a repository that was never encrypted (a v19 store) | reading. Every writer, `commit` and `sync` refuse: create an encrypted store with `brain init` and copy the content in |
 
 A `locked` message that starts with `brain hooks --install` means the clone has no hooks (a plain
 `git clone`): install them first. Never `git clone` a store.
 
 **A new machine**, in this order: rebuild it to the current version first (an older CLI with an
-unlocked clone stages plaintext and pushes it); move any old clone aside and remove its origin
-(`mv <store> <store>-old`, `git -C <store>-old remote remove origin`); then
+unlocked clone stages plaintext and pushes it); then
 `brain clone <url> <store>` and `brain encrypt --unlock`.
 
 ## Commits: generated messages only

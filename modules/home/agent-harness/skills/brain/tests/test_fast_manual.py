@@ -95,12 +95,9 @@ class Guardrails(unittest.TestCase):
         self.assertIn("## Two machines changed the same file", enc)
         self.assertIn("REBASE_HEAD", enc)
         self.assertIn("--paths-from-stdin", enc)
-        moving = rule("moving-a-store.md")
-        self.assertIn("# Moving a store", moving)
-        self.assertIn("--paths-from-stdin", moving)
-        self.assertIn("-x .gitkeep", moving)
         self.assertIn("encryption.md", AGENTS)
-        self.assertIn("moving-a-store.md", AGENTS)
+        self.assertFalse((RULES / "moving-a-store.md").exists())
+        self.assertNotIn("moving-a-store", AGENTS)
 
 
 class NoFixedNumbers(unittest.TestCase):
@@ -128,8 +125,7 @@ class NoFixedNumbers(unittest.TestCase):
 class Rules(unittest.TestCase):
     def test_every_rules_file_has_a_trigger_and_a_description(self):
         files = sorted(RULES.glob("*.md"))
-        for name in ("config.md", "daily.md", "meetings-and-reviews.md", "encryption.md",
-                     "moving-a-store.md"):
+        for name in ("config.md", "daily.md", "meetings-and-reviews.md", "encryption.md"):
             self.assertIn(name, [p.name for p in files])
         for p in files:
             with self.subTest(file=p.name):
@@ -232,14 +228,15 @@ class Skill(unittest.TestCase):
 
     def test_the_procedure_routes_day_and_review(self):
         for needle in ("`brain day`", "`brain review`", "1:1", "perf", "brain tag",
-                       "brain clone", "`brain encrypt --unlock`", "moving-a-store.md",
+                       "brain clone", "`brain encrypt --unlock`", "never copy, move or back up",
                        "owed", "waiting", "configured limits"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, SKILL_MD)
 
     def test_locked_and_plain_stores_are_handled_before_anything_else(self):
         self.assertRegex(SKILL_MD, r"(?s)locked.{0,400}brain encrypt --unlock")
-        self.assertRegex(SKILL_MD, r"(?s)plain.{0,400}moving-a-store\.md")
+        self.assertRegex(SKILL_MD, r"(?s)plain.{0,400}`brain init`")
+        self.assertNotIn("moving-a-store", SKILL_MD)
 
     def test_no_stale_claims(self):
         self.assertNotIn("no test suite", SKILL_MD)

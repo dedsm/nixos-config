@@ -57,7 +57,8 @@ the hook, workflows, guardrails, or the skill's behavior:
    crosses a registered judgment migration, in which case it stops before stamping and
    **`/brain --sync`** finishes the job (diff-and-ask frontmatter backfill, then stamp last).
    (The rebuild in step 2 — not sync — refreshes the hooks.) A store that was never encrypted
-   (`plain`) is not synced: its content moves into a new store (`moving-a-store.md`).
+   (`plain`) is not synced. Sync runs in place: never copy, move or back up the store around it
+   (git history and the auto-push are the backup, a revert the rollback).
 
 `brain check` prints a note whenever the store's `.brain-version` is behind the CLI, so a machine
 that has rebuilt but not synced says so on every commit. The stamp is written **last**, after the

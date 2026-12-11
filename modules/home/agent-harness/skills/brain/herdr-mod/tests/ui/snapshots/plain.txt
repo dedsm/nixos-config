@@ -40,9 +40,9 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
                     text "encryption 1"
                   v_flex .flex_1 .min_w[Number(0.0)]
                     div .text_size[Number(12.0)]
-                      text "store is not encrypted (plain): v20 stores are — create a store with `brain init` and move the content into it ('Moving a store' in <templates>/.agents/rules/moving-a-store.md)"
+                      text "store is not encrypted (plain)"
                     div .text_size[Number(11.5)] .text_color[Str("<color>")]
-                      text "remedy: move it into a new store (the manual's 'Moving a store')"
+                      text "remedy: create an encrypted store with `brain init` and copy its content in"
       v_flex .h_full .min_h[Number(0.0)] .border_l_1 .border_color[Str("<color>")] .w[Number(600.0)]
         v_flex .size_full .min_h[Number(0.0)]
           div .flex_1 .min_h[Number(0.0)]

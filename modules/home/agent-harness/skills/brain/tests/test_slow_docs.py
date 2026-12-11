@@ -75,11 +75,13 @@ class BrainSkillDoc(unittest.TestCase):
             sys.argv = old
         return out.getvalue()
 
-    def test_the_two_procedures_and_the_one_rollout_are_described(self):
-        for name in ("### Moving a store", "moving-a-store.md", "### Two machines",
-                     "encryption.md", "REBASE_HEAD", "one rollout", "`copy.list`",
-                     "--paths-from-stdin", "rehearsal"):
+    def test_the_conflict_procedure_is_described_and_the_move_is_history(self):
+        for name in ("### Two machines", "encryption.md", "REBASE_HEAD",
+                     "--paths-from-stdin", "rehearsal", "copy, move or back up the store"):
             self.assertIn(name, self.text, name)
+        self.assertIn("### Moving a store, history", self.text)
+        self.assertNotIn("brain-v19", self.text)
+        self.assertNotRegex(self.text, r"\bone rollout\b")
 
     def test_v20_is_not_described_as_the_previous_release(self):
         self.assertNotIn("brain transfer", self.text.replace("no `brain transfer`", ""))

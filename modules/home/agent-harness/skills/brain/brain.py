@@ -7578,16 +7578,13 @@ def _crypt_state(hooks: bool = True) -> CryptState:
 
 
 def _plain_remedy() -> str:
-    tpl = template_dir()
-    where = (f"{tpl.resolve() if tpl else '<brain skill templates>'}/.agents/rules/moving-a-store.md")
-    return (f"create one with `brain init` and move the content into it ('Moving a store' in "
-            f"{where})")
+    return "create an encrypted store with `brain init` and copy its content in"
 
 
 def _state_message(st: CryptState) -> str:
     """The refusal a writer, `commit` or `sync` prints in a locked or plain store."""
     if st.state == "plain":
-        return f"this store is not encrypted, and v20 stores are: {st.remedy}"
+        return f"this store is not encrypted: {st.remedy}"
     run = st.remedy.replace("brain hooks --install first, then ",
                             "`brain hooks --install` first, then ")
     for cmd in ("brain encrypt --unlock", "brain encrypt --repoint"):
@@ -8527,9 +8524,7 @@ def _encryption_findings(st: CryptState) -> list:
     `.gitignore` that is not the fixed bytes, tracked working files still
     ciphertext."""
     if st.state == "plain":
-        return [("store is not encrypted (plain): v20 stores are — "
-                 + st.remedy.replace("create one", "create a store"),
-                 "move it into a new store (the manual's 'Moving a store')")]
+        return [("store is not encrypted (plain)", st.remedy)]
     if st.state != "unlocked":
         return []
     out = [(f, "remove the source (brain check names it)") for f in _attribute_sources()]
