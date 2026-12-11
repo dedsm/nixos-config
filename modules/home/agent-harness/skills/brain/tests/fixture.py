@@ -208,8 +208,19 @@ def _variant_series() -> list:
             ("2026-12-02", "resources: 4 files", pages)]
 
 
+def _variant_full() -> list:
+    """The `full` seed profile (workload.py), committed group by group through
+    the real gate: the work chain with milestones, people, a 1:1 series with one
+    held meeting, a review, evidence and an inbox. The writers' tests (`do`,
+    capture) start from it. [(date, message, {path: text})]"""
+    from workload import profile_groups  # noqa: PLC0415 — workload imports this module
+    brain = load_brain()
+    return [("2026-12-02", brain._commit_message(sorted(group), False), group)
+            for group in profile_groups("full")]
+
+
 # name -> the commits a store variant adds on top of the base store.
-VARIANTS = {"series": _variant_series}
+VARIANTS = {"series": _variant_series, "full": _variant_full}
 
 
 class Sandbox:

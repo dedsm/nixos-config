@@ -54,7 +54,25 @@
         "in_window": 0
       },
       "cycle": null,
-      "actions": []
+      "actions": [
+        {
+          "key": "draft",
+          "label": "Draft the review",
+          "mnemonic": "w",
+          "argv": null,
+          "handoff": {
+            "key": "draft_review",
+            "params": {
+              "path": "resources/review-example.md",
+              "stem": "review-example"
+            }
+          },
+          "input": null,
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        }
+      ]
     }
   ]
 }

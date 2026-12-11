@@ -46,6 +46,19 @@ class StoreFlag(WorkloadCase):
                       f"BRAIN_DIR is set and BRAIN_TEST is set", r.stderr)
         self.assertFalse(default.exists())
 
+    def test_every_v21_writer_refuses_the_default_store(self):
+        """`do`, `capture --commit` and `--drop`, `tick` and `edit` are writers
+        like the rest: the guard stops them before they read or write anything."""
+        default = self.sb.home / "brain"
+        for argv in (["do", "--json", "set", "x", "next", "y"], ["do", "set", "x", "next", "y"],
+                     ["capture", "x", "--commit"], ["capture", "--drop", "e-00000000"],
+                     ["tick", "x#m-2026-12-01-00000000"], ["edit", "x"]):
+            with self.subTest(argv):
+                r = self.sb.brain(*argv, extra=self.env, unset=("BRAIN_DIR",))
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(f"refusing `{argv[0]}` on the default store {default}", r.stderr)
+                self.assertFalse(default.exists())
+
     def test_the_guard_accepts_the_store_flag(self):
         r = self.sb.brain("--store", self.store, "capture", "x", extra=self.env,
                           unset=("BRAIN_DIR",))

@@ -667,7 +667,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -892,7 +997,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -1099,7 +1309,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -1306,7 +1621,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -1513,7 +1933,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -1720,7 +2245,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -1927,7 +2557,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -2134,7 +2869,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -2341,7 +3181,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -2548,7 +3493,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -2755,7 +3805,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }
@@ -2962,7 +4117,112 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "mnemonic",
+                    "argv",
+                    "handoff",
+                    "input",
+                    "confirm",
+                    "undoable",
+                    "primary"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "mnemonic": {
+                      "type": "string"
+                    },
+                    "argv": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "handoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                      "required": [
+                        "key",
+                        "params"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "input": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "name",
+                        "type",
+                        "choices",
+                        "default"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "date",
+                            "enum",
+                            "page",
+                            "person",
+                            "int"
+                          ]
+                        },
+                        "choices": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "confirm": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "undoable": {
+                      "type": "boolean"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               }
             }

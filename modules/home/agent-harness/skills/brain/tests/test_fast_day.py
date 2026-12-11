@@ -762,7 +762,7 @@ class ItemsV21(WorkloadCase):
                                              "title": "1:1 with Pat", "sensitive": True})
         self.assertTrue(all(i["series"] is None for t, items in by_type.items()
                             if t != "meeting" for i in items))
-        self.assertTrue(all(i["actions"] == [] for i in self.items(doc)))
+        self.assertTrue(all(isinstance(i["actions"], list) for i in self.items(doc)))
 
     def test_a_meeting_item_without_its_page_has_no_stem(self):
         self.series()

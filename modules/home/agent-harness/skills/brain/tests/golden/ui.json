@@ -22,7 +22,8 @@
     "brain.reviews": 1,
     "brain.perf": 1,
     "brain.evidence": 1,
-    "brain.inbox": 1
+    "brain.inbox": 1,
+    "brain.write": 1
   },
   "views_state": "complete",
   "views": [

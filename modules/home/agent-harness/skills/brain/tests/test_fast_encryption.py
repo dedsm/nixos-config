@@ -125,6 +125,12 @@ DIRECT_READS = {
     "_encrypt_unlock": "key files",
     "_encrypt_verify_key": "the local key file",
     "cmd_sync": "the fixed files, the manual's bytes, the template, info/exclude",
+    "_gen_snapshot": "the generated files' working bytes, kept to put them back (never parsed)",
+    "_rollback": "the pre-image of a write set, written back as bytes (never parsed)",
+    "_write_plan": "the pre-images of a write set, kept to put them back (never parsed)",
+    "_exec_inbox": "the inbox's working bytes, kept to put them back (read as text through "
+                   "`_read_store`)",
+    "cmd_edit": "the page's bytes before and after the editor ran, to tell whether it changed",
 }
 
 

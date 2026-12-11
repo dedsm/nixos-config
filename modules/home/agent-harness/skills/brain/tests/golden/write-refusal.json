@@ -1,0 +1,22 @@
+{
+  "schema": "brain.write/1",
+  "ok": false,
+  "verb": "set",
+  "argv": [
+    "set",
+    "project-x",
+    "next",
+    "x"
+  ],
+  "paths": [],
+  "regenerated": [],
+  "commit": null,
+  "push": null,
+  "refusal": {
+    "code": "dirty",
+    "message": "projects/project-x.md has uncommitted changes (another session, or an edit in progress): commit or discard them first",
+    "remedy": "brain commit projects/project-x.md"
+  },
+  "notes": [],
+  "ids": null
+}

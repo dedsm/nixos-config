@@ -2,7 +2,12 @@
 # health hooks and the notifier. Imported by ./default.nix, which installs
 # them. The ~/brain commit hooks are not products of this file: `brain hooks
 # --install` writes them (shims into the CLI). See docs/brain-skill.md.
-{ pkgs }:
+{
+  pkgs,
+  # The editor `brain edit` falls back to: the user's configured Neovim (config,
+  # plugins, LSP) when the host has one; a bare Neovim otherwise.
+  nvim ? pkgs.neovim,
+}:
 let
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   jq = "${pkgs.jq}/bin/jq";
@@ -52,10 +57,13 @@ let
     # still override, and a placeholder left unsubstituted counts as absent
     # (so PATH is used). git-crypt's path is the one `brain init` and
     # `brain encrypt --unlock`/`--repoint` write into the store's filter config.
+    # nvim (the configured one, see the `nvim` argument) is what `brain edit`
+    # falls back to when neither VISUAL nor EDITOR is set and none is on PATH.
     substituteInPlace $out/bin/brain \
       --replace-fail '@git@' '${pkgs.git}/bin/git' \
       --replace-fail '@dstask@' '${pkgs.dstask}/bin/dstask' \
-      --replace-fail '@gitcrypt@' '${pkgs.git-crypt}/bin/git-crypt'
+      --replace-fail '@gitcrypt@' '${pkgs.git-crypt}/bin/git-crypt' \
+      --replace-fail '@nvim@' '${nvim}/bin/nvim'
     # The commit-hook shims `brain hooks --install` writes exec this very
     # binary, so they always name the build that installed them.
     substituteInPlace $out/bin/brain --replace-fail '@self@' "$out/bin/brain"

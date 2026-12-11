@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.write/1",
+  "description": "The result of every write that commits: `brain do --json <verb>`, `brain capture --commit|--drop --json` (design v21 §1.13, §3.3; the lean build has no `undo`). `paths` is what the writer wrote, created or deleted; `regenerated` the generated files the pre-commit hook re-staged; the commit holds exactly both. `push` is null when nothing was committed; a failed push is not a refusal (the commit stands). `refusal` is set exactly when `ok` is false (exit 1, nothing changed; an internal error is exit 2 with code `internal`). `ids` names what the write made (`entry`, `topic`) as data; `notes` carries the same and other remarks as text for display, which a caller never parses. Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "ok",
+    "verb",
+    "argv",
+    "paths",
+    "regenerated",
+    "commit",
+    "push",
+    "refusal",
+    "notes",
+    "ids"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.write/1"
+      ]
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "verb": {
+      "type": "string"
+    },
+    "argv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "paths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "regenerated": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "commit": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "id",
+        "message"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "push": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "state",
+        "detail"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "failed",
+            "skipped"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "refusal": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "code",
+        "message",
+        "remedy"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "locked",
+            "plain",
+            "hooks",
+            "busy",
+            "staged",
+            "interrupted",
+            "dirty",
+            "gate",
+            "sign",
+            "commit",
+            "invalid",
+            "not_found",
+            "ambiguous",
+            "done_page",
+            "immutable",
+            "dstask",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "ids": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "What the write made, for a caller that must refer to it: `entry` (the inbox entry a capture added or a drop removed, as `brain inbox --json` names it) and `topic` (the id `brain tick` takes, for `meet --topic`). Null when the write made nothing a caller refers to.",
+      "properties": {
+        "entry": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

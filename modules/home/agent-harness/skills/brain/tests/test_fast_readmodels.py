@@ -172,7 +172,8 @@ class Meetings(Reads):
                          (True, "1w", "every 1w"))
         self.assertEqual((s["last"], s["next"], s["days_until"], s["next_label"]),
                          ("2026-12-02", "2026-12-09", 0, "today"))
-        self.assertEqual((s["overdue"], s["planned"], s["actions"]), (False, None, []))
+        self.assertEqual((s["overdue"], s["planned"]), (False, None))
+        self.assertEqual([a["key"] for a in s["actions"]], ["start", "topic"])
         self.assertEqual((s["open_topics"], s["owe"], s["owed"], s["tasks_state"]),
                          (1, 0, 0, "ok"))
 
@@ -226,7 +227,8 @@ class Meetings(Reads):
         self.assertEqual(doc["last_decisions"], {"date": "2026-12-02",
                                                  "path": f"resources/{SID}/2026-12-02-{SID}.md",
                                                  "lines": []})
-        self.assertEqual((doc["notes"], doc["actions"]), ([], []))
+        self.assertEqual(doc["notes"], [])
+        self.assertEqual(doc["actions"], doc["series"]["actions"])
 
     def test_prep_agrees_with_the_text(self):
         text = self.text("meet", "pat-doe", "--prep")
@@ -293,7 +295,8 @@ class Reviews(Reads):
         nxt = me["next"]
         self.assertEqual((nxt["stem"], nxt["window"]["to"], nxt["in_window"]),
                          ("review-example", "2027-01-08", 0))
-        self.assertEqual((me["cycle"], me["actions"]), (None, []))
+        self.assertEqual(me["cycle"], None)
+        self.assertEqual([a["handoff"]["key"] for a in me["actions"]], ["draft_review"])
 
     def test_in_window_agrees_with_perf_json(self):
         self.put("resources/evidence-self.md", self.read("resources/evidence-self.md").replace(

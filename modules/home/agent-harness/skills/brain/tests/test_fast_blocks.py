@@ -107,7 +107,8 @@ class Blocks(WorkloadCase):
         self.assertNotIn("meetings", doc["blocks"])
         self.assertEqual([(t["text"], t["state"], t["carried"]) for t in doc["topics"]],
                          [("agree the review date", "open", False), ("covered", "ticked", False)])
-        self.assertRegex(doc["topics"][0]["id"], r"^2026-12-02#[0-9a-f]{6}$")
+        self.assertRegex(doc["topics"][0]["id"],
+                         rf"^resources/{sid}/2026-12-02-{sid}\.md#2026-12-02#[0-9a-f]{{6}}$")
         self.assertEqual(doc["series"]["stem"], sid)
         self.assertEqual([h["key"] for h in doc["handoffs"]], ["update_page", "summarise_meeting"])
 
@@ -141,7 +142,8 @@ class Blocks(WorkloadCase):
             self.assertIsInstance(doc[key], list, key)
         self.assertIsNone(doc["series"])
         self.assertIsNone(doc["evidence"])
-        self.assertEqual(doc["actions"], [])
+        self.assertEqual([a["key"] for a in doc["actions"]],
+                         ["done", "status", "next", "due", "attention"])
 
     def test_the_facts_wording_at_two_clocks(self):
         self.seed("minimal")

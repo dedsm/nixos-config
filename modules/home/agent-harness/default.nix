@@ -56,7 +56,11 @@ let
     direnvPkg = config.programs.direnv.package;
   };
 
-  brain = import ./brain.nix { inherit pkgs; };
+  brain = import ./brain.nix {
+    inherit pkgs;
+    # `brain edit` opens the Neovim the user configured (modules/home/nvim), not a bare one
+    nvim = if config.dedsm.nvim.enable then config.programs.neovim.finalPackage else pkgs.neovim;
+  };
   brainAnywhere = lib.any lib.id (lib.attrValues active.brain);
 in
 {

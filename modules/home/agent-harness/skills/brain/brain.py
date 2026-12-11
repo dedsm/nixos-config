@@ -34,10 +34,16 @@ Subcommands:
   new       create a schema-perfect page in the right bucket
   set       set one frontmatter field (validated), stamping dates
   unset     remove one optional frontmatter field (never a required one)
+  tick      tick a dated milestone or a meeting topic by the id day, page and meet --prep give
+  do        a write and its commit as one step (set, unset, done, tick, meet): the write set
+            is planned first, refused when another session has touched any of it, committed
+            alone with a generated message, put back on any refusal (--json: brain.write/1)
+  edit      edit a page in your editor, then gate and commit it
   tag       add and remove tags: brain tag PAGE +a -b
   meet      a 1:1 or group meeting of a series: create or refresh its page, carry the open
             topics, list the promises (--prep, --list read only; --series lists every
-            series, --json on the reads: brain.series/prep/meetings)
+            series, --json on the reads: brain.series/prep/meetings; --topic adds a topic
+            to the next meeting)
   evidence  prepend one evidence line to a person's (or your own) evidence page
             (--list [--json]: read a subject's evidence, brain.evidence/1)
   perf      assemble a performance review's evidence (--write, --json) or create the next
@@ -48,7 +54,9 @@ Subcommands:
             it; never a stamp) and its evidence; --warm builds the cache in full
   done      mark a page done (status=done, finished=today)
   normalize repair-on-drift: canonicalise status/kind/tags in place
-  capture   append a timestamped entry to raw/inbox.md (or a raw file from stdin)
+  capture   append a timestamped entry to raw/inbox.md (or a raw file from stdin); --about
+            files it as `re: [[page]] — …`, --commit commits that line alone, --drop removes
+            a committed entry
   log       prepend a dated activity entry to log.md (date from the system clock)
   rotate-log  move log.md's older tail into log-archive/YYYY.md (mechanical)
   health    store vitals and workload tokens; exits non-zero when something needs attention
@@ -107,7 +115,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 # --------------------------------------------------------------------------
 # Schema — the machine-readable source of truth (Layer 1).
@@ -127,7 +135,7 @@ VERSION_FILE = ".brain-version"
 CONTRACTS = {"brain.day": 1, "brain.health": 1, "brain.ui": 1, "brain.pages": 1,
              "brain.page": 1, "brain.links": 1, "brain.series": 1, "brain.prep": 1,
              "brain.meetings": 1, "brain.reviews": 1, "brain.perf": 1, "brain.evidence": 1,
-             "brain.inbox": 1}
+             "brain.inbox": 1, "brain.write": 1}
 
 
 def _contract(name: str) -> str:
@@ -539,14 +547,16 @@ def _tool(name: str) -> str:
 
 def _run(cmd: list, timeout: float | None = None, *, input_text: str | None = None,
          env: dict | None = None, binary: bool = False, input_bytes: bytes | None = None,
-         detach: bool = False, cwd: str | None = None) -> RunResult:
+         detach: bool = False, cwd: str | None = None, inherit: bool = False) -> RunResult:
     """The one subprocess call in the CLI (a test enforces it). A timeout is
     reported as `timeout`, never as empty output. Every git verb that records
     a commit passes here, so this is where the test clock is refused. A bare
     `git` or `dstask` runs the tool `_tool` resolves. `binary` passes
     `input_bytes` and returns stdout as bytes (the clock's blob and history
     reads); `detach` starts the command in its own session with no pipes and
-    returns at once (the post-commit hook's background warm)."""
+    returns at once (the post-commit hook's background warm); `inherit` runs it
+    on this process's own terminal, nothing captured (the editor `brain edit`
+    opens)."""
     if _git_verb(cmd) in GIT_COMMIT_VERBS:
         _refuse_test_clock()
     if cmd and cmd[0] in _BAKED_TOOLS:
@@ -561,19 +571,23 @@ def _run(cmd: list, timeout: float | None = None, *, input_text: str | None = No
     empty = b"" if binary else ""
     try:
         p = subprocess.run(cmd, input=input_bytes if binary else input_text,
-                           capture_output=True, text=not binary, timeout=timeout, env=env,
-                           cwd=cwd)
+                           capture_output=not inherit, text=not binary, timeout=timeout,
+                           env=env, cwd=cwd)
     except subprocess.TimeoutExpired:
         return RunResult("timeout", empty, f"{cmd[0]}: timed out after {timeout}s")
     except (FileNotFoundError, NotADirectoryError):
         return RunResult("unavailable", empty, f"{cmd[0]}: not found")
     except OSError as e:
         return RunResult("unavailable", empty, f"{cmd[0]}: {e.strerror or e}")
-    stderr = p.stderr.decode("utf-8", "replace") if binary else p.stderr
+    if inherit:
+        stdout, stderr = empty, ""
+    else:
+        stdout = p.stdout
+        stderr = p.stderr.decode("utf-8", "replace") if binary else p.stderr
     if p.returncode == 0:
-        return RunResult("ok", p.stdout, "", 0, stderr)
+        return RunResult("ok", stdout, "", 0, stderr)
     first = next((ln.strip() for ln in stderr.splitlines() if ln.strip()), "")
-    return RunResult("unavailable", p.stdout, first or f"{cmd[0]}: exit {p.returncode}",
+    return RunResult("unavailable", stdout, first or f"{cmd[0]}: exit {p.returncode}",
                      p.returncode, stderr)
 
 
@@ -1680,13 +1694,24 @@ def resolve_page(ref: str) -> Path:
     if len(matches) == 1:
         return matches[0]
     if not matches:
-        die(f"no page matching '{ref}'")
-    die(f"ambiguous ref '{ref}': {', '.join(str(m.relative_to(brain_dir())) for m in matches)}")
+        die(f"no page matching '{ref}'", refusal="not_found")
+    die(f"ambiguous ref '{ref}': {', '.join(str(m.relative_to(brain_dir())) for m in matches)}",
+        refusal="ambiguous")
 
 
-def die(msg: str, code: int = 1):
+class BrainExit(SystemExit):
+    """What `die` raises: a SystemExit that also carries the message and, for a
+    writer that `brain do` runs, the refusal code it maps to."""
+
+    def __init__(self, code: int, message: str, refusal: str | None = None):
+        super().__init__(code)
+        self.message = message
+        self.refusal = refusal
+
+
+def die(msg: str, code: int = 1, refusal: str | None = None):
     print(f"brain: {msg}", file=sys.stderr)
-    sys.exit(code)
+    raise BrainExit(code, msg, refusal)
 
 
 # --------------------------------------------------------------------------
@@ -4365,15 +4390,62 @@ def _horizon_findings(page: Page) -> list:
     return [e for e in after if e not in before]
 
 
-def cmd_set(args) -> int:
-    field, value = args.field, args.value
+class Plan:
+    """What a writer will do, computed before anything is written: `changes` is
+    {store-relative path: the text the file will hold} for every file whose
+    content differs (the write set, exactly), `created` the paths that do not
+    exist yet, `out`/`err` the lines the verb prints, `notes` what `brain do`
+    reports. A path whose text would not change is not in `changes`."""
+
+    def __init__(self, verb: str):
+        self.verb = verb
+        self.changes: dict = {}
+        self.created: set = set()
+        self.out: list = []
+        self.err: list = []
+        self.notes: list = []
+        self.ids: dict | None = None    # what the write made, for `brain.write/1`'s `ids`
+        self.reads: list = []           # pages the plan read besides the ones it writes
+
+    def put(self, path: Path, text: str) -> None:
+        """Plan `text` for `path` unless it is what the file holds already."""
+        relp = rel(path)
+        if path.exists():
+            if _read_store(path) == text:
+                return
+        else:
+            self.created.add(relp)
+        self.changes[relp] = text
+
+    def put_page(self, page: Page) -> None:
+        self.put(page.path, serialize(page))
+
+
+def _apply_plan(plan: Plan) -> None:
+    """Write the plan's files (creating the folders they need)."""
+    store = brain_dir()
+    for relp, text in plan.changes.items():
+        path = store / relp
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def _emit_plan(plan: Plan) -> None:
+    """What the CLI verb prints for a plan it has applied."""
+    for line in plan.err:
+        print(line, file=sys.stderr)
+    for line in plan.out:
+        print(line)
+
+
+def _plan_set(page_ref: str, field: str, value: str) -> Plan:
     if field not in SETTABLE:
         die(f"field '{field}' is not settable via `set` (settable: {sorted(SETTABLE)})")
     # An empty value is never a valid field — it would write `next: ` and exit 0,
     # leaving a key that reads as set to every query. Removal is `unset`'s job.
     if value.strip() == "":
-        die(f"empty value for '{field}' — use `brain unset {args.page} {field}` to remove it")
-    path = resolve_page(args.page)
+        die(f"empty value for '{field}' — use `brain unset {page_ref} {field}` to remove it")
+    path = resolve_page(page_ref)
     page = parse_page(path)
     if not page.has_fm:
         die(f"{path} has no frontmatter")
@@ -4420,9 +4492,17 @@ def cmd_set(args) -> int:
         errs += _horizon_findings(page)
     if errs:
         die("refusing to write invalid page:\n  " + "\n  ".join(errs))
-    write_page(page)
+    plan = Plan("set")
+    plan.put_page(page)
     shown = ", ".join(value) if isinstance(value, list) else value
-    print(f"{rel(path)}: {field} = {shown}")
+    plan.out.append(f"{rel(path)}: {field} = {shown}")
+    return plan
+
+
+def cmd_set(args) -> int:
+    plan = _plan_set(args.page, args.field, args.value)
+    _apply_plan(plan)
+    _emit_plan(plan)
     return 0
 
 
@@ -4487,19 +4567,19 @@ def cmd_tag(args) -> int:
     return 0
 
 
-def cmd_unset(args) -> int:
+def _plan_unset(page_ref: str, field: str) -> Plan:
     # Remove an optional field. Required fields are refused (deleting one would
     # produce an invalid page); the write is re-validated regardless.
-    field = args.field
     if field in REQUIRED:
         die(f"cannot unset required field '{field}' (required: {REQUIRED})")
-    path = resolve_page(args.page)
+    path = resolve_page(page_ref)
     page = parse_page(path)
     if not page.has_fm:
         die(f"{path} has no frontmatter")
+    plan = Plan("unset")
     if field not in page.fields:
-        print(f"{rel(path)}: {field} already unset")
-        return 0
+        plan.out.append(f"{rel(path)}: {field} already unset")
+        return plan
     del page.fields[field]
     if field in page.order:
         page.order.remove(field)
@@ -4511,13 +4591,20 @@ def cmd_unset(args) -> int:
         errs += _horizon_findings(page)
     if errs:
         die("refusing to write invalid page:\n  " + "\n  ".join(errs))
-    write_page(page)
-    print(f"{rel(path)}: {field} unset")
+    plan.put_page(page)
+    plan.out.append(f"{rel(path)}: {field} unset")
+    return plan
+
+
+def cmd_unset(args) -> int:
+    plan = _plan_unset(args.page, args.field)
+    _apply_plan(plan)
+    _emit_plan(plan)
     return 0
 
 
-def cmd_done(args) -> int:
-    path = resolve_page(args.page)
+def _plan_done(page_ref: str) -> Plan:
+    path = resolve_page(page_ref)
     page = parse_page(path)
     if not page.has_fm:
         die(f"{path} has no frontmatter")
@@ -4532,8 +4619,16 @@ def cmd_done(args) -> int:
         die("refusing to write invalid page — these problems pre-date `done`; "
             "fix the listed fields (or run /brain --sync) and retry:\n  "
             + "\n  ".join(errs))
-    write_page(page)
-    print(f"{rel(path)}: done ({page.fields['finished']})")
+    plan = Plan("done")
+    plan.put_page(page)
+    plan.out.append(f"{rel(path)}: done ({page.fields['finished']})")
+    return plan
+
+
+def cmd_done(args) -> int:
+    plan = _plan_done(args.page)
+    _apply_plan(plan)
+    _emit_plan(plan)
     return 0
 
 
@@ -5446,8 +5541,8 @@ def cmd_meet(args) -> int:
     if args.json and not (args.series or args.prep or args.list):
         die("--json goes with --series, --prep or --list (the reads)")
     if args.series:
-        if args.ref or args.date:
-            die("--series lists every series: it takes no series and no --date")
+        if args.ref or args.date or args.topic is not None:
+            die("--series lists every series: it takes no series, no --date and no --topic")
         return _run_read("meet", _series_doc, _series_text, args)
     if not args.ref:
         die("name a series or the person it is with: brain meet <series|person> "
@@ -5456,22 +5551,93 @@ def cmd_meet(args) -> int:
         return _run_read("meet", lambda: _prep_doc(args.ref), lambda d: "", args)
     if args.json:
         return _run_read("meet", lambda: _meetings_doc(args.ref), lambda d: "", args)
+    if args.topic is not None and (args.prep or args.list):
+        die("--topic adds a topic: it does not go with --prep or --list")
+    if args.list or args.prep:
+        pages = [p for p in _pages_at("worktree") if p.has_fm]
+        index = _RefIndex(pages)
+        cfg, _ = _state_config()
+        series = _resolve_series(args.ref, pages, index)
+        st = _series_state(series, pages, cfg, index)
+        if args.list:
+            for d, p in sorted(st["meetings"], key=lambda x: (x[0], rel(x[1].path)), reverse=True):
+                print(f"{d}  {'held   ' if _is_held(p) else 'planned'}  {rel(p.path)}")
+            return 0
+        return _meet_prep(series, st, pages, index, cfg)
+    plan = _plan_meet(args.ref, args.date, args.topic)
+    _apply_plan(plan)
+    _emit_plan(plan)
+    return 0
+
+
+def _topic_problem(topic: str) -> str | None:
+    """Why `topic` cannot be a topic line (None when it can): the text is one
+    collapsed line, and nothing in it may read as the carry arrow, a struck
+    topic or a comment."""
+    if not topic:
+        return "the topic is empty"
+    if topic.startswith("↩") or (topic.startswith("~~") and topic.endswith("~~")):
+        return "a topic cannot start with the carry arrow or be struck through"
+    if "<!--" in topic or "-->" in topic:
+        return "a topic cannot contain an HTML comment marker"
+    return None
+
+
+def _add_topic(body: str, date: str, topic: str) -> str:
+    """`body` of a meeting page with `- [ ] <topic>` last in its `## Topics`
+    section (the heading, with its comment, is added after the H1 when the page
+    has none). A topic already on the page, whatever its state, refuses."""
+    lines = body.split("\n")
+    clean = _lintable(_blank_generated(body)).split("\n")
+    if _heading_range(clean, "Topics") is None:
+        h1 = next((i for i, ln in enumerate(clean) if re.match(r"^#\s", ln)), None)
+        at = h1 + 1 if h1 is not None else 0
+        lines[at:at] = ["", "## Topics", *TOPICS_COMMENT]
+        body = "\n".join(lines)
+        lines = body.split("\n")
+        clean = _lintable(_blank_generated(body)).split("\n")
+    if any(" ".join(t.text.split()) == topic for t in _topics_of(body, date)):
+        die(f"'{topic}' is already a topic of this meeting", refusal="invalid")
+    span = _heading_range(clean, "Topics")
+    k = span[1]
+    while k > span[0] + 1 and not lines[k - 1].strip():
+        k -= 1
+    lines[k:k] = [f"- [ ] {topic}"]
+    return "\n".join(lines)
+
+
+def _plan_meet(ref: str, date_arg: str | None, topic: str | None = None) -> Plan:
+    """`brain meet SERIES`: create or refresh the meeting page of a date, or
+    with `topic`, add that topic to the series' next meeting (the earliest
+    planned page, else the date the cadence gives, or today when that has
+    passed; created when it does not exist yet)."""
     pages = [p for p in _pages_at("worktree") if p.has_fm]
     index = _RefIndex(pages)
     cfg, _ = _state_config()
-    series = _resolve_series(args.ref, pages, index)
+    series = _resolve_series(ref, pages, index)
     st = _series_state(series, pages, cfg, index)
-    if args.list:
-        for d, p in sorted(st["meetings"], key=lambda x: (x[0], rel(x[1].path)), reverse=True):
-            print(f"{d}  {'held   ' if _is_held(p) else 'planned'}  {rel(p.path)}")
-        return 0
-    if args.prep:
-        return _meet_prep(series, st, pages, index, cfg)
     status = series.fields.get("status")
     if status != "active":
         die(f"{rel(series.path)} is {status}, not active: a series that ended gets no more "
             f"meetings (brain set {series.slug} status active to resume it)")
-    date = today() if args.date in (None, "today") else args.date
+    if topic is not None:
+        topic = " ".join(topic.split())
+        why = _topic_problem(topic)
+        if why:
+            die(why, refusal="invalid")
+        if date_arg is None:
+            date = st["planned"][0][0] if st["planned"] else st["next"]
+            if date is None:
+                die(f"{rel(series.path)} has no planned meeting and no cadence to date the next "
+                    f"one: name the date with --date", refusal="invalid")
+            if not st["planned"]:
+                # a series that missed its cadence date still has a next meeting:
+                # today, the earliest one that has not happened yet
+                date = max(date, today())
+        else:
+            date = today() if date_arg == "today" else date_arg
+    else:
+        date = today() if date_arg in (None, "today") else date_arg
     if not is_valid_date(date):
         die(f"--date '{date}' is not YYYY-MM-DD (or 'today')")
     sid = series.slug
@@ -5480,13 +5646,17 @@ def cmd_meet(args) -> int:
     if existing is not None:
         path = existing.path
         if _is_held(existing):
-            die(f"{rel(path)} is done: a held meeting is not rewritten")
+            die(f"{rel(path)} is done: a held meeting is not rewritten", refusal="done_page")
     elif path.exists():
         die(f"{rel(path)} exists but is not a meeting of {sid}: its `parent` should be [[{sid}]]")
+    elif topic is not None and date < today():
+        die(f"{date} is before today and has no meeting page: a topic goes on a meeting that "
+            f"has not happened yet (name a later --date, or start that meeting first)",
+            refusal="invalid")
     open_topics = list(_open_topics([(d, p) for d, p in st["held"] if d < date]).items())
     region = _promises_region(series, index, cfg, _dstask_read(cfg))
     title = f"{series.fields.get('title') or sid} — {date}"
-    changed = True
+    plan = Plan("meet")
     if existing is None:
         fields = {"title": title, "kind": "resource",
                   "status": "planned" if date >= today() else "done", "owner": "me",
@@ -5496,28 +5666,85 @@ def cmd_meet(args) -> int:
         fields.update(parent=f"[[{sid}]]", tags=[EVENT_TAG])
         page = Page(path, fields, list(fields), _meeting_body(title, open_topics, region),
                     has_fm=True)
+        if topic is not None:
+            page.body = _add_topic(page.body, date, topic)
         errs, _ = validate_page(page, required_fm=True)
         if errs:
             die("refusing to write invalid page:\n  " + "\n  ".join(errs))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_page(page)
+        plan.put_page(page)
     else:
-        old = _read_store(path)
-        page = parse_page(path, old)
-        new_body = _refresh_meeting_text(page.body, date, open_topics, region)
-        changed = new_body != page.body
-        if changed:
+        page = parse_page(path, _read_store(path))
+        new_body = (_add_topic(page.body, date, topic) if topic is not None
+                    else _refresh_meeting_text(page.body, date, open_topics, region))
+        if new_body != page.body:
             page.body = new_body
             page.fields["updated"] = today()
-            write_page(page)
-    others = [rel(p.path) for d, p in st["planned"] if d != date and p.path != path]
-    for o in others:
-        print(f"note: {o} is still planned — delete it if the meeting moved, or `brain done` it "
-              "if it was held", file=sys.stderr)
-    if changed:
-        print(rel(path))
+            plan.put_page(page)
+    for d, p in st["planned"]:
+        if d != date and p.path != path:
+            plan.err.append(f"note: {rel(p.path)} is still planned — delete it if the meeting "
+                            "moved, or `brain done` it if it was held")
+    if plan.changes:
+        plan.out.append(rel(path))
     else:
-        print(f"unchanged {rel(path)}", file=sys.stderr)
+        plan.err.append(f"unchanged {rel(path)}")
+    if topic is not None:
+        plan.notes.append(f"topic {rel(path)}#{_topic_id(date, topic)}")
+        plan.ids = {"topic": f"{rel(path)}#{_topic_id(date, topic)}"}
+    # the series and the held meetings the carried topics come from
+    plan.reads = [rel(series.path), *(rel(p.path) for d, p in st["held"] if d < date)]
+    return plan
+
+
+def _plan_tick(item_id: str) -> Plan:
+    """`brain tick ID`: tick a dated milestone (`<page>#m-<date>-<h8>`) or a
+    topic of a meeting page (`<page>#<date>#<h6>`), the ids `day` and `page` carry
+    (and the note `meet --topic` prints). Ticking what is ticked is a no-op."""
+    ref, sep, rest = item_id.partition("#")
+    if not sep or not rest:
+        die(f"'{item_id}' is not an item id: <page>#m-<date>-<hash> for a milestone, "
+            f"<meeting page>#<date>#<hash> for a topic", refusal="invalid")
+    path = resolve_page(ref)
+    page = parse_page(path)
+    if not page.has_fm:
+        die(f"{path} has no frontmatter", refusal="invalid")
+    lines = page.body.split("\n")
+    if rest.startswith("m-"):
+        hit = next((e for e in _milestone_scan(page.body)
+                    if e["date"] and _milestone_id(rel(path), e["date"], e["text"])
+                    .partition("#")[2] == rest), None)
+        if hit is None:
+            die(f"{rel(path)} has no milestone {rest}", refusal="not_found")
+        at, done, what = hit["line"] - 1, hit["ticked"], f"milestone {hit['date']}"
+    else:
+        mdate = _meeting_date(page)
+        topic = next((t for t in _topics_of(page.body, mdate) if t.id == rest), None) \
+            if mdate else None
+        if topic is None:
+            die(f"{rel(path)} has no topic {rest}", refusal="not_found")
+        if topic.struck:
+            die(f"the topic {rest} is struck through: it was dropped on purpose",
+                refusal="invalid")
+        at, done, what = topic.line, topic.ticked, f"topic {rest}"
+    plan = Plan("tick")
+    if done:
+        plan.out.append(f"{rel(path)}: {what} is already ticked")
+        return plan
+    lines[at] = re.sub(r"\[ \]", "[x]", lines[at], count=1)
+    page.body = "\n".join(lines)
+    page.fields["updated"] = today()
+    errs, _ = validate_page(page, required_fm=True)
+    if errs:
+        die("refusing to write invalid page:\n  " + "\n  ".join(errs))
+    plan.put_page(page)
+    plan.out.append(f"{rel(path)}: ticked {what}")
+    return plan
+
+
+def cmd_tick(args) -> int:
+    plan = _plan_tick(args.id)
+    _apply_plan(plan)
+    _emit_plan(plan)
     return 0
 
 
@@ -6709,6 +6936,11 @@ class GitReadError(Exception):
     """A git read the clock depends on failed (a missing object, a git error)."""
 
 
+class NotInHead(GitReadError):
+    """The path has no blob in HEAD (a new file, or no commit yet): git answered,
+    so unlike every other read error this one means "absent"."""
+
+
 class _Overrun(Exception):
     """The clock's time budget ran out."""
 
@@ -6918,7 +7150,9 @@ def _head_text(relp: str) -> str:
     r = _git_store("rev-parse", "--verify", "-q", f"HEAD:{relp}")
     oid = r.stdout.strip() if r.state == "ok" else ""
     if not re.fullmatch(r"[0-9a-f]{40,64}", oid):
-        raise GitReadError(f"HEAD:{relp}: {r.detail or 'not in HEAD'}")
+        if r.returncode == 1 and not (r.stderr or "").strip():     # `rev-parse -q`: no such object
+            raise NotInHead(f"HEAD:{relp} is not in HEAD")
+        raise GitReadError(f"HEAD:{relp}: {r.detail or _git_failure('rev-parse', r)}")
     data = _blobs([(oid, relp)])[oid]
     if data.startswith(CRYPT_HEADER):
         raise GitReadError(f"HEAD:{relp} is still encrypted")
@@ -7676,6 +7910,159 @@ FLAG_ORDER = ("overdue", "due_today", "in_lead", "in_window", "owed_alert", "ove
 REASONS = ("overdue", "owed_alert", "due_lead", "meeting_today", "focus", "owed", "due_soon",
            "quiet")
 LIMIT_GROUPS = ("focus", "active", "tracking")
+# -- actions (design v21 §3.1) -------------------------------------------------
+# What an item offers is decided here and only here: the mod draws a button for
+# each entry and runs its `argv` through `brain do --json`, filling `{value}`
+# (the only placeholder) from `input`. A locked or plain store offers nothing,
+# and nothing is offered for a feature the item does not have (a held or done
+# page gets no Start, a store without series has no meeting action). No action
+# is undoable: v21 has no undo. An action is one of two kinds: a write (`argv`,
+# run through `brain do --json`) or a hand-off (`handoff`, `argv` null): the
+# session gets the message of the `brain ui` template `handoff.key`, filled
+# with `handoff.params` and the item's own fields (design v21 §3.4, §4.4).
+
+def _actions_enabled() -> bool:
+    """Whether the store takes writes right now: only a store whose documents
+    say `unlocked` offers actions (a locked or plain one refuses every writer)."""
+    head, readable = _ui_store()
+    return readable and head["state"] == "unlocked"
+
+
+def _action(key: str, label: str, mnemonic: str, argv: list, input=None, confirm=None) -> dict:
+    return {"key": key, "label": label, "mnemonic": mnemonic, "argv": list(argv),
+            "handoff": None, "input": input, "confirm": confirm, "undoable": False,
+            "primary": False}
+
+
+def _handoff_action(key: str, label: str, mnemonic: str, template: str, params: dict) -> dict:
+    """A button that hands a task to the session instead of writing: `template`
+    is a key of `brain ui`'s `handoffs`, `params` the values of its placeholders
+    that the item cannot give (an entry id, the review page of a subject)."""
+    assert template in HANDOFFS and set(params) <= set(HANDOFF_PLACEHOLDERS)
+    return {**_action(key, label, mnemonic, []), "argv": None,
+            "handoff": {"key": template, "params": dict(params)}}
+
+
+def _field_input(kind: str, default=None, choices=None) -> dict:
+    d = {"name": "value", "type": kind, "choices": None, "default": default}
+    if choices is not None:
+        d["choices"] = list(choices)
+    return d
+
+
+def _page_actions(relp: str, fields: dict, open_children: bool = False,
+                  due_default: str | None = None) -> list:
+    """Done, Set status, Set next, Set due, Set attention for a page; a done or
+    archived page offers only a new status, and a generated or immutable file
+    offers nothing."""
+    if relp.startswith(IMMUTABLE_PREFIXES) or relp in _generated_files():
+        return []
+    status = fields.get("status")
+    live = status not in ("done", "archived")
+    out = []
+    if live:
+        out.append(_action("done", "Mark done", "d", ["done", relp],
+                           confirm="This page has open children. Mark it done anyway?"
+                           if open_children else None))
+    out.append(_action("status", "Set status", "t", ["set", relp, "status", "{value}"],
+                       _field_input("enum", status if status in STATUSES else "active", STATUSES)))
+    if live:
+        out.append(_action("next", "Set next", "n", ["set", relp, "next", "{value}"],
+                           _field_input("text", fields.get("next") or None)))
+        out.append(_action("due", "Set due", "u", ["set", relp, "due", "{value}"],
+                           _field_input("date", due_default or fields.get("due") or None)))
+        out.append(_action("attention", "Set attention", "f", ["set", relp, "attention", "{value}"],
+                           _field_input("enum", fields.get("attention") or None, ATTENTIONS)))
+    return out
+
+
+def _tick_actions(item_id: str | None) -> list:
+    return [_action("tick", "Tick", "x", ["tick", item_id])] if item_id else []
+
+
+def _series_actions(series_relp: str, active: bool, has_page: bool, datable: bool,
+                    date: str | None = None) -> list:
+    """Start meeting (when the next meeting has no page yet) and Add a topic
+    (when there is a next meeting to put it on), for an active series. The
+    meeting is started today when `date`, its own date, is today or has passed;
+    one still ahead gets its page prepared on its own date, never one a day
+    early (which would move the cadence)."""
+    if not active:
+        return []
+    out = []
+    if not has_page:
+        if date is not None and date > today():
+            out.append(_action("start", "Prepare meeting page", "m",
+                               ["meet", series_relp, "--date", date]))
+        else:
+            out.append(_action("start", "Start meeting", "m",
+                               ["meet", series_relp, "--date", "today"]))
+    if datable:
+        out.append(_action("topic", "Add a topic", "p",
+                           ["meet", series_relp, "--topic", "{value}"], _field_input("text")))
+    return out
+
+
+def _open_child_paths(pages: list, index: "_RefIndex") -> set:
+    """The paths of pages with at least one child that is not done or archived."""
+    out = set()
+    for p in pages:
+        up = index.parent_of(p)
+        if up is not None and p.fields.get("status") not in ("done", "archived"):
+            out.add(rel(up.path))
+    return out
+
+
+# What the first-pick card's one-click action is, by the pick reason (design §3.1).
+_PRIMARY_BY_REASON = {"overdue": "due", "due_lead": "due", "due_soon": "due", "focus": "next",
+                      "quiet": "status", "meeting_today": "start"}
+
+
+def _primary_of(item: dict, reason: str) -> str | None:
+    t = item["type"]
+    if t == "milestone":
+        return "tick"
+    if t == "meeting":
+        return "start"
+    return _PRIMARY_BY_REASON.get(reason) if t in ("page", "review") else None
+
+
+def _day_actions(S: dict) -> None:
+    """Fill `actions` on every day item, and set `primary` on the one-click
+    action of each Pick item (on a copy, so a section's copy of the item is not
+    marked). Locked or plain: every list stays `[]`."""
+    if not _actions_enabled():
+        return
+    pages = S.get("pages") or []
+    open_kids = _open_child_paths(pages, _RefIndex(pages))
+    done = set()
+
+    def fill(item):
+        if id(item) in done:
+            return
+        done.add(id(item))
+        t = item["type"]
+        if t == "milestone":
+            item["actions"] = _tick_actions(item["id"])
+        elif t == "meeting" and item["series"] is not None:
+            item["actions"] = _series_actions(item["series"]["path"], True, item["stem"] is not None,
+                                              item["date"] is not None, item["date"])
+        elif t in ("page", "review") and item["path"]:
+            item["actions"] = _page_actions(
+                item["path"], {"status": item["status"], "next": item["next"],
+                               "attention": item["attention"]},
+                item["path"] in open_kids, item["date"] if t == "page" else None)
+
+    for items in S["sections"].values():
+        for item in items:
+            fill(item)
+    for e in S["pick"]:
+        fill(e["item"])
+        key = _primary_of(e["item"], e["reason"])
+        e["item"] = dict(e["item"], actions=[dict(a, primary=a["key"] == key)
+                                             for a in e["item"]["actions"]])
+
+
 _ITEM_BLANK = {
     "type": "page", "id": None, "path": None, "title": None, "kind": None, "status": None,
     "attention": None, "next": None, "people": [], "date": None, "days_until": None,
@@ -7683,7 +8070,7 @@ _ITEM_BLANK = {
     "next_milestone": None, "task": None, "sensitive": False, "flags": [],
     # v21 (within brain.day/1): the page's stem (a meeting item's is its page's,
     # null while it has none; a task's is null), a meeting item's series as a
-    # PageRef, and the item's actions (filled by `brain do`'s package; [] until then).
+    # PageRef, and the item's actions (`_day_actions`).
     "stem": None, "series": None, "actions": [],
 }
 # What the app icon's badge counts: Pick items that need the person today.
@@ -8830,7 +9217,18 @@ def _review_window(args) -> int:
 # --------------------------------------------------------------------------
 
 def cmd_capture(args) -> int:
-    text = sys.stdin.read() if args.text == "-" else args.text
+    if args.drop or args.commit:
+        if args.drop and (args.text or args.text_opt or args.title or args.about or args.commit):
+            die("--drop takes the entry id alone")
+        return _run_capture_write(args)
+    if args.json:
+        die("--json goes with --commit or --drop")
+    if args.text_opt is not None and args.text:
+        die("give the text once: as the argument or as --text")
+    text = args.text_opt if args.text_opt is not None else args.text
+    if text is None:
+        die("nothing to capture: give the text (or '-' to read stdin)")
+    text = sys.stdin.read() if text == "-" else text
     if not text.strip():
         die("nothing to capture (empty input)")
     raw = brain_dir() / "raw"
@@ -8846,13 +9244,10 @@ def cmd_capture(args) -> int:
         return 0
 
     # Time comes from the clock like every other date in this store.
-    stamp = _now().strftime("%Y-%m-%d %H:%M")
-    entry = f"- {stamp} — {' '.join(text.split())}"
+    entry = _capture_line(text, args.about)
     inbox = raw / "inbox.md"
     if not inbox.exists():
-        inbox.write_text(
-            "# Inbox\n\nUnprocessed captures. Compile into pages, then delete the "
-            "line.\n\n" + entry + "\n", encoding="utf-8")
+        inbox.write_text(INBOX_HEADER + entry + "\n", encoding="utf-8")
     else:
         body = _read_store(inbox).rstrip("\n")
         inbox.write_text(body + "\n" + entry + "\n", encoding="utf-8")
@@ -9470,6 +9865,7 @@ _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 def _day_doc(S: dict) -> dict:
     now = _now()
+    _day_actions(S)
     return {
         "schema": _contract("brain.day"), "date": today(),
         "generated_at": now.astimezone().isoformat(timespec="seconds"),
@@ -9948,6 +10344,11 @@ class _ReadCtx:
         return self.lazy("dstask", lambda: _dstask_read(self.cfg))
 
     @property
+    def writable(self) -> bool:
+        """Whether the store takes writes: the actions of every item come only then."""
+        return self.lazy("writable", _actions_enabled)
+
+    @property
     def child_counts(self) -> dict:
         def count():
             out: dict = {}
@@ -10185,7 +10586,11 @@ def _series_entry(s: Page, st: dict, C: _ReadCtx) -> dict:
         "next_label": None if days is None else _days_phrase(days),
         "overdue": st["overdue"], "planned": None if planned is None else C.ref(planned),
         "open_topics": len(st["open_topics"]), "owe": owe, "owed": owed,
-        "tasks_state": C.dstask.state, "actions": [],
+        "tasks_state": C.dstask.state,
+        "actions": _series_actions(rel(s.path), s.fields.get("status") == "active",
+                                   planned is not None, bool(st["planned"]) or nxt is not None,
+                                   nxt)
+        if C.writable else [],
     }
 
 
@@ -10226,6 +10631,7 @@ def _prep_doc(ref: str) -> dict:
     C = _ReadCtx()
     series, st = _meet_target(C, ref)
     doc["series"] = _series_entry(series, st, C)
+    doc["actions"] = [dict(a) for a in doc["series"]["actions"]]
     doc["topics"] = [{"id": i, "origin": i.split("#")[0], "text": t, "carried": carried}
                      for i, (t, carried) in _open_topic_info(st["held"]).items()]
     read = C.dstask
@@ -10304,6 +10710,34 @@ def _evidence_doc(subject_ref: str | None) -> dict:
     return doc
 
 
+def _handoff_offered(C: _ReadCtx, template: str) -> bool:
+    """Whether the store takes writes and has the hand-off (a review one only
+    where the store has reviews): nothing is offered otherwise."""
+    return C.writable and template in _applicable_handoffs(C.detected)
+
+
+def _review_actions(C: _ReadCtx, nxt: dict | None) -> list:
+    """Draft the open review's assessment (a hand-off), for a subject that has one."""
+    if nxt is None or not _handoff_offered(C, "draft_review"):
+        return []
+    return [_handoff_action("draft", "Draft the review", "w", "draft_review",
+                            {"path": nxt["path"], "stem": nxt["stem"]})]
+
+
+def _inbox_actions(C: _ReadCtx, entry_id: str, committed: bool) -> list:
+    """File a committed entry (a hand-off carrying its id, never its text) or
+    Drop it. Another session's uncommitted capture offers neither."""
+    if not committed or not C.writable:
+        return []
+    out = []
+    if _handoff_offered(C, "file_entry"):
+        out.append(_handoff_action("file", "File this", "f", "file_entry",
+                                   {"entry_id": entry_id}))
+    out.append(_action("drop", "Drop", "d", ["capture", "--drop", entry_id],
+                       confirm="Remove this entry from the inbox?"))
+    return out
+
+
 def _reviews_doc() -> dict:
     doc, readable = _doc_head("brain.reviews")
     doc["subjects"] = []
@@ -10351,7 +10785,7 @@ def _reviews_doc() -> dict:
             "evidence": ev, "reviews": entries, "next": nxt,
             "cycle": None if cyc is None else {"next_date": cyc["date"],
                                                "missing": cyc["missing"]},
-            "actions": []})
+            "actions": _review_actions(C, nxt)})
     doc["subjects"] = subjects
     return doc
 
@@ -10402,11 +10836,11 @@ def _inbox_doc() -> dict:
         committed = budget.get(ln, 0) > 0
         if committed:
             budget[ln] -= 1
+        eid = "e-" + hashlib.sha1(ln.encode("utf-8")).hexdigest()[:8]
         doc["entries"].append({
-            "id": "e-" + hashlib.sha1(ln.encode("utf-8")).hexdigest()[:8],
-            "stamp": m.group(1) if m else None, "text": text,
+            "id": eid, "stamp": m.group(1) if m else None, "text": text,
             "about": [] if hit is None else [C.ref(hit)], "committed": committed,
-            "actions": []})
+            "actions": _inbox_actions(C, eid, committed)})
     caps = []
     for f in _undigested_raw(C.pages)[0]:
         d = re.match(r"(\d{4}-\d{2}-\d{2})-", f.name)
@@ -10436,6 +10870,7 @@ def _milestone_items(p: Page, C: _ReadCtx) -> dict | None:
             "id": _milestone_id(rel(p.path), e["date"], e["text"]) if e["date"] else None,
             "date": e["date"], "text": text, "done": e["ticked"],
             "days_until": _days_until(e["date"])})
+        items[-1]["actions"] = [] if e["ticked"] or not C.writable else _tick_actions(items[-1]["id"])
     return {"done": sum(1 for i in items if i["done"]), "total": len(items), "items": items}
 
 
@@ -10460,10 +10895,14 @@ def _facts(entry: dict, ms: dict | None) -> list:
     return facts
 
 
-def _topic_entries(p: Page) -> list:
+def _topic_entries(p: Page, writable: bool = False) -> list:
     date = _meeting_date(p)
-    return [{"id": t.id, "text": t.text, "carried": t.carried,
-             "state": "struck" if t.struck else "ticked" if t.ticked else "open"}
+    # the id is what `brain tick` takes: the meeting page's path in front, as a
+    # milestone's id has, so a caller never builds one
+    return [{"id": f"{rel(p.path)}#{t.id}", "text": t.text, "carried": t.carried,
+             "state": "struck" if t.struck else "ticked" if t.ticked else "open",
+             "actions": _tick_actions(f"{rel(p.path)}#{t.id}")
+             if writable and not (t.struck or t.ticked) else []}
             for t in _topics_of(p.body, date or "")] if date else []
 
 
@@ -10527,7 +10966,7 @@ def _page_doc(ref: str) -> dict:
                            for d, m in sorted(st["meetings"], key=lambda x: (x[0], rel(x[1].path)),
                                               reverse=True)]
     if meeting_of is not None:
-        doc["topics"] = _topic_entries(p)
+        doc["topics"] = _topic_entries(p, C.writable)
     if has_tag(p, EVIDENCE_TAG):
         key = _subject_key(p, C.index)
         who = None if key == "me" else C.index.by_path.get(key[: -len(".md")])
@@ -10536,6 +10975,10 @@ def _page_doc(ref: str) -> dict:
     elif is_person and _evidence_page(C, rel(p.path)) is not None:
         doc["evidence"] = _evidence_body(C, p)
     doc["segments"] = _body_segments(p.body, C)
+    if C.writable:
+        doc["actions"] = _page_actions(rel(p.path), p.fields,
+                                       rel(p.path) in _open_child_paths(C.pages, C.index),
+                                       _valid_due(p))
     present = {"facts": doc["facts"], "chain": doc["chain"], "series": doc["series"],
                "meetings": doc["meetings"], "topics": doc["topics"], "children": doc["children"],
                "milestones": doc["milestones"], "tasks": listed,
@@ -11276,7 +11719,9 @@ def _hook_post_commit(rest: list) -> int:
     happened), never force-pushes, and BatchMode keeps it off ssh prompts. The
     push's own stderr is kept and shown when the push does not go through.
     Then, whatever the push did, it starts `brain activity --warm` detached, so
-    the next `day` or session hook finds the activity cache current."""
+    the next `day` or session hook finds the activity cache current.
+    `BRAIN_HOOK_PUSH=defer` (set by `brain do`, `capture --commit` and `edit`)
+    skips the push: the writer pushes itself afterwards, to report the result."""
     # git exports these to hooks, and they would break the nested pull
     for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         os.environ.pop(var, None)
@@ -11287,72 +11732,101 @@ def _hook_post_commit(rest: list) -> int:
         return 0
     os.environ["BRAIN_AUTOPUSH"] = "1"
     try:
-        return _post_commit_push()
+        if os.environ.get("BRAIN_HOOK_PUSH") != "defer":
+            _post_commit_push(lambda msg: print(msg, file=sys.stderr))
+        return 0
     finally:
         # Detached and silent: the commit is done, and a slow full build must
         # not hold up whoever committed.
         _run([*_self_command(), "activity", "--warm"], detach=True, env=dict(os.environ))
 
 
-def _post_commit_push() -> int:
+def _push_after_commit() -> dict:
+    """The post-commit hook's push, run by a writer that deferred it: the same
+    steps, nothing printed, the outcome as `brain.write/1`'s `push`."""
+    previous = os.environ.get("BRAIN_AUTOPUSH")
+    os.environ["BRAIN_AUTOPUSH"] = "1"          # the rebase's replayed commits stop here
+    try:
+        return _post_commit_push(lambda msg: None)
+    finally:
+        if previous is None:
+            os.environ.pop("BRAIN_AUTOPUSH", None)
+        else:
+            os.environ["BRAIN_AUTOPUSH"] = previous
+
+
+def _post_commit_push(say) -> dict:
+    """Push the store's branch to origin as the hook's doc describes; `say`
+    receives each line the hook shows. Returns {"state": ok | failed | skipped,
+    "detail": the first line of what went wrong, or None}."""
     if not os.environ.get("GIT_SSH_COMMAND"):
         os.environ["GIT_SSH_COMMAND"] = "ssh -oBatchMode=yes"
+    skipped = {"state": "skipped", "detail": None}
     if _git_store("remote", "get-url", "origin").state != "ok":
-        return 0
+        return skipped
     head = _git_store("symbolic-ref", "--short", "HEAD")
     if head.state != "ok":
-        return 0
+        return skipped
     branch = head.stdout.strip()
+
+    def first(r) -> str:
+        text = (r.stderr or r.detail or "").strip()
+        return text.splitlines()[0].strip() if text else "git push failed"
+
+    def failed(why: str) -> dict:
+        return {"state": "failed", "detail": why}
 
     def detail(r) -> str:
         text = (r.stderr or r.detail or "").strip()
         return ("\n" + "\n".join("  " + ln for ln in text.splitlines())) if text else ""
 
     def gate_refused(r) -> bool:
-        """Print the pre-push hook's refusal lines when there are any: a refusal
+        """Show the pre-push hook's refusal lines when there are any: a refusal
         is never mistaken for a moved remote, so nothing is rebased on it."""
         lines = [ln for ln in (r.stderr or "").splitlines() if ln.startswith(GATE_MARK)]
         if lines:
-            print("\n".join(lines), file=sys.stderr)
-            print("brain: not pushed — the pre-push check refused it (above); fix what it "
-                  "names, then push", file=sys.stderr)
+            say("\n".join(lines))
+            say("brain: not pushed — the pre-push check refused it (above); fix what it "
+                "names, then push")
         return bool(lines)
 
     push = _git_store("push", "--quiet", "origin", branch)
-    if push.state == "ok" or gate_refused(push):
-        return 0
+    if push.state == "ok":
+        return {"state": "ok", "detail": None}
+    if gate_refused(push):
+        return failed(next(ln for ln in push.stderr.splitlines() if ln.startswith(GATE_MARK)))
     # Push rejected: the remote likely moved.
     clean = (_git_store("diff", "--quiet").returncode == 0
              and _git_store("diff", "--cached", "--quiet").returncode == 0)
     if not clean:
-        print("brain: not pushed — the remote moved, and the store has other uncommitted "
-              "changes (another session?). The next commit made with a clean tree pushes it; "
-              "`brain health` shows it as unpushed meanwhile." + detail(push), file=sys.stderr)
-        return 0
+        say("brain: not pushed — the remote moved, and the store has other uncommitted "
+            "changes (another session?). The next commit made with a clean tree pushes it; "
+            "`brain health` shows it as unpushed meanwhile." + detail(push))
+        return failed("the remote moved and the store has uncommitted changes from elsewhere")
     pull = _git_store("pull", "--rebase", "--quiet", "origin", branch)
     if pull.state == "ok":
         push = _git_store("push", "--quiet", "origin", branch)
         if push.state == "ok":
-            print("brain: remote had moved — rebased local commit(s) on top and pushed.",
-                  file=sys.stderr)
-            return 0
+            say("brain: remote had moved — rebased local commit(s) on top and pushed.")
+            return {"state": "ok", "detail": None}
         if gate_refused(push):
-            return 0
-        print("brain: rebased on the remote, but the push failed — push again later "
-              "(never force)." + detail(push), file=sys.stderr)
-        return 0
+            return failed(next(ln for ln in push.stderr.splitlines()
+                               if ln.startswith(GATE_MARK)))
+        say("brain: rebased on the remote, but the push failed — push again later "
+            "(never force)." + detail(push))
+        return failed(first(push))
     # Git cannot merge ciphertext: a file both machines changed stops the rebase.
     u = _git_store("diff", "--name-only", "-z", "--diff-filter=U")
     conflicted = [x for x in u.stdout.split("\0") if x] if u.state == "ok" else []
     _git_store("rebase", "--abort")
     if conflicted:
-        print(f"brain: not pushed — {', '.join(conflicted)} changed here and on the remote, and "
-              f"git cannot merge encrypted files.\nFollow \"Two machines changed the same "
-              f"file\" in the manual (.agents/rules/encryption.md), then push.", file=sys.stderr)
-        return 0
-    print("brain: not pushed — could not rebase on the remote (unreachable?); the commit is "
-          "kept, and the next commit pushes it (never force)." + detail(pull), file=sys.stderr)
-    return 0
+        say(f"brain: not pushed — {', '.join(conflicted)} changed here and on the remote, and "
+            f"git cannot merge encrypted files.\nFollow \"Two machines changed the same "
+            f"file\" in the manual (.agents/rules/encryption.md), then push.")
+        return failed(f"{', '.join(conflicted)} changed here and on the remote")
+    say("brain: not pushed — could not rebase on the remote (unreachable?); the commit is "
+        "kept, and the next commit pushes it (never force)." + detail(pull))
+    return failed(first(pull))
 
 
 # name -> what `brain hook <name>` runs. Each name gets a shim.
@@ -12618,7 +13092,7 @@ def _days_arg(value: str) -> int:
 
 # Commands that change the store (§D7's table): refused in a locked or plain
 # store before they touch a file.
-_WRITERS = frozenset({"new", "set", "unset", "tag", "done", "mv", "capture",
+_WRITERS = frozenset({"new", "set", "unset", "tag", "done", "tick", "mv", "capture", "do", "edit",
                       "normalize", "rotate-log", "track", "ignore", "snooze", "commit", "sync"})
 # Readers that read pages: in a locked store there is nothing to read.
 _PAGE_READERS = frozenset({"q", "links", "review", "activity", "meet", "perf", "log", "where",
@@ -12666,6 +13140,8 @@ def _state_refusal(args) -> int | None:
     every writer refuses with the state's message; in a locked one the page
     readers have nothing to read (day and health give the locked document,
     `where --hook` the locked line). None: run the command."""
+    if args.cmd == "do" or (args.cmd == "capture" and (args.commit or args.drop)):
+        return None             # these answer a locked or plain store with a refusal document
     if args.cmd in ("init", "clone", "encrypt", "hooks", "hook", "version", "today", "check",
                     "day", "health", "notify", "ui") and not _is_writer(args):
         return None
@@ -12693,6 +13169,681 @@ def _state_refusal(args) -> int | None:
         return 0
     die(_state_message(st))
     return 1
+
+
+# --------------------------------------------------------------------------
+# brain do — a write and its commit as one step (design v21 §3.3, lean)
+#
+# `brain do <verb>` plans the verb's whole write set first (every path it will
+# write or create), refuses when any of it differs from HEAD (another session's
+# work is never written over or committed), applies it holding the pre-images in
+# memory, commits exactly those paths with the generated message (the hook adds
+# the regenerated index and directory files), and on any refusal puts every file
+# back and resets the index. The push is deferred out of the hook so the result
+# can say how it went. `capture --commit/--drop` and `edit` commit through the
+# same steps. Every result is one `brain.write/1` document.
+# --------------------------------------------------------------------------
+
+REFUSAL_CODES = ("locked", "plain", "hooks", "busy", "staged", "interrupted", "dirty", "gate",
+                 "sign", "commit", "invalid", "not_found", "ambiguous", "done_page",
+                 "immutable", "dstask", "internal")
+DO_VERBS = ("set", "unset", "done", "tick", "meet", "capture")
+# Where a write is refused whatever the verb: raw captures and archives are
+# immutable (the inbox is the one raw file that is edited, by capture).
+IMMUTABLE_PREFIXES = ("raw/", "log-archive/")
+INBOX_PATH = "raw/inbox.md"
+INBOX_HEADER = "# Inbox\n\nUnprocessed captures. Compile into pages, then delete the line.\n\n"
+_INBOX_ID = re.compile(r"e-[0-9a-f]{8}")
+
+
+class Refused(Exception):
+    """A write that did not happen, and why (a `Refusal` of the contract)."""
+
+    def __init__(self, code: str, message: str, remedy: str | None = None):
+        super().__init__(message)
+        self.code, self.message, self.remedy = code, message, remedy
+
+    def doc(self) -> dict:
+        return {"code": self.code, "message": self.message, "remedy": self.remedy}
+
+
+def _write_doc(verb: str, argv: list, *, ok: bool, paths=(), regenerated=(), commit=None,
+               push=None, refusal: Refused | None = None, notes=(), ids=None) -> dict:
+    """`brain.write/1`: every write's result (design v21 §1.13). `ids` names what
+    the write created, for a caller that must refer to it (`entry`: the inbox
+    entry a capture added; `topic`: the id `tick` takes); null when it made none."""
+    return {"schema": _contract("brain.write"), "ok": ok, "verb": verb, "argv": list(argv),
+            "paths": list(paths), "regenerated": list(regenerated), "commit": commit,
+            "push": push, "refusal": refusal.doc() if refusal else None, "notes": list(notes),
+            "ids": dict(ids) if ids else None}
+
+
+def _captured(fn):
+    """`fn()` with its messages held back; a `die` inside becomes a refusal
+    (its code when the call site named one, else `invalid`)."""
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            return fn()
+        except BrainExit as e:
+            raise Refused(e.refusal or "invalid", e.message) from None
+
+
+def _git_busy() -> str | None:
+    """What git is in the middle of (a rebase, a merge, …), or None."""
+    gitdir = _git_dir()
+    if gitdir is None:
+        return "git cannot say where the repository is"
+    for name, what in (("rebase-merge", "a rebase"), ("rebase-apply", "a rebase"),
+                       ("MERGE_HEAD", "a merge"), ("CHERRY_PICK_HEAD", "a cherry-pick"),
+                       ("REVERT_HEAD", "a revert")):
+        if (gitdir / name).exists():
+            return what
+    return None
+
+
+def _write_preconditions() -> None:
+    """Before anything is touched: the store is unlocked and writable, the hooks
+    are installed, git is not mid-operation, and nothing is staged."""
+    try:
+        _refuse_test_clock()
+    except BrainExit as e:
+        raise Refused("invalid", e.message) from None
+    if not _has_store():
+        raise Refused("invalid", f"no brain store at {resolved_store()}",
+                      "brain init, or brain clone <url>")
+    st = _crypt_state()
+    if st.state in ("locked", "plain"):
+        raise Refused(st.state, _state_message(st), st.remedy)
+    if st.state == "off":
+        raise Refused("invalid", f"{resolved_store()} is not a git repository")
+    problems = _hooks_problems()
+    if problems:
+        raise Refused("hooks", "commit gate not installed: " + "; ".join(problems),
+                      "brain hooks --install")
+    busy = _git_busy()
+    if busy:
+        raise Refused("busy", f"git is in the middle of {busy} in {resolved_store()}",
+                      f"finish or abort it with git -C {_store_arg()} status")
+    skew = _skew_error(_visible_store_version())
+    if skew:
+        raise Refused("invalid", skew)
+    staged = _nul_names(_git_store("diff", "--cached", "--name-only", "-z").stdout)
+    if staged:
+        shown = ", ".join(staged[:3]) + (" …" if len(staged) > 3 else "")
+        raise Refused("staged", f"other changes are already staged ({shown}): most likely "
+                                f"another session is committing, or a write was cut off after "
+                                f"it staged",
+                      f"retry once that commit is done; if nothing is committing, look with "
+                      f"git -C {_store_arg()} status, and unstage with "
+                      f"git -C {_store_arg()} reset -q")
+
+
+def _dirty_in(paths: list) -> list:
+    """The paths among `paths` whose working file differs from HEAD (edited,
+    deleted, untracked, staged). When git cannot say, every one: a write that
+    cannot tell must not go ahead."""
+    r = _git_store("--no-optional-locks", "--literal-pathspecs", "status", "--porcelain=v1", "-z",
+                   "--no-renames", "--untracked-files=all", "--", *paths)
+    if r.state != "ok":
+        return sorted(paths)
+    return sorted({rec[3:] for rec in r.stdout.split("\0") if len(rec) > 3} & set(paths))
+
+
+def _gen_snapshot() -> dict:
+    """{path: working bytes or None} of the files the pre-commit hook regenerates,
+    so a refusal can put back whichever of them the hook rewrote."""
+    store = brain_dir()
+    out = {}
+    for relp in sorted(_generated_files()):
+        p = store / relp
+        out[relp] = p.read_bytes() if p.is_file() else None
+    return out
+
+
+def _rollback(pre: dict, gen_pre: dict, made_dirs: list, paths: list, keep_working: bool = False):
+    """Put the store back as it was: the working files from their pre-images
+    (deleting the ones the write created, and the folders it made), the index
+    reset to HEAD for the write set and the generated files, the generated files'
+    working copies as they were. `keep_working` leaves the write set's working
+    files alone (an edit the person may still fix)."""
+    store = brain_dir()
+    if not keep_working:
+        for relp, data in pre.items():
+            p = store / relp
+            if data is None:
+                if p.exists() or p.is_symlink():
+                    p.unlink()
+            else:
+                p.write_bytes(data)
+    # What the hook staged for each generated file is what it wrote to the
+    # working copy too (it only updates a copy that had no edits of its own).
+    # Read it before the reset: a working copy that holds anything else changed
+    # during the commit window (another session's write), and stays as it is.
+    try:
+        hook_wrote = _staged_texts(list(gen_pre))
+    except Exception:  # noqa: BLE001 — unknown: put back what this write found
+        hook_wrote = None
+    reset = _git_store("--literal-pathspecs", "reset", "-q", "HEAD", "--", *paths,
+                       *(g for g in gen_pre if g not in paths))
+    for relp, data in gen_pre.items():
+        p = store / relp
+        if data is None or (p.is_file() and p.read_bytes() == data):
+            continue
+        if hook_wrote is not None and p.is_file():
+            try:
+                if _read_store(p) != hook_wrote.get(relp):
+                    continue
+            except Exception:  # noqa: BLE001 — unreadable now: not ours to overwrite
+                continue
+        p.write_bytes(data)
+    if not keep_working:
+        for d in sorted(made_dirs, key=lambda x: len(str(x)), reverse=True):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+    if reset.state != "ok":
+        # the write set is still staged: never report "nothing changed" over that
+        raise RuntimeError(f"could not unstage the write set: {_git_failure('reset', reset)}; "
+                           f"unstage it with git -C {_store_arg()} reset -q")
+
+
+def _commit_refusal(r) -> Refused:
+    """What a failed `git commit` means: the gate's findings, a signing
+    failure, or any other refusal git or a hook gave."""
+    text = (r.stderr or "") + (r.stdout or "")
+    lines = [ln.rstrip() for ln in text.splitlines()
+             if ln.strip() and "clock overridden" not in ln]     # the test clock's notice
+    if any(ln.startswith("brain check:") for ln in lines):
+        found = [ln[len("error: "):] if ln.startswith("error: ") else ln for ln in lines
+                 if ln.startswith(("error: ", "brain check:"))]
+        return Refused("gate", "the commit gate refused this change:\n" + "\n".join(found))
+    sign = next((ln for ln in lines if "failed to sign" in ln or "signing failed" in ln), None)
+    if sign:
+        why = next((ln for ln in lines if ln.startswith("gpg:")), sign)
+        return Refused("sign", f"the commit could not be signed: {why}",
+                       "make the signing key available (plug in the security key, unlock "
+                       "gpg-agent), then retry")
+    # a hook that crashed prints a traceback: its last line names the error
+    first = (lines[-1] if lines and lines[0].startswith("Traceback") else lines[0]) if lines \
+        else (r.detail or "git commit failed")
+    return Refused(code="commit", message=f"git commit failed: {first.strip()}")
+
+
+def _commit_staged(paths: list) -> dict:
+    """Commit what is staged, which is exactly `paths` (the hook adds the files
+    it regenerates), with the generated message and the push deferred. Raises
+    Refused; otherwise {"id", "message", "regenerated"}."""
+    message = _commit_message(sorted(paths), False)
+    r = _run(["git", "-C", str(brain_dir()), "commit", "-m", message],
+             env={**os.environ, "BRAIN_HOOK_PUSH": "defer"})
+    if r.state != "ok":
+        raise _commit_refusal(r)
+    head = _git_store("rev-parse", "HEAD").stdout.strip()
+    names = _nul_names(_git_store("diff-tree", "-r", "--root", "--no-commit-id", "--name-only",
+                                  "--no-renames", "-z", head).stdout)
+    return {"id": head, "message": message,
+            "regenerated": sorted(n for n in names if n not in set(paths))}
+
+
+def _push_reported() -> dict:
+    """`_push_after_commit()`, never raising: the commit happened, so an error in
+    the push is a `failed` push, not a failed write."""
+    try:
+        return _push_after_commit()
+    except Exception as e:  # noqa: BLE001
+        return {"state": "failed", "detail": f"{type(e).__name__}: {e}"}
+
+
+def _finish(verb: str, argv: list, paths: list, info: dict, notes: list, ids=None) -> dict:
+    """The success document: the commit, then the push (never a refusal, and
+    never an error once the commit stands)."""
+    push = _push_reported()
+    commit_id = info["id"]
+    if push["state"] == "ok":
+        # a push that found the remote moved rebased the commit: name the one on the branch
+        r = _git_store("log", "-1", "--format=%H%x00%s", "HEAD")
+        head, _, subject = r.stdout.strip().partition("\0")
+        if r.state == "ok" and head and head != commit_id \
+                and subject == info["message"].split("\n", 1)[0]:
+            commit_id = head
+            notes = notes + ["the remote had moved: the commit was rebased onto it, and `commit.id` "
+                             "is the rebased commit"]
+    return _write_doc(verb, argv, ok=True, paths=paths, regenerated=info["regenerated"],
+                      commit={"id": commit_id, "message": info["message"]}, push=push,
+                      notes=notes, ids=ids)
+
+
+def _new_dirs(paths: list) -> list:
+    """The folders that do not exist yet above each path (the write will make them)."""
+    store = brain_dir()
+    out = []
+    for relp in paths:
+        d = (store / relp).parent
+        while d != store and not d.exists():
+            out.append(d)
+            d = d.parent
+    return list(dict.fromkeys(out))
+
+
+def _write_plan(verb: str, argv: list, plan: Plan, immutable=IMMUTABLE_PREFIXES) -> dict:
+    """Apply `plan` and commit it; the store is as before on any refusal."""
+    paths = sorted(plan.changes)
+    notes = plan.notes + [ln for ln in plan.err if not ln.startswith("unchanged ")]
+    if not paths:
+        return _write_doc(verb, argv, ok=True, notes=notes + ["nothing to change"])
+    for relp in paths:
+        if relp.startswith(immutable):
+            raise Refused("immutable", f"{relp} is immutable: raw captures and archives are "
+                                       f"never edited")
+    # what the plan only read counts too: a page another session has edited
+    # must not shape what this commit holds
+    dirty = _dirty_in(sorted(set(paths) | set(plan.reads)))
+    if dirty:
+        raise Refused("dirty", f"{dirty[0]} has uncommitted changes (another session, or an "
+                               f"edit in progress): commit or discard them first",
+                      f"brain commit {shlex.quote(dirty[0])}")
+    store = brain_dir()
+    pre = {p: (store / p).read_bytes() if (store / p).is_file() else None for p in paths}
+    gen_pre = _gen_snapshot()
+    made = _new_dirs(paths)
+    try:
+        _apply_plan(plan)
+        _captured(lambda: _git_add(paths))
+        info = _commit_staged(paths)
+    except BaseException:
+        _rollback(pre, gen_pre, made, paths)
+        raise
+    return _finish(verb, argv, paths, info, notes, plan.ids)
+
+
+def _parse_verb(argv: list):
+    """`argv` (a verb and its arguments) parsed by the CLI's own parser, so a
+    verb through `do` takes exactly the arguments it takes on the command line."""
+    verb = argv[0]
+    rest = argv[1:]
+    if verb != "meet":
+        rest = ["--", *rest]            # a value may start with a dash
+    else:
+        # `--topic -1 on headcount` is a topic, not an option: bind the value to its flag
+        bound, i = [], 0
+        while i < len(rest):
+            if rest[i] == "--topic" and i + 1 < len(rest):
+                bound.append(f"--topic={rest[i + 1]}")
+                i += 2
+            else:
+                bound.append(rest[i])
+                i += 1
+        rest = bound
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        try:
+            return _build_parser().parse_args([verb, *rest])
+        except SystemExit:
+            lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
+            why = lines[-1].split("error: ", 1)[-1] if lines else "the arguments do not parse"
+            raise Refused("invalid", why) from None
+
+
+def _plan_for(argv: list) -> Plan:
+    verb = argv[0] if argv else ""
+    if verb not in DO_VERBS or verb == "capture":
+        raise Refused("invalid", f"`{verb or '(none)'}` is not a verb `brain do` runs "
+                                 f"({', '.join(v for v in DO_VERBS if v != 'capture')}, "
+                                 f"capture --drop)")
+    ns = _parse_verb(argv)
+    if verb == "set":
+        return _captured(lambda: _plan_set(ns.page, ns.field, ns.value))
+    if verb == "unset":
+        return _captured(lambda: _plan_unset(ns.page, ns.field))
+    if verb == "done":
+        return _captured(lambda: _plan_done(ns.page))
+    if verb == "tick":
+        return _captured(lambda: _plan_tick(ns.id))
+    if ns.prep or ns.list or ns.series or ns.json or not ns.ref:
+        raise Refused("invalid", "`meet` through `do` starts a meeting or adds a topic: "
+                                 "name the series, and --date or --topic")
+    return _captured(lambda: _plan_meet(ns.ref, ns.date, ns.topic))
+
+
+def _guarded(verb: str, argv: list, run) -> tuple:
+    """(document, exit code) of `run()`: a refusal is exit 1, anything
+    unexpected exit 2 (the store was put back by whatever raised it)."""
+    try:
+        return run(), 0
+    except Refused as r:
+        return _write_doc(verb, argv, ok=False, refusal=r), 1
+    except Exception as e:  # noqa: BLE001 — the contract: a document, exit 2
+        print(f"brain {verb}: internal error: {type(e).__name__}: {e}", file=sys.stderr)
+        r = Refused("internal", f"{type(e).__name__}: {e}")
+        return _write_doc(verb, argv, ok=False, refusal=r), 2
+
+
+def _show_write(doc: dict, as_json: bool, lines=()) -> None:
+    """A write's result: the document, or the lines a person reads."""
+    if as_json:
+        import json  # noqa: PLC0415
+        print(json.dumps(doc, indent=2, ensure_ascii=False))
+        return
+    if doc["ok"]:
+        for ln in lines:
+            print(ln)
+        if doc["commit"]:
+            print(f"committed {doc['commit']['id'][:8]}  {doc['commit']['message']}")
+        push = doc["push"]
+        if push and push["state"] == "failed":
+            print(f"brain: not pushed — {push['detail']} (the commit stands)", file=sys.stderr)
+        for note in doc["notes"]:
+            print(note, file=sys.stderr)
+        return
+    ref = doc["refusal"]
+    print(f"brain: {ref['message']}", file=sys.stderr)
+    if ref["remedy"]:
+        print(f"  {ref['remedy']}", file=sys.stderr)
+
+
+def _do_capture(argv: list) -> dict:
+    """`do capture --drop <id>`: the one capture form a button runs (the Drop of
+    an inbox entry, and the undo of a capture). A new capture is `brain capture
+    --commit`, which the capture dialog runs with its own text."""
+    if len(argv) != 3 or argv[1] != "--drop":
+        raise Refused("invalid", "`capture` through `do` drops an inbox entry: "
+                                 "`capture --drop <entry id>`")
+    return _capture_drop(argparse.Namespace(drop=argv[2]))
+
+
+def cmd_do(args) -> int:
+    argv = list(args.argv)
+    verb = argv[0] if argv else "do"
+
+    def run():
+        _write_preconditions()
+        if verb == "capture":
+            return _do_capture(argv)
+        plan = _plan_for(argv)
+        doc = _write_plan(verb, argv, plan)
+        run.lines = plan.out
+        return doc
+    run.lines = []
+    doc, code = _guarded(verb, argv, run)
+    _show_write(doc, args.json, run.lines)
+    return code
+
+
+# -- capture: one line, committed alone ---------------------------------------
+
+def _inbox_id(line: str) -> str:
+    import hashlib  # noqa: PLC0415
+    return "e-" + hashlib.sha1(line.encode("utf-8")).hexdigest()[:8]
+
+
+def _capture_line(text: str, about: str | None) -> str:
+    """The inbox entry for `text`: one line, whitespace collapsed, stamped by
+    the clock; `about` (a page ref) makes it `re: [[<stem>]] — <text>`."""
+    body = " ".join(text.split())
+    if not body:
+        die("nothing to capture (empty input)", refusal="invalid")
+    if about:
+        path = resolve_page(about)
+        stem = slug_of(path)
+        body = f"re: [[{stem if stem not in _dup_stems() else rel(path)[:-3]}]] — {body}"
+    return f"- {_now().strftime('%Y-%m-%d %H:%M')} — {body}"
+
+
+class _InboxEdit(NamedTuple):
+    """What an inbox change does: the text to stage, the text to leave in the
+    working file, the notes and ids of the result, and `undo(text)`, which
+    takes the current working text back to without this change and nothing else."""
+    staged: str
+    work: str
+    notes: list
+    ids: dict
+    undo: Callable
+
+
+def _exec_inbox(verb: str, argv: list, edit) -> dict:
+    """Change `raw/inbox.md` and commit that change alone. `edit(head, work)`
+    gets the inbox as HEAD records it and as the working file holds it (None
+    for a missing one) and returns an `_InboxEdit`; the working file keeps
+    whatever other sessions added, uncommitted, because only the staged text is
+    committed. A refusal undoes this change only, on the file as it is by then:
+    another session may have captured during the commit's gate and signing."""
+    _write_preconditions()
+    store = brain_dir()
+    inbox = store / INBOX_PATH
+    try:
+        head = _head_text(INBOX_PATH)
+    except NotInHead:
+        head = None             # any other read error stands: never commit over what HEAD holds
+    pre = inbox.read_bytes() if inbox.is_file() else None
+    work = _read_store(inbox) if pre is not None else None
+    change = edit(head, work)
+    gen_pre = _gen_snapshot()
+    made = _new_dirs([INBOX_PATH])
+    try:
+        inbox.parent.mkdir(parents=True, exist_ok=True)
+        inbox.write_text(change.work, encoding="utf-8")
+        _captured(lambda: _stage_text(INBOX_PATH, change.staged))
+        info = _commit_staged([INBOX_PATH])
+    except BaseException:
+        try:
+            _undo_inbox(inbox, change.undo, pre is None, made)
+        finally:
+            _rollback({}, gen_pre, [], [INBOX_PATH], keep_working=True)
+        raise
+    return _finish(verb, argv, [INBOX_PATH], info, change.notes, change.ids)
+
+
+def _undo_inbox(inbox: Path, undo, created: bool, made: list) -> None:
+    """Take this change out of the working inbox as it is now. A file this change
+    created goes again when nothing else is in it."""
+    try:
+        now = _read_store(inbox) if inbox.is_file() else None
+    except Exception:  # noqa: BLE001 — unreadable now: not ours to rewrite
+        return
+    if now is None:
+        return
+    back = undo(now)
+    if created and back.strip("\n") == INBOX_HEADER.strip("\n"):
+        inbox.unlink()
+        for d in sorted(made, key=lambda x: len(str(x)), reverse=True):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+    elif back != now:
+        inbox.write_text(back, encoding="utf-8")
+
+
+def _append_line(text: str | None, entry: str) -> str:
+    if text is None:
+        return INBOX_HEADER + entry + "\n"
+    return text.rstrip("\n") + "\n" + entry + "\n"
+
+
+def _drop_last(text: str, line: str) -> str:
+    lines = text.split("\n")
+    at = max(i for i, ln in enumerate(lines) if ln == line)
+    del lines[at]
+    return "\n".join(lines)
+
+
+def _without_last(text: str, line: str) -> str:
+    """`text` without the newest copy of `line` (unchanged when it is gone)."""
+    return _drop_last(text, line) if line in text.split("\n") else text
+
+
+def _with_line_back(text: str, line: str, before: str | None) -> str:
+    """`text` with `line` put back after `before` (the line it followed; the
+    first line when None), the last copy of `before` if the text has moved on,
+    else at the end of the entries."""
+    lines = text.split("\n")
+    if before is None:
+        at = 0
+    elif before in lines:
+        at = max(i for i, ln in enumerate(lines) if ln == before) + 1
+    else:
+        at = len(lines) - 1 if lines and lines[-1] == "" else len(lines)
+    lines.insert(at, line)
+    return "\n".join(lines)
+
+
+def _capture_commit(args) -> dict:
+    argv = ["capture", *(["--about", args.about] if args.about else []),
+            *(["--title", args.title] if args.title else []), "--commit"]
+    if args.text_opt is not None and args.text:
+        raise Refused("invalid", "give the text once: as the argument or as --text")
+    text = args.text_opt if args.text_opt is not None else args.text
+    if text == "-":
+        text = sys.stdin.read()
+    if not text or not text.strip():
+        raise Refused("invalid", "nothing to capture (empty input)")
+    if args.title:
+        if args.about:
+            raise Refused("invalid", "--about goes with an inbox line, not a raw capture")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.title):
+            raise Refused("invalid", f"'{args.title}' is not a file name: letters, digits, dots, "
+                                     f"dashes and underscores")
+        target = brain_dir() / "raw" / f"{today()}-{args.title}.md"
+        if target.exists():
+            raise Refused("immutable", f"{rel(target)} already exists (raw captures are "
+                                       f"immutable)")
+        plan = Plan("capture")
+        plan.put(target, text if text.endswith("\n") else text + "\n")
+        return _write_plan("capture", argv, plan, immutable=("log-archive/",))
+    entry = _captured(lambda: _capture_line(text, args.about))
+
+    def edit(head, work):
+        eid = _inbox_id(entry)
+        return _InboxEdit(_append_line(head, entry), _append_line(work, entry), [f"entry {eid}"],
+                          {"entry": eid}, lambda text: _without_last(text, entry))
+    return _exec_inbox("capture", argv, edit)
+
+
+def _capture_drop(args) -> dict:
+    eid = args.drop
+    argv = ["capture", "--drop", eid]
+    if not _INBOX_ID.fullmatch(eid):
+        raise Refused("invalid", f"'{eid}' is not an inbox entry id (e- and eight hex digits, "
+                                 f"as `brain inbox --json` gives them)")
+
+    def edit(head, work):
+        mine = [ln for ln in (head or "").split("\n") if ln.startswith("- ")
+                and _inbox_id(ln) == eid]
+        if not mine:
+            raise Refused("not_found", f"no committed inbox entry {eid}: it was already filed "
+                                       f"or removed")
+        line = mine[-1]
+        if work is None or line not in work.split("\n"):
+            raise Refused("not_found", "a session is filing this entry — nothing dropped")
+        wl = work.split("\n")
+        at = max(i for i, ln in enumerate(wl) if ln == line)
+        before = wl[at - 1] if at else None
+        return _InboxEdit(_drop_last(head, line), _drop_last(work, line), [f"dropped {eid}"],
+                          {"entry": eid}, lambda text: _with_line_back(text, line, before))
+    return _exec_inbox("capture", argv, edit)
+
+
+def _run_capture_write(args) -> int:
+    argv = ["capture", "--drop", args.drop] if args.drop else ["capture", "--commit"]
+    doc, code = _guarded("capture", argv,
+                         lambda: _capture_drop(args) if args.drop else _capture_commit(args))
+    _show_write(doc, args.json,
+                [f"raw/inbox.md ← {doc['notes'][0]}"] if doc["ok"] and doc["notes"] else [])
+    return code
+
+
+# -- edit: a body edit in the person's editor, then gate and commit ---------------
+
+_NVIM = "@nvim@"
+
+
+def _editor() -> list:
+    """The editor command: $VISUAL, $EDITOR, `nvim` from PATH, the build's own
+    nvim, else vi."""
+    for var in ("VISUAL", "EDITOR"):
+        if os.environ.get(var, "").strip():
+            return shlex.split(os.environ[var])
+    found = shutil.which("nvim")
+    if found:
+        return [found]
+    return [_NVIM] if not _NVIM.startswith("@") else ["vi"]
+
+
+def _ask(prompt: str, choices: str, default: str) -> str:
+    """One letter from the terminal (EOF gives `default`)."""
+    while True:
+        print(prompt, end="", file=sys.stderr, flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            print(file=sys.stderr)
+            return default
+        answer = line.strip().lower()[:1]
+        if answer in choices:
+            return answer
+
+
+def cmd_edit(args) -> int:
+    path = resolve_page(args.ref)
+    relp = rel(path)
+    try:
+        _write_preconditions()
+    except Refused as r:
+        die(r.message + (f" ({r.remedy})" if r.remedy else ""))
+    if relp.startswith(IMMUTABLE_PREFIXES):
+        die(f"{relp} is immutable: raw captures and archives are never edited")
+    if _dirty_in([relp]) and _ask(
+            f"{relp} has uncommitted changes from elsewhere: [c]ontinue editing them, [a]bort? ",
+            "ca", "a") != "c":
+        die("aborted: nothing changed")
+    store = brain_dir()
+    try:
+        head = _head_text(relp)
+    except NotInHead:
+        head = None
+    except GitReadError as e:
+        die(f"cannot read {relp} as HEAD records it ({e}): nothing changed")
+    editor = _editor()
+    first = True
+    while True:
+        before = path.read_bytes()
+        r = _run([*editor, str(path)], inherit=True)
+        if r.state != "ok":
+            die(f"the editor ({editor[0]}) did not finish ({r.detail}): nothing committed")
+        if first and path.read_bytes() == before:
+            print(f"{relp}: no changes")
+            return 0
+        first = False
+        gen_pre = _gen_snapshot()
+        ours = False                # staged by this edit: only then is there anything to unstage
+        try:
+            _write_preconditions()
+            ours = True
+            _captured(lambda: _git_add([relp]))
+            info = _commit_staged([relp])
+        except Refused as ref:
+            if ours:
+                _rollback({}, gen_pre, [], [relp], keep_working=True)
+            print(f"brain: {ref.message}", file=sys.stderr)
+            if ref.remedy:
+                print(f"  {ref.remedy}", file=sys.stderr)
+            answer = _ask("[e]dit again, [k]eep uncommitted, [r]estore from HEAD? ", "ekr", "k")
+            if answer == "e":
+                continue
+            if answer == "r":
+                if head is None:
+                    print(f"{relp} is not in HEAD: nothing to restore; it stays as it is",
+                          file=sys.stderr)
+                else:
+                    path.write_text(head, encoding="utf-8")
+                    print(f"{relp}: restored from HEAD", file=sys.stderr)
+            return 1
+        push = _push_reported()
+        print(f"{relp}: committed {info['id'][:8]}  {info['message']}")
+        if push["state"] == "failed":
+            print(f"brain: not pushed — {push['detail']} (the commit stands)", file=sys.stderr)
+        return 0
+
 
 
 def _installed() -> bool:
@@ -12741,7 +13892,7 @@ def _real_store_guard(args) -> None:
             f"mean, or BRAIN_ALLOW_REAL_STORE=1 for the real one")
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="brain", description=__doc__.splitlines()[0])
     p.add_argument("--store", metavar="PATH",
                    help="the store for this run (before the verb), as BRAIN_DIR sets it; "
@@ -12883,15 +14034,45 @@ def main() -> int:
     d.add_argument("page")
     d.set_defaults(func=cmd_done)
 
+    tk = sub.add_parser("tick", help="tick a dated milestone or a meeting topic by its id")
+    tk.add_argument("id", help="<page>#m-<date>-<hash> (a milestone) or "
+                               "<meeting page>#<date>#<hash> (a topic), as day, page and "
+                               "meet --prep give them")
+    tk.set_defaults(func=cmd_tick)
+
     nm = sub.add_parser("normalize", help="repair-on-drift in place")
     nm.add_argument("paths", nargs="*")
     nm.set_defaults(func=cmd_normalize)
 
-    cp = sub.add_parser("capture", help="append to raw/inbox.md (or '-' from stdin)")
-    cp.add_argument("text", help="the capture, or '-' to read stdin")
+    cp = sub.add_parser("capture", help="append to raw/inbox.md (or '-' from stdin); "
+                                        "--commit commits only that line, --drop removes one")
+    cp.add_argument("text", nargs="?", help="the capture, or '-' to read stdin")
+    cp.add_argument("--text", dest="text_opt", metavar="TEXT",
+                    help="the capture as an option (for a caller that cannot use stdin)")
     cp.add_argument("--title", metavar="SLUG",
                     help="write raw/YYYY-MM-DD-SLUG.md instead of an inbox line")
+    cp.add_argument("--about", metavar="REF",
+                    help="file the line as `re: [[<page>]] — <text>`")
+    cp.add_argument("--commit", action="store_true",
+                    help="commit the capture alone (other sessions' uncommitted lines stay "
+                         "uncommitted), with a generated message")
+    cp.add_argument("--drop", metavar="ID",
+                    help="remove the committed inbox entry ID (as `brain inbox --json` gives it) "
+                         "and commit that alone")
+    cp.add_argument("--json", action="store_true",
+                    help="with --commit or --drop: the result as brain.write/1")
     cp.set_defaults(func=cmd_capture)
+
+    do = sub.add_parser("do", help="a write and its commit as one step: set, unset, done, "
+                                   "tick, meet (--json: brain.write/1)")
+    do.add_argument("--json", action="store_true", help="print brain.write/1")
+    do.add_argument("argv", nargs=argparse.REMAINDER,
+                    help="the verb and its arguments, as on the command line")
+    do.set_defaults(func=cmd_do)
+
+    ed = sub.add_parser("edit", help="edit a page in your editor, then gate and commit it")
+    ed.add_argument("ref")
+    ed.set_defaults(func=cmd_edit)
 
     lg = sub.add_parser("log", help="prepend a dated activity entry (date from the clock)")
     lg.add_argument("message", nargs="?")
@@ -12991,7 +14172,10 @@ def main() -> int:
                                      "page (open topics carried, promises listed)")
     mt.add_argument("ref", nargs="?", help="a series ID, or the person a 1:1 series is with")
     mt.add_argument("--date", metavar="YYYY-MM-DD|today",
-                    help="the meeting's date (default: today)")
+                    help="the meeting's date (default: today; with --topic, the next meeting)")
+    mt.add_argument("--topic", metavar="TEXT",
+                    help="add a topic to the series' next meeting (the earliest planned page, "
+                         "else the date its cadence gives; created when it does not exist)")
     mode = mt.add_mutually_exclusive_group()
     mode.add_argument("--prep", action="store_true",
                       help="read only: last and next, open topics, promises, last decisions")
@@ -13149,7 +14333,11 @@ def main() -> int:
                     help=f"how long until the agent asks again (default {SNOOZE_DAYS})")
     sn.set_defaults(func=cmd_snooze)
 
-    args = p.parse_args()
+    return p
+
+
+def main() -> int:
+    args = _build_parser().parse_args()
     _apply_store_flag(args.store)
     _clock()  # validate the test clock and announce an override once, up front
     _real_store_guard(args)

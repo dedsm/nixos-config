@@ -118,7 +118,116 @@
         ],
         "stem": "o1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/o1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": "agree scope"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": "2026-12-05"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": true
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": "focus"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     },
     {
@@ -191,7 +300,116 @@
         ],
         "stem": "s1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/s1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": "2026-12-11"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": true
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     },
     {
@@ -258,7 +476,116 @@
         ],
         "stem": "q1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/q1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": true
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     }
   ],
@@ -290,7 +617,116 @@
         ],
         "stem": "o1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/o1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": "agree scope"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": "2026-12-05"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": "focus"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     ],
     "owed": [
@@ -391,7 +827,116 @@
         ],
         "stem": "s1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/s1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": "2026-12-11"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     ],
     "meetings": [],
@@ -422,7 +967,116 @@
         ],
         "stem": "o1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/o1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": "agree scope"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/o1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": "focus"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       },
       {
         "type": "page",
@@ -448,7 +1102,116 @@
         ],
         "stem": "q1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/q1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       },
       {
         "type": "page",
@@ -474,7 +1237,116 @@
         ],
         "stem": "s1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/s1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/s1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     ],
     "quiet": [
@@ -503,7 +1375,116 @@
         ],
         "stem": "q1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/q1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/q1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       },
       {
         "type": "page",
@@ -529,7 +1510,116 @@
         ],
         "stem": "q1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "goals/q1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "goals/q1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "goals/q1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "goals/q1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "goals/q1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     ],
     "waiting": [
@@ -594,7 +1684,116 @@
         ],
         "stem": "w1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/w1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/w1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "blocked"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/w1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/w1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/w1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     ],
     "horizon": [
@@ -623,7 +1822,116 @@
         "flags": [],
         "stem": "y1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "goals/y1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "goals/y1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "goals/y1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "goals/y1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": "2027-06-30"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "goals/y1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     ],
     "unscheduled": [
@@ -651,7 +1959,116 @@
         ],
         "stem": "u1",
         "series": null,
-        "actions": []
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/u1.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/u1.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "planned"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/u1.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/u1.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/u1.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     ]
   },

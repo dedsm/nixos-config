@@ -30,7 +30,11 @@ def whole_manual() -> str:
 # manual changes only with the template bump (plan v21 WP11, which empties these).
 PENDING_V21_VERBS = {"ui": "the brain space's handshake; the v21 manual (app.md) names it",
                      "pages": "the brain space's all-pages read; the v21 manual names it",
-                     "inbox": "the brain space's inbox read; the v21 manual names it"}
+                     "inbox": "the brain space's inbox read; the v21 manual names it",
+                     "do": "the brain space's write and commit in one step; the v21 manual names it",
+                     "tick": "ticks a milestone or a topic by id; the v21 manual names it",
+                     "edit": "edits a page in the editor, then gates and commits it; the v21 "
+                             "manual names it"}
 PENDING_V21_TABLES = {"ui": "brain.toml [ui]; the v21 manual describes the views",
                       "session": "local.toml's session agent; the v21 manual describes it"}
 # The shipped files that still run a command in the default store (`git -C

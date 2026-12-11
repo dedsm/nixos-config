@@ -1,0 +1,28 @@
+{
+  "schema": "brain.write/1",
+  "ok": true,
+  "verb": "set",
+  "argv": [
+    "set",
+    "project-x",
+    "status",
+    "planned"
+  ],
+  "paths": [
+    "projects/project-x.md"
+  ],
+  "regenerated": [
+    "index.md"
+  ],
+  "commit": {
+    "id": "<commit>",
+    "message": "projects: 1 file"
+  },
+  "push": {
+    "state": "skipped",
+    "detail": null
+  },
+  "refusal": null,
+  "notes": [],
+  "ids": null
+}

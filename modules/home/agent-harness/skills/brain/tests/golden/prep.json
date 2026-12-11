@@ -37,7 +37,45 @@
     "owe": 0,
     "owed": 0,
     "tasks_state": "ok",
-    "actions": []
+    "actions": [
+      {
+        "key": "start",
+        "label": "Start meeting",
+        "mnemonic": "m",
+        "argv": [
+          "meet",
+          "resources/n-0000a1.md",
+          "--date",
+          "today"
+        ],
+        "handoff": null,
+        "input": null,
+        "confirm": null,
+        "undoable": false,
+        "primary": false
+      },
+      {
+        "key": "topic",
+        "label": "Add a topic",
+        "mnemonic": "p",
+        "argv": [
+          "meet",
+          "resources/n-0000a1.md",
+          "--topic",
+          "{value}"
+        ],
+        "handoff": null,
+        "input": {
+          "name": "value",
+          "type": "text",
+          "choices": null,
+          "default": null
+        },
+        "confirm": null,
+        "undoable": false,
+        "primary": false
+      }
+    ]
   },
   "topics": [
     {
@@ -59,5 +97,43 @@
     "lines": []
   },
   "notes": [],
-  "actions": []
+  "actions": [
+    {
+      "key": "start",
+      "label": "Start meeting",
+      "mnemonic": "m",
+      "argv": [
+        "meet",
+        "resources/n-0000a1.md",
+        "--date",
+        "today"
+      ],
+      "handoff": null,
+      "input": null,
+      "confirm": null,
+      "undoable": false,
+      "primary": false
+    },
+    {
+      "key": "topic",
+      "label": "Add a topic",
+      "mnemonic": "p",
+      "argv": [
+        "meet",
+        "resources/n-0000a1.md",
+        "--topic",
+        "{value}"
+      ],
+      "handoff": null,
+      "input": {
+        "name": "value",
+        "type": "text",
+        "choices": null,
+        "default": null
+      },
+      "confirm": null,
+      "undoable": false,
+      "primary": false
+    }
+  ]
 }

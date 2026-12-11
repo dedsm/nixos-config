@@ -76,21 +76,54 @@
         "date": "2026-11-20",
         "text": "kickoff",
         "done": true,
-        "days_until": -19
+        "days_until": -19,
+        "actions": []
       },
       {
         "id": "projects/project-x.md#m-2026-12-15-8f2010a9",
         "date": "2026-12-15",
         "text": "first review",
         "done": false,
-        "days_until": 6
+        "days_until": 6,
+        "actions": [
+          {
+            "key": "tick",
+            "label": "Tick",
+            "mnemonic": "x",
+            "argv": [
+              "tick",
+              "projects/project-x.md#m-2026-12-15-8f2010a9"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       },
       {
         "id": "projects/project-x.md#m-2027-01-10-f7c91fef",
         "date": "2027-01-10",
         "text": "launch",
         "done": false,
-        "days_until": 32
+        "days_until": 32,
+        "actions": [
+          {
+            "key": "tick",
+            "label": "Tick",
+            "mnemonic": "x",
+            "argv": [
+              "tick",
+              "projects/project-x.md#m-2027-01-10-f7c91fef"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
       }
     ]
   },
@@ -133,7 +166,116 @@
       "text": "\n# Project X\n\n## Milestones\n\n- [x] 2026-11-20 — kickoff\n- [ ] 2026-12-15 — first review\n- [ ] 2027-01-10 — launch\n"
     }
   ],
-  "actions": [],
+  "actions": [
+    {
+      "key": "done",
+      "label": "Mark done",
+      "mnemonic": "d",
+      "argv": [
+        "done",
+        "projects/project-x.md"
+      ],
+      "handoff": null,
+      "input": null,
+      "confirm": null,
+      "undoable": false,
+      "primary": false
+    },
+    {
+      "key": "status",
+      "label": "Set status",
+      "mnemonic": "t",
+      "argv": [
+        "set",
+        "projects/project-x.md",
+        "status",
+        "{value}"
+      ],
+      "handoff": null,
+      "input": {
+        "name": "value",
+        "type": "enum",
+        "choices": [
+          "idea",
+          "planned",
+          "active",
+          "blocked",
+          "done",
+          "archived"
+        ],
+        "default": "active"
+      },
+      "confirm": null,
+      "undoable": false,
+      "primary": false
+    },
+    {
+      "key": "next",
+      "label": "Set next",
+      "mnemonic": "n",
+      "argv": [
+        "set",
+        "projects/project-x.md",
+        "next",
+        "{value}"
+      ],
+      "handoff": null,
+      "input": {
+        "name": "value",
+        "type": "text",
+        "choices": null,
+        "default": "draft the plan"
+      },
+      "confirm": null,
+      "undoable": false,
+      "primary": false
+    },
+    {
+      "key": "due",
+      "label": "Set due",
+      "mnemonic": "u",
+      "argv": [
+        "set",
+        "projects/project-x.md",
+        "due",
+        "{value}"
+      ],
+      "handoff": null,
+      "input": {
+        "name": "value",
+        "type": "date",
+        "choices": null,
+        "default": "2026-12-20"
+      },
+      "confirm": null,
+      "undoable": false,
+      "primary": false
+    },
+    {
+      "key": "attention",
+      "label": "Set attention",
+      "mnemonic": "f",
+      "argv": [
+        "set",
+        "projects/project-x.md",
+        "attention",
+        "{value}"
+      ],
+      "handoff": null,
+      "input": {
+        "name": "value",
+        "type": "enum",
+        "choices": [
+          "focus",
+          "tracking"
+        ],
+        "default": "focus"
+      },
+      "confirm": null,
+      "undoable": false,
+      "primary": false
+    }
+  ],
   "handoffs": [
     {
       "key": "update_page",
