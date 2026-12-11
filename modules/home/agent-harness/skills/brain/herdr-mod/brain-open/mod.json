@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Brain: open",
+  "overlay": { "kind": "dialog", "width": 420, "height": 190 },
+  "palette": [
+    { "title": "Brain: open", "command": "mod.open", "args": { "name": "brain-open" }, "words": "brain space second brain notes" }
+  ]
+}

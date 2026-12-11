@@ -1,0 +1,23 @@
+v_flex .size_full
+  div :id[Str("pl-0")]
+    text "create today: mod brain, tab \"Today\", props {\"view\":\"today\"}"
+  div :id[Str("pl-1")]
+    text "create meetings: mod brain, tab \"Meetings\", props {\"view\":\"meetings\"}"
+  div :id[Str("pl-2")]
+    text "create reviews: mod brain, tab \"Reviews\", props {\"view\":\"reviews\"}"
+  div :id[Str("pl-3")]
+    text "create people: mod brain, tab \"People\", props {\"view\":\"people\"}"
+  div :id[Str("pl-4")]
+    text "create inbox: mod brain, tab \"Inbox\", props {\"view\":\"inbox\"}"
+  div :id[Str("pl-5")]
+    text "create module:decisions: mod brain, tab \"decisions\", props {\"view\":\"module:decisions\"}"
+  div :id[Str("pl-6")]
+    text "create module:home-maintenance: mod brain, tab \"home-maintenance\", props {\"view\":\"module:home-maintenance\"}"
+  div :id[Str("pl-7")]
+    text "create module:project-board: mod brain, tab \"project-board\", props {\"view\":\"module:project-board\"}"
+  div :id[Str("pl-8")]
+    text "create module:reading-list: mod brain, tab \"reading-list\", props {\"view\":\"module:reading-list\"}"
+  div :id[Str("pl-9")]
+    text "create browse: mod brain, tab \"Browse\", props {\"view\":\"browse\"}"
+  div :id[Str("pl-10")]
+    text "close: nothing"

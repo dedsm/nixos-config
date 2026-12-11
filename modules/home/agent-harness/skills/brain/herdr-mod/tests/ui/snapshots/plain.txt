@@ -1,0 +1,51 @@
+v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_size_change(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  h_flex .px[Number(12.0)] .py[Number(8.0)] .gap[Number(10.0)] .items_center .border_b_1 .border_color[Str("<color>")]
+    div .text_size[Number(15.0)] .font_semibold .flex_none
+      text "brain · Today"
+    div .flex_1 .min_w[Number(0.0)] .truncate .text_size[Number(12.0)] .text_color[Str("<color>")]
+      text "nothing pending"
+    h_flex :id[Str("bv-refresh")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "↻ refresh (r)"
+  div :id[Str("b-plain")] .px[Number(12.0)] .py[Number(6.0)] .text_size[Number(12.0)] .text_color[Str("<color>")] .border_b_1 .border_color[Str("<color>")]
+    text "this store is not encrypted, and v20+ stores are: brain encrypt"
+  div .flex_1 .min_h[Number(0.0)] .flex .flex_col
+    div .flex .flex_row .items_start .flex_1 .min_h[Number(0.0)]
+      v_flex .flex_1 .min_w[Number(0.0)] .h_full .min_h[Number(0.0)]
+        div .p[Number(8.0)]
+          Input #2 .h[Number(28.0)] .px[Number(8.0)] .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .text_size[Number(12.0)]
+        v_flex .size_full .min_h[Number(0.0)]
+          div .px[Number(12.0)] .pt[Number(8.0)] .pb[Number(2.0)] .text_size[Number(12.0)] .text_color[Str("<color>")]
+            text "2026-12-09 · "
+          div .flex_1 .min_h[Number(0.0)] .relative
+            v_flex :id[Str("bv-list")] .absolute .inset_0 :overflow_y_scroll[] :track_scroll[Number(1.0)]
+              div :id[Str("r-0")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Tokens"
+              div :id[Str("r-1")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "hooks 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "commit gate not installed — run brain hooks --install"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: run `brain hooks --install`"
+              div :id[Str("r-2")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "encryption 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "store is not encrypted (plain): v20 stores are — create a store with `brain init` and move the content into it ('Moving a store' in <templates>/.agents/rules/moving-a-store.md)"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: move it into a new store (the manual's 'Moving a store')"
+      v_flex .h_full .min_h[Number(0.0)] .border_l_1 .border_color[Str("<color>")] .w[Number(600.0)]
+        v_flex .size_full .min_h[Number(0.0)]
+          div .flex_1 .min_h[Number(0.0)]
+            v_flex .p[Number(20.0)] .text_color[Str("<color>")] .text_size[Number(13.0)]
+              text "Select an item (j/k, enter) to open it here."
+  h_flex .px[Number(12.0)] .py[Number(4.0)] .gap[Number(12.0)] .border_t_1 .border_color[Str("<color>")] .text_size[Number(11.0)] .text_color[Str("<color>")]
+    div .flex_none
+      text "j/k move · enter open · h back · tab focus · / filter · r refresh · 1-9 views · ? keys"
+    div .flex_1 .min_w[Number(0.0)] .truncate .text_color[Str("<color>")]
+      text "loaded 09:00:00"

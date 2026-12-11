@@ -1,0 +1,11 @@
+v_flex .size_full
+  div :id[Str("pl-0")]
+    text "create meetings: mod brain, tab \"Meetings\", props {\"view\":\"meetings\"}"
+  div :id[Str("pl-1")]
+    text "keep today"
+  div :id[Str("pl-2")]
+    text "keep inbox"
+  div :id[Str("pl-3")]
+    text "keep browse"
+  div :id[Str("pl-4")]
+    text "close: nothing"

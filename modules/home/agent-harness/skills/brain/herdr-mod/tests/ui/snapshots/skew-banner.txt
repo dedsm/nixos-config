@@ -1,0 +1,52 @@
+v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_size_change(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  h_flex .px[Number(12.0)] .py[Number(8.0)] .gap[Number(10.0)] .items_center .border_b_1 .border_color[Str("<color>")]
+    div .text_size[Number(15.0)] .font_semibold .flex_none
+      text "brain · Inbox"
+    div .flex_1 .min_w[Number(0.0)] .truncate .text_size[Number(12.0)] .text_color[Str("<color>")]
+      text ""
+    h_flex :id[Str("bv-refresh")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "↻ refresh (r)"
+  div :id[Str("b-skew-0")] .px[Number(12.0)] .py[Number(6.0)] .text_size[Number(12.0)] .text_color[Str("<color>")] .border_b_1 .border_color[Str("<color>")]
+    text "brain CLI speaks brain.day/2; this brain space understands /1 — rebuild (darwin-rebuild / nixos-rebuild switch)"
+  div .flex_1 .min_h[Number(0.0)] .flex .flex_col
+    div .flex .flex_row .items_start .flex_1 .min_h[Number(0.0)]
+      v_flex .flex_1 .min_w[Number(0.0)] .h_full .min_h[Number(0.0)]
+        div .p[Number(8.0)]
+          Input #2 .h[Number(28.0)] .px[Number(8.0)] .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .text_size[Number(12.0)]
+        v_flex .size_full .min_h[Number(0.0)]
+          div .flex_1 .min_h[Number(0.0)] .relative
+            v_flex :id[Str("bv-list")] .absolute .inset_0 :overflow_y_scroll[] :track_scroll[Number(1.0)]
+              div :id[Str("r-0")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start .bg[Str("<color>")] .opacity[Number(0.55)]
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    div .text_size[Number(12.5)] .truncate
+                      text "look into the backup schedule"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")]
+                      text "2026-12-01 09:30 · not committed"
+              div :id[Str("r-1")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start .opacity[Number(1.0)]
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    div .text_size[Number(12.5)] .truncate
+                      text "re: [[project-x]] — ask when the first review is"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")]
+                      text "2026-12-01 10:15"
+      v_flex .h_full .min_h[Number(0.0)] .border_l_1 .border_color[Str("<color>")] .w[Number(600.0)]
+        v_flex .size_full .min_h[Number(0.0)]
+          div .flex_1 .min_h[Number(0.0)]
+            v_flex .size_full .min_h[Number(0.0)] .p[Number(16.0)] .gap[Number(8.0)]
+              div .text_size[Number(17.0)] .font_semibold
+                text "2026-12-01 09:30"
+              h_flex .gap[Number(6.0)] .flex_wrap
+                div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                  text "not committed"
+              v_flex .gap[Number(8.0)]
+                div .text_size[Number(13.0)]
+                  text "look into the backup schedule"
+                div .text_size[Number(12.0)] .text_color[Str("<color>")]
+                  text "Another session's capture: not committed yet."
+              div .h[Number(1.0)] .bg[Str("<color>")]
+  h_flex .px[Number(12.0)] .py[Number(4.0)] .gap[Number(12.0)] .border_t_1 .border_color[Str("<color>")] .text_size[Number(11.0)] .text_color[Str("<color>")]
+    div .flex_none
+      text "j/k move · enter open · h back · tab focus · / filter · r refresh · 1-9 views · ? keys"
+    div .flex_1 .min_w[Number(0.0)] .truncate .text_color[Str("<color>")]
+      text "loaded 09:00:00"

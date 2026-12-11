@@ -286,10 +286,11 @@ let
         cp -R ${skillDir} src
         chmod -R u+w src
         # The docs tests (the doc names every config key; the placeholder scan)
-        # read docs/brain-skill.md, which lives outside the
-        # skill directory.
+        # read docs/brain-skill.md and docs/brain-space.md (the mod's rule
+        # scan covers it too), which live outside the skill directory.
         mkdir docs
         cp ${../../../docs/brain-skill.md} docs/brain-skill.md
+        cp ${../../../docs/brain-space.md} docs/brain-space.md
         export BRAIN_DOCS_DIR=$PWD/docs
         cd src
         python3 tests/prun.py -j "''${NIX_BUILD_CORES:-1}" --times none ${runnerArgs}

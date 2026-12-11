@@ -1,0 +1,13 @@
+# herdr-mod
+
+The brain space's herdr mods (docs/brain-space.md). `common/` is the code every mod shares, copied
+beside each mod's own files by `tools/assemble.py` (a mod cannot import another mod's files):
+
+- `brain/`: the view mod, one copy per tab; `props.view` is a view id from `brain ui --json`.
+- `brain-open/`: the "Brain: open" overlay that finds or creates the space and adds a tab a view lacks.
+- `tests/ui/run.py`: render snapshots (developer-run; needs `herdr-app`), `tests/ui/snapshots/` and
+  `scratch-space.md` (the manual run). `../tests/test_fast_mod_rules.py` is the source scan the Nix check runs.
+
+The mod renders what brain computes; read the rules at the top of `tests/test_fast_mod_rules.py`
+before adding code. Snapshots use the golden documents of `../tests/golden/`: the detail panel
+beside a list shows a golden page, not the selected row's own page.

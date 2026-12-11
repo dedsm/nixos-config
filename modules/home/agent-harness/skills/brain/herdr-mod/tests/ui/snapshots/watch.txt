@@ -1,0 +1,27 @@
+v_flex .size_full
+  div :id[Str("w-0")]
+    text "reload  /s"
+  div :id[Str("w-1")]
+    text "reload  /s/projects/a.md"
+  div :id[Str("w-2")]
+    text "reload  /s/raw/inbox.md"
+  div :id[Str("w-3")]
+    text "reload  /s/modules/x.toml"
+  div :id[Str("w-4")]
+    text "reload  /s/.git/HEAD"
+  div :id[Str("w-5")]
+    text "reload  /s/.git/refs/heads/main"
+  div :id[Str("w-6")]
+    text "reload  /s/.git/logs/HEAD"
+  div :id[Str("w-7")]
+    text "reload  /s/.git/packed-refs"
+  div :id[Str("w-8")]
+    text "ignore  /s/.git/index"
+  div :id[Str("w-9")]
+    text "ignore  /s/.git/brain/activity-v2.json"
+  div :id[Str("w-10")]
+    text "ignore  /s/.git/objects/ab/cd"
+  div :id[Str("w-11")]
+    text "ignore  /s/tmp"
+  div :id[Str("w-12")]
+    text "ignore  /s/tmp/scratch.md"

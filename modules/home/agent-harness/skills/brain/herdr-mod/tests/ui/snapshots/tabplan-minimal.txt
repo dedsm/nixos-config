@@ -1,0 +1,9 @@
+v_flex .size_full
+  div :id[Str("pl-0")]
+    text "create today: mod brain, tab \"Today\", props {\"view\":\"today\"}"
+  div :id[Str("pl-1")]
+    text "create inbox: mod brain, tab \"Inbox\", props {\"view\":\"inbox\"}"
+  div :id[Str("pl-2")]
+    text "create browse: mod brain, tab \"Browse\", props {\"view\":\"browse\"}"
+  div :id[Str("pl-3")]
+    text "close: nothing"

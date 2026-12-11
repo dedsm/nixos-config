@@ -1,0 +1,119 @@
+v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_size_change(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  h_flex .px[Number(12.0)] .py[Number(8.0)] .gap[Number(10.0)] .items_center .border_b_1 .border_color[Str("<color>")]
+    div .text_size[Number(15.0)] .font_semibold .flex_none
+      text "brain · Project board"
+    div .flex_1 .min_w[Number(0.0)] .truncate .text_size[Number(12.0)] .text_color[Str("<color>")]
+      text ""
+    h_flex :id[Str("bv-refresh")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "↻ refresh (r)"
+  div .flex_1 .min_h[Number(0.0)] .flex .flex_col
+    div .flex .flex_row .items_start .flex_1 .min_h[Number(0.0)]
+      v_flex .flex_1 .min_w[Number(0.0)] .h_full .min_h[Number(0.0)]
+        div .p[Number(8.0)]
+          Input #2 .h[Number(28.0)] .px[Number(8.0)] .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .text_size[Number(12.0)]
+        v_flex .size_full .min_h[Number(0.0)]
+          v_flex .px[Number(12.0)] .pt[Number(6.0)] .gap[Number(2.0)]
+          div .flex .flex_row .gap[Number(10.0)] .p[Number(10.0)] .flex_1 .min_h[Number(0.0)]
+            v_flex .w[Number(220.0)] .flex_none .h_full .min_h[Number(0.0)] .gap[Number(6.0)] .p[Number(6.0)] .rounded[Number(8.0)] .bg[Str("<color>")]
+              div .text_size[Number(12.0)] .font_semibold .text_color[Str("<color>")]
+                text "Planned"
+              div .flex_1 .min_h[Number(0.0)] .relative
+                v_flex :id[Str("bd-planned")] .absolute .inset_0 :overflow_y_scroll[]
+                  div :id[Str("bc-1")] .p[Number(8.0)] .rounded[Number(6.0)] .border_1 .cursor_pointer .text_size[Number(12.5)] .border_color[Str("<color>")] .bg[Str("<color>")] :on_click(fn)
+                    text "Project Y"
+            v_flex .w[Number(220.0)] .flex_none .h_full .min_h[Number(0.0)] .gap[Number(6.0)] .p[Number(6.0)] .rounded[Number(8.0)] .bg[Str("<color>")]
+              div .text_size[Number(12.0)] .font_semibold .text_color[Str("<color>")]
+                text "Active"
+              div .flex_1 .min_h[Number(0.0)] .relative
+                v_flex :id[Str("bd-active")] .absolute .inset_0 :overflow_y_scroll[]
+                  div :id[Str("bc-0")] .p[Number(8.0)] .rounded[Number(6.0)] .border_1 .cursor_pointer .text_size[Number(12.5)] .border_color[Str("<color>")] .bg[Str("<color>")] :on_click(fn)
+                    text "Project X"
+      v_flex .h_full .min_h[Number(0.0)] .border_l_1 .border_color[Str("<color>")] .w[Number(600.0)]
+        v_flex .size_full .min_h[Number(0.0)]
+          div .flex_1 .min_h[Number(0.0)]
+            v_flex .size_full .min_h[Number(0.0)]
+              v_flex .gap[Number(6.0)] .px[Number(16.0)] .pt[Number(12.0)] .pb[Number(10.0)] .border_b_1 .border_color[Str("<color>")] .max_h[Number(300.0)] :overflow_y_scroll[]
+                div .text_size[Number(17.0)] .font_semibold
+                  text "Project X"
+                h_flex .gap[Number(6.0)] .flex_wrap
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "project"
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "active"
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "focus"
+                v_flex .gap[Number(3.0)] :id[Str("blk-0")]
+                  h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                    div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                      text "next"
+                    div .flex_1 .min_w[Number(0.0)]
+                      div :id[Str("fact-0")]
+                        text "draft the plan"
+                  h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                    div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                      text "due"
+                    div .flex_1 .min_w[Number(0.0)]
+                      div :id[Str("fact-1")]
+                        text "2026-12-20 (in 11d)"
+                  h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                    div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                      text "milestones"
+                    div .flex_1 .min_w[Number(0.0)]
+                      div :id[Str("fact-2")]
+                        text "1 of 3 done"
+                  h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                    div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                      text "activity"
+                    div .flex_1 .min_w[Number(0.0)]
+                      div :id[Str("fact-3")]
+                        text "2026-12-01 · 8d ago (created)"
+                h_flex .gap[Number(6.0)] .text_size[Number(11.5)] .flex_wrap :id[Str("blk-1")]
+                  div :id[Str("ch-0")] .text_color[Str("<color>")] .cursor_pointer :hover(.opacity[Number(0.8)]) :on_click(fn)
+                    text "Example area"
+                  div :id[Str("chs-0")] .text_color[Str("<color>")]
+                    text "›"
+                  div :id[Str("ch-1")] .text_color[Str("<color>")] .cursor_pointer :hover(.opacity[Number(0.8)]) :on_click(fn)
+                    text "Example goal"
+                  div :id[Str("chs-1")] .text_color[Str("<color>")]
+                    text "›"
+                  div .text_color[Str("<color>")]
+                    text "Project X"
+                h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)] :id[Str("blk-2")]
+                  div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                    text "milestones 1/3"
+                  div .flex_1 .min_w[Number(0.0)]
+                    v_flex .gap[Number(2.0)]
+                      h_flex :id[Str("ms-0")] .gap[Number(8.0)] .text_size[Number(12.0)]
+                        div .w[Number(14.0)] .flex_none .text_color[Str("<color>")]
+                          text "☑"
+                        div .w[Number(78.0)] .flex_none .text_color[Str("<color>")]
+                          text "2026-11-20"
+                        div .flex_1 .min_w[Number(0.0)] .text_color[Str("<color>")]
+                          text "kickoff"
+                        div .text_size[Number(11.0)] .text_color[Str("<color>")] .flex_none
+                          text ""
+                      h_flex :id[Str("ms-1")] .gap[Number(8.0)] .text_size[Number(12.0)]
+                        div .w[Number(14.0)] .flex_none .text_color[Str("<color>")]
+                          text "☐"
+                        div .w[Number(78.0)] .flex_none .text_color[Str("<color>")]
+                          text "2026-12-15"
+                        div .flex_1 .min_w[Number(0.0)] .text_color[Str("<color>")]
+                          text "first review"
+                        div .text_size[Number(11.0)] .text_color[Str("<color>")] .flex_none
+                          text "in 6d"
+                      h_flex :id[Str("ms-2")] .gap[Number(8.0)] .text_size[Number(12.0)]
+                        div .w[Number(14.0)] .flex_none .text_color[Str("<color>")]
+                          text "☐"
+                        div .w[Number(78.0)] .flex_none .text_color[Str("<color>")]
+                          text "2027-01-10"
+                        div .flex_1 .min_w[Number(0.0)] .text_color[Str("<color>")]
+                          text "launch"
+                        div .text_size[Number(11.0)] .text_color[Str("<color>")] .flex_none
+                          text "in 32d"
+              div .flex_1 .min_h[Number(0.0)] .px[Number(18.0)] .py[Number(10.0)] .text_size[Number(13.0)]
+                TextView markdown "pg-project-x" "\n# Project X\n\n## Milestones\n\n- [x] 2026-11-20 — kickoff\n- [ ] 2026-12-15 — first review\n- [ ] 2027-01-10 — launch\n" .size_full :scrollable[Bool(true)] :selectable[Bool(true)] :on_link_click(fn)
+  h_flex .px[Number(12.0)] .py[Number(4.0)] .gap[Number(12.0)] .border_t_1 .border_color[Str("<color>")] .text_size[Number(11.0)] .text_color[Str("<color>")]
+    div .flex_none
+      text "j/k move · enter open · h back · tab focus · / filter · r refresh · 1-9 views · ? keys"
+    div .flex_1 .min_w[Number(0.0)] .truncate .text_color[Str("<color>")]
+      text "loaded 09:00:00"

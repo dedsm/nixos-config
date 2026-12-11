@@ -1,0 +1,23 @@
+v_flex .size_full
+  div :id[Str("pl-0")]
+    text "keep today"
+  div :id[Str("pl-1")]
+    text "keep meetings"
+  div :id[Str("pl-2")]
+    text "keep people"
+  div :id[Str("pl-3")]
+    text "keep inbox"
+  div :id[Str("pl-4")]
+    text "keep module:decisions"
+  div :id[Str("pl-5")]
+    text "keep module:home-maintenance"
+  div :id[Str("pl-6")]
+    text "keep module:project-board"
+  div :id[Str("pl-7")]
+    text "keep module:reading-list"
+  div :id[Str("pl-8")]
+    text "keep browse"
+  div :id[Str("pl-9")]
+    text "offer to close reviews"
+  div :id[Str("pl-10")]
+    text "close: nothing"

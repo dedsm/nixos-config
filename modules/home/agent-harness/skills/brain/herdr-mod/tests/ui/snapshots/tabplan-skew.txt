@@ -1,0 +1,3 @@
+v_flex .size_full
+  div :id[Str("pl-0")]
+    text "close: nothing"

@@ -1,0 +1,7 @@
+// Written by tools/assemble.py from config.js.in: how this copy of the mod reaches brain.
+// BRAIN is the CLI's argv prefix (the installed `brain`, or a python and a checkout's brain.py);
+// STORE is null for the CLI's own store, or an absolute path (a development copy on a scratch store);
+// NVIM is the editor the edit tabs run.
+export const BRAIN = @BRAIN@;
+export const STORE = @STORE@;
+export const NVIM = @NVIM@;

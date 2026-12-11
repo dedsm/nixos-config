@@ -1,0 +1,598 @@
+{
+  "schema": "brain.day/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20
+  },
+  "config": {
+    "ok": true,
+    "errors": []
+  },
+  "sources": {
+    "dstask": {
+      "state": "ok",
+      "detail": null
+    },
+    "git": {
+      "state": "off",
+      "detail": "not a git repository"
+    },
+    "clock": {
+      "state": "degraded",
+      "kind": "activity",
+      "detail": "not a git repository"
+    },
+    "encryption": {
+      "state": "off",
+      "detail": "not a git repository"
+    },
+    "remote": {
+      "state": "off",
+      "detail": null,
+      "fetched_at": null,
+      "behind": null,
+      "ahead": null
+    }
+  },
+  "limits": [],
+  "summary": {
+    "overdue": 0,
+    "owed": 0,
+    "owed_alert": 0,
+    "due_lead": 0,
+    "due_soon": 2,
+    "meetings_today": 0,
+    "quiet": 0,
+    "waiting": 0,
+    "blocked": 0,
+    "unscheduled": 0,
+    "sensitive": 0,
+    "over_limits": [],
+    "first_pick": "projects/project-x.md",
+    "more": {
+      "overdue": 0,
+      "owed_alert": 0,
+      "due_lead": 0,
+      "meeting_today": 0,
+      "focus": 0,
+      "owed": 0,
+      "due_soon": 0,
+      "quiet": 0
+    },
+    "balance": {
+      "deep_on": [],
+      "others_quiet": 0,
+      "owed_alert": 0,
+      "line": null
+    },
+    "badge": null,
+    "line": "next: draft the plan"
+  },
+  "pick": [
+    {
+      "rank": 1,
+      "reason": "focus",
+      "item": {
+        "type": "page",
+        "id": "projects/project-x.md",
+        "path": "projects/project-x.md",
+        "title": "Project X",
+        "kind": "project",
+        "status": "active",
+        "attention": "focus",
+        "next": "draft the plan",
+        "people": [],
+        "date": "2026-12-20",
+        "days_until": 11,
+        "age_days": null,
+        "quiet_days": 8,
+        "quiet_threshold": 21,
+        "threshold_source": "default",
+        "next_milestone": null,
+        "task": null,
+        "sensitive": false,
+        "flags": [
+          "focus"
+        ],
+        "stem": "project-x",
+        "series": null,
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/project-x.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": "draft the plan"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": true
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": "2026-12-20"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": "focus"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
+      }
+    },
+    {
+      "rank": 2,
+      "reason": "due_soon",
+      "item": {
+        "type": "milestone",
+        "id": "projects/project-x.md#m-2026-12-15-8f2010a9",
+        "path": "projects/project-x.md",
+        "title": "first review",
+        "kind": "project",
+        "status": "active",
+        "attention": "focus",
+        "next": null,
+        "people": [],
+        "date": "2026-12-15",
+        "days_until": 6,
+        "age_days": null,
+        "quiet_days": null,
+        "quiet_threshold": null,
+        "threshold_source": null,
+        "next_milestone": null,
+        "task": null,
+        "sensitive": false,
+        "flags": [
+          "in_window",
+          "focus"
+        ],
+        "stem": "project-x",
+        "series": null,
+        "actions": [
+          {
+            "key": "tick",
+            "label": "Tick",
+            "mnemonic": "x",
+            "argv": [
+              "tick",
+              "projects/project-x.md#m-2026-12-15-8f2010a9"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": true
+          }
+        ]
+      }
+    }
+  ],
+  "sections": {
+    "overdue": [],
+    "owed": [],
+    "due_soon": [
+      {
+        "type": "milestone",
+        "id": "projects/project-x.md#m-2026-12-15-8f2010a9",
+        "path": "projects/project-x.md",
+        "title": "first review",
+        "kind": "project",
+        "status": "active",
+        "attention": "focus",
+        "next": null,
+        "people": [],
+        "date": "2026-12-15",
+        "days_until": 6,
+        "age_days": null,
+        "quiet_days": null,
+        "quiet_threshold": null,
+        "threshold_source": null,
+        "next_milestone": null,
+        "task": null,
+        "sensitive": false,
+        "flags": [
+          "in_window",
+          "focus"
+        ],
+        "stem": "project-x",
+        "series": null,
+        "actions": [
+          {
+            "key": "tick",
+            "label": "Tick",
+            "mnemonic": "x",
+            "argv": [
+              "tick",
+              "projects/project-x.md#m-2026-12-15-8f2010a9"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
+      },
+      {
+        "type": "page",
+        "id": "projects/project-x.md",
+        "path": "projects/project-x.md",
+        "title": "Project X",
+        "kind": "project",
+        "status": "active",
+        "attention": "focus",
+        "next": "draft the plan",
+        "people": [],
+        "date": "2026-12-20",
+        "days_until": 11,
+        "age_days": null,
+        "quiet_days": 8,
+        "quiet_threshold": 21,
+        "threshold_source": "default",
+        "next_milestone": null,
+        "task": null,
+        "sensitive": false,
+        "flags": [
+          "in_window",
+          "focus"
+        ],
+        "stem": "project-x",
+        "series": null,
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/project-x.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": "draft the plan"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": "2026-12-20"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": "focus"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
+      }
+    ],
+    "meetings": [],
+    "prepare": [],
+    "in_flight": [
+      {
+        "type": "page",
+        "id": "projects/project-x.md",
+        "path": "projects/project-x.md",
+        "title": "Project X",
+        "kind": "project",
+        "status": "active",
+        "attention": "focus",
+        "next": "draft the plan",
+        "people": [],
+        "date": null,
+        "days_until": null,
+        "age_days": null,
+        "quiet_days": 8,
+        "quiet_threshold": 21,
+        "threshold_source": "default",
+        "next_milestone": null,
+        "task": null,
+        "sensitive": false,
+        "flags": [
+          "focus"
+        ],
+        "stem": "project-x",
+        "series": null,
+        "actions": [
+          {
+            "key": "done",
+            "label": "Mark done",
+            "mnemonic": "d",
+            "argv": [
+              "done",
+              "projects/project-x.md"
+            ],
+            "handoff": null,
+            "input": null,
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "status",
+            "label": "Set status",
+            "mnemonic": "t",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "status",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "idea",
+                "planned",
+                "active",
+                "blocked",
+                "done",
+                "archived"
+              ],
+              "default": "active"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "next",
+            "label": "Set next",
+            "mnemonic": "n",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "next",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "text",
+              "choices": null,
+              "default": "draft the plan"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "due",
+            "label": "Set due",
+            "mnemonic": "u",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "due",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "date",
+              "choices": null,
+              "default": null
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          },
+          {
+            "key": "attention",
+            "label": "Set attention",
+            "mnemonic": "f",
+            "argv": [
+              "set",
+              "projects/project-x.md",
+              "attention",
+              "{value}"
+            ],
+            "handoff": null,
+            "input": {
+              "name": "value",
+              "type": "enum",
+              "choices": [
+                "focus",
+                "tracking"
+              ],
+              "default": "focus"
+            },
+            "confirm": null,
+            "undoable": false,
+            "primary": false
+          }
+        ]
+      }
+    ],
+    "quiet": [],
+    "waiting": [],
+    "blocked": [],
+    "horizon": [],
+    "unscheduled": []
+  },
+  "tokens": [
+    {
+      "key": "clock",
+      "class": "store",
+      "count": 1,
+      "detail": "activity clock degraded (not a git repository)",
+      "remedy": "run `brain activity --warm` (a shallow clone: git fetch --unshallow)"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+// The structural side of the space: finding it, its tabs and the shown copy, and adding a tab. These
+// are the only herdr calls that change what the person sees, and only the opener and the shown copy
+// make them (design v21 §2.2); what to do comes from plan.js. Ids are found by comparing spaces()
+// before and after, because run() returns null.
+import { run, spaces, panes, terminals } from "herdr";
+import { getSpace, getTabs, putTabs } from "./state.js";
+import { planTabs } from "./plan.js";
+
+export function allTabIds() {
+  const out = [];
+  for (const s of spaces()) for (const t of s.tabs) out.push(t.id);
+  return out;
+}
+
+export function liveTabIds(spaceId) {
+  const out = [];
+  for (const s of spaces()) if (s.id === spaceId) for (const t of s.tabs) out.push(t.id);
+  return out;
+}
+
+// Is the tab of this view the one shown now? Only that copy reconciles: at most one per window.
+export function isShown(viewId) {
+  const tab = getTabs()[viewId];
+  if (!tab) return false;
+  for (const s of spaces()) if (s.active) for (const t of s.tabs) if (t.id === tab && t.active) return true;
+  return false;
+}
+
+// The brain space: the id remembered in shared(), else the space holding a terminal labelled with the
+// store, else one of this name holding a brain pane. Null when there is none.
+export function findSpace(ui, name) {
+  const known = getSpace();
+  const all = spaces();
+  for (const s of all) if (s.id === known) return s.id;
+  const label = ui?.session?.label ?? "";
+  const eq = label.indexOf("=");
+  if (eq > 0) {
+    const key = label.slice(0, eq);
+    const want = label.slice(eq + 1);
+    for (const term of terminals()) {
+      if (term.labels?.[key] !== want) continue;
+      for (const p of panes()) {
+        if (p.terminal !== term.address && p.terminal !== term.id) continue;
+        for (const s of all) for (const t of s.tabs) if (t.id === p.tab) return s.id;
+      }
+    }
+  }
+  for (const s of all) {
+    if (s.name !== name) continue;
+    for (const t of s.tabs) for (const p of panes()) if (p.tab === t.id && p.mod === "brain") return s.id;
+  }
+  return null;
+}
+
+async function waitFor(find, cx) {
+  for (let n = 0; n < 40; n++) {
+    await cx.sleep(100);
+    const got = find();
+    if (got) return got;
+  }
+  return null;
+}
+
+// Adds the tab of one view (a plan.js `create` entry) last in the space, without moving anyone's
+// focus. Resolves the new tab's id, or null when it did not appear. The new tab is the one not seen
+// before that carries the name asked for, so a tab another copy adds meanwhile is not taken for it.
+export async function addTab(c, spaceId, cx) {
+  const before = new Set(allTabIds());
+  run("tab.new", { space: spaceId, mod: c.mod, props: c.props, name: c.name, focus: false });
+  return waitFor(() => {
+    for (const s of spaces()) if (s.id === spaceId) for (const t of s.tabs) if (!before.has(t.id) && t.name === c.name) return t.id;
+    return null;
+  }, cx);
+}
+
+// Adds the tab every view of `ui` lacks, one at a time. Two writers (the opener and the shown copy)
+// may run at once, so each step plans again from what exists now, skips a view that gained a tab
+// meanwhile, and records only its own tab into a fresh read of brain.tabs. Resolves the view ids it
+// added.
+export async function addMissing(ui, spaceId, cx) {
+  const added = [];
+  const tried = new Set();
+  for (;;) {
+    const next = planTabs(ui, getTabs(), liveTabIds(spaceId)).create.find((c) => !tried.has(c.id));
+    if (!next) return added;
+    tried.add(next.id);
+    const id = await addTab(next, spaceId, cx);
+    if (!id) continue;
+    const tabs = getTabs();
+    tabs[next.id] = id;
+    putTabs(tabs);
+    added.push(next.id);
+  }
+}
+
+// Makes the space: a shell tab first, because a space cannot start with a mod tab. Resolves
+// {space, shell} (ids), or null when the space did not appear.
+export async function makeSpace(name, folder, cx) {
+  const before = new Set();
+  for (const s of spaces()) before.add(s.id);
+  run("space.new", { name, folder, tab: "shell", machine: "" });
+  const space = await waitFor(() => {
+    for (const s of spaces()) if (!before.has(s.id)) return s;
+    return null;
+  }, cx);
+  return space ? { space: space.id, shell: space.tabs[0]?.id ?? null } : null;
+}
+
+export const closeTab = (id) => run("tab.close", { id, confirmed: true });
+export const selectTab = (id) => run("tab.select", { id });
+export const selectSpace = (id) => run("space.select", { id });
