@@ -222,6 +222,9 @@ in
       home.file.".claude/skills/brain/SKILL.md".source = brain.skillMd;
       home.file.".claude/skills/brain/templates".source = brain.templates;
       home.file.".local/bin/claude-brain-health.sh".source = brain.claudeHealthHook;
+      # The day mod (pane, prompt line, /day): Claude Code loads a plugin folder
+      # under ~/.claude/skills as it does the skill. See docs/brain-mod.md.
+      home.file.".claude/skills/brain-day".source = brain.claudeMod;
     })
 
     # Antigravity: a plugin rather than a loose ~/.gemini/config/skills entry, so

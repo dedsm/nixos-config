@@ -14,7 +14,7 @@ import unittest
 
 import fake_dstask
 import schemacheck
-from fixture import HERE, SKILL, T0, SandboxCase, budget, require_tools, tclock
+from fixture import HERE, SKILL, T0, TEMPLATES, SandboxCase, budget, require_tools, tclock
 from workload import DAY, fm, task
 
 GOLDEN = HERE / "golden"
@@ -236,6 +236,9 @@ class Golden(WorkloadStore):
     def compare(self, name, doc):
         path = GOLDEN / name
         text = json.dumps(self.normalise(doc), indent=2, ensure_ascii=False) + "\n"
+        # A remedy may name a manual file by its path on this machine.
+        for tdir in sorted({str(TEMPLATES.resolve()), str(TEMPLATES)}, key=len, reverse=True):
+            text = text.replace(tdir, "<templates>")
         if os.environ.get("BRAIN_UPDATE_GOLDEN") == "1":
             GOLDEN.mkdir(exist_ok=True)
             path.write_text(text, encoding="utf-8")
@@ -247,6 +250,15 @@ class Golden(WorkloadStore):
         doc = json.loads(self.ok("day", "--json").stdout)
         self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])
         self.compare("day.json", doc)
+
+    def test_day_of_a_plain_store(self):
+        """A never-encrypted store's document, which the Claude Code mod draws
+        with its `encryption` token."""
+        store = self.sb.mkstore("pl", plain=True)
+        doc = json.loads(self.ok("day", "--json", extra={"BRAIN_DIR": str(store)}).stdout)
+        self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])
+        self.assertEqual(doc["sources"]["encryption"]["state"], "plain")
+        self.compare("day-plain.json", doc)
 
     def test_health(self):
         self.rich()
