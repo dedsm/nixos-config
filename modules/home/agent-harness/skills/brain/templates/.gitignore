@@ -7,3 +7,6 @@ __pycache__/
 
 # Scratch space for agents and scripts (never knowledge, never committed)
 tmp/
+
+# Browser output the Playwright MCP writes into its working directory
+.playwright-mcp/

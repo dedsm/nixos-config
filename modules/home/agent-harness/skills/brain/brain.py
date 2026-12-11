@@ -6928,7 +6928,8 @@ _KEY_FILE_RE = re.compile(r"\.git-crypt/keys/default/0/[0-9A-Fa-f]{40}\.gpg")
 # P1 and `encrypt --status --deep` accept any member; G4 accepts only today's.
 RELEASED_FIXED = {
     ".gitattributes": frozenset({"2ddd4e18f38d018acefb33f3f5ebb00cdffbbb9b"}),     # v20
-    ".gitignore": frozenset({"bb16f8af85849c246a0b15c4fccdba1ceaeb9bd8"}),         # v20
+    ".gitignore": frozenset({"bb16f8af85849c246a0b15c4fccdba1ceaeb9bd8",          # v20
+                             "c92fb9d0862a5e9fe0a79dafd1551379b81abd4b"}),        # + .playwright-mcp/
     ".git-crypt/.gitattributes": frozenset({"665b10e8f03300617d75dd31b52dc9e2619bb26c"}),  # 0.8.0
 }
 # The git-crypt this CLI sets the filter to: BRAIN_GITCRYPT, else the path the
