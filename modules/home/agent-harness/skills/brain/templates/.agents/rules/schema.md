@@ -28,10 +28,20 @@ The YAML block itself is in `AGENTS.md`; this is what each field means and how i
   else's action or a decision, which is why it isn't a task. `next` is judgment, so it may name an
   issue key — it is the one frontmatter field the state-reading rule (`tracker-standings.md`) does not read.
 - `verified` is **when this page's claims were last checked against reality** — code read, tracker
-  reconciled, person asked. It is not `updated`, which moves on a typo fix. This is the field
-  staleness should be judged on, so a page nobody edited but that you re-checked yesterday doesn't
-  read as rotten. Mirror it in the body where you record what you checked
+  reconciled, person asked. It is not `updated`, which moves on a typo fix. It tells a reader how
+  far to trust the page and drives the `unverified` signal (live work never checked), but it
+  does not reset quiet: that is judged on activity (`review-and-lint.md`), so a stamp ritual
+  cannot hide neglect. Mirror it in the body where you record what you checked
   ("verified against the code 2026-07-26").
+- **Fields beyond the block in `AGENTS.md`**, each valid on its own shape only (a field on the
+  wrong shape is an error in the writers and the gate): `quiet_days`, `lead_days`,
+  `owed_alert_days`, `dstask_tag`, `grace_days`, `review_cycle`, `review_anchor` override a
+  setting for one page (`config.md`); `horizon` on a goal; `with`, `cadence`, `grace_days` on a
+  series and `subject` on a review or evidence page (`meetings-and-reviews.md`). A key that is
+  neither built in nor in `schema.extra_fields` warns, and **a key close to a field's name
+  (`quiet-days`, `titel`) is an error**: a misspelt field is otherwise ignored by every query.
+  `brain tag <page> +tag -tag` edits `tags`; the shape tags (`person`, `org`, `event`, `digest`,
+  `series`, `perf-review`, `evidence`) pick a page's shape, so add or remove one only knowing that.
 - **The link model — internal vs external is the load-bearing distinction:**
   - **Internal** links are `[[wikilinks]]` (Obsidian-native): a bare slug (`[[page]]`, resolved
     store-wide by filename) or a store path for a page in a subdirectory

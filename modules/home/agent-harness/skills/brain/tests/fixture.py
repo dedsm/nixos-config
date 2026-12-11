@@ -351,6 +351,23 @@ class Sandbox:
         kw.setdefault("cwd", self.root)
         return subprocess.Popen(argv, env=self.environ(extra), **kw)
 
+    def shell(self, script: str, *, cwd: str | Path | None = None, extra: dict | None = None,
+              timeout: float = 120) -> subprocess.CompletedProcess:
+        """`script` in a POSIX shell with the sandbox's environment and a `brain` on
+        PATH that runs this checkout's CLI (a shim of constant content, so the
+        platform's executable scan costs once): how a test runs the commands a
+        shipped manual gives, as written."""
+        shim_dir = self.root / "shim-bin"
+        if not shim_dir.is_dir():
+            shim_dir.mkdir()
+            shim = shim_dir / "brain"
+            shim.write_text('#!/bin/sh\nexec "$BRAIN_TEST_PYTHON" "$BRAIN_TEST_PY" "$@"\n',
+                            encoding="utf-8")
+            shim.chmod(0o755)
+        env = {"PATH": f"{shim_dir}{os.pathsep}{self.env.get('PATH', '')}",
+               "BRAIN_TEST_PYTHON": PYTHON, "BRAIN_TEST_PY": str(BRAIN_PY), **(extra or {})}
+        return self.run(["sh", "-c", script], extra=env, cwd=cwd, timeout=timeout)
+
     def brain_argv(self, *args) -> list:
         """The argv of a spawned CLI (for `popen`)."""
         return [PYTHON, *_launcher(), str(BRAIN_PY), *map(str, args)]

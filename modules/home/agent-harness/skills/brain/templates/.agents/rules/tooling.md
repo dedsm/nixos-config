@@ -1,16 +1,17 @@
 ---
 trigger: model_decision
-description: "How the brain CLI behaves: the writers, dates from the clock, review, capture, reindex, the pre-commit gate and what it rejects, auto-push, and brain health's flags and remedies. Read when a command's behaviour, a gate rejection or a health flag needs explaining."
+description: "How the brain CLI behaves: the writers, dates from the clock, review, capture, reindex, the four git hooks and what the gate rejects, auto-push, health and its tokens, notifications, activity, config and day, and every verb's guarantees. Read when a command's behaviour, a gate rejection or a health flag needs explaining."
 ---
 
 # The `brain` CLI — how it behaves
 
 The command list is in `AGENTS.md`; this is what the commands guarantee.
 
-- **Writers** (`new`/`set`/`unset`/`done`) are the reason frontmatter stays clean: they only ever
-  emit legal enum values and ISO dates, and stamp `updated`/`started`/`finished` for you. Reach for
-  them instead of typing YAML — including `unset` to drop an optional field (it refuses required
-  ones), rather than hand-deleting a line.
+- **Writers** (`new`/`set`/`unset`/`tag`/`done`) are the reason frontmatter stays clean: they
+  only ever emit legal enum values and ISO dates, and stamp `updated`/`started`/`finished` for
+  you. Reach for them instead of typing YAML — including `unset` to drop an optional field (it
+  refuses required ones), rather than hand-deleting a line. `meet`, `evidence` and `perf` write
+  the 1:1 and review shapes (`meetings-and-reviews.md`).
 - **Dates come from the clock, never from the corpus.** The writers and `brain log` date
   everything from the system clock; `brain today` is the authoritative "now". **Never read a date
   out of `log.md`, git history, or a page and treat it as today** — those are recorded facts, not
@@ -28,46 +29,49 @@ The command list is in `AGENTS.md`; this is what the commands guarantee.
   projection of the pages. You rarely call it by hand: the pre-commit hook regenerates and stages
   them on every commit, from the *staged* tree (`reindex --staged`). Run it explicitly only to preview the catalog, or use
   `brain reindex --check` (exits non-zero if stale) as a drift detector.
-- **The gate**: a `pre-commit` hook in `~/brain/.git/hooks` regenerates `index.md` and the
-  directories' generated columns **from what is staged**, stages them, then runs
-  `brain check --staged` against the staged versions — so a commit with a malformed page is
-  **rejected**, and the catalog is always fresh, for LLM edits, hand edits, and Obsidian edits
-  alike. Building from the staged tree is what keeps another session's unsaved pages out of your
-  commit's catalog; a working copy of a generated file is updated only where it had no unstaged
-  edits. Run `brain check` yourself before committing for fast feedback.
-  `check` reports enum / required-field / date-format problems **and broken/ambiguous internal
-  links** (a whole-store link pass — a staged deletion can break another file's inbound links;
-  under `--staged` links resolve against the *git index*, so an untracked draft can't satisfy
-  one) as **errors** (blocking), and softer issues (done without `finished`, relative markdown
-  paths, etc.) as **warnings** (non-blocking). Two consequences: **create a page before linking
-  it** (`brain new`, then link), and **stage a new page together with the pages that link it**.
-  It also rejects a **state reading** (a status word beside an issue key, a PR ledger, an issue
-  tally) — but under `--staged`, only on the lines the commit **adds**, so an existing page's
-  backlog never blocks unrelated work; the whole store is a `--strict` warning instead. See
-  `tracker-standings.md` for the rule, its five exempt
-  sections, its blind spot and the `<!-- state-ok -->` escape.
-  Link errors **always** block, including in the rebuild→sync window: every store is link-clean, so
-  the deferral that once softened them there is gone. Deferrals now cover exactly what a pending
-  migration is *about* — a `kind` the schema no longer knows (v12), and `progress` plus the state
-  readings (v14) — each demoting to a warning until the store is stamped, because otherwise
-  `brain sync`'s own mechanical commit could not pass its own gate.
-- **Auto-push**: a `post-commit` hook pushes the store to its remote when one is configured, so a
-  commit is also a backup and multi-machine sync — no reliance on remembering `git push`. If the
-  push is rejected because the remote moved (another machine pushed first), the hook **reconciles
-  automatically**: `pull --rebase`, then push again. Only real conflicts stop it — the rebase is
-  aborted (the store stays exactly as committed) and it prints a hint to reconcile by hand with
-  `git -C ~/brain pull --rebase`. It **never force-pushes**, and an unreachable remote is non-fatal
-  (the commit stands; `health` will report unpushed commits). It also never stashes or rebases
-  over **uncommitted changes**, which are usually another session's work in progress: then it
-  leaves the commit unpushed and says so, and a later commit from a clean tree pushes it. **Both hooks are Nix-managed** — the
-  nixos-config activation installs them on every rebuild; the CLI has no install verb (so they
-  can't drift).
-- **Ambient vitals — `brain health`**: every detector above is pull-only; `health` compresses them
-  (version drift, overdue, stalled/orphaned goals, gone-quiet, never-verified, aged inbox, quiet
-  or oversized log, broken links, `now.md` rot, ahead/behind the remote) into **one line**,
-  printing nothing and exiting 0 when all is well.
-  It is surfaced without anyone asking: each agent harness's SessionStart hook injects the line into new
-  sessions, and a weekly timer raises a desktop notification — covering the weeks when no session
-  happens at all. React
-  to it: oversized log → `brain rotate-log` and commit (mechanical, no approval needed); behind the
-  remote → `git -C ~/brain pull --rebase` **before** writing anything; the rest → the REVIEW pass.
+- **The gate** is four git hooks, shims that `brain hooks --install` writes (the rebuild runs it
+  on every switch; `brain hooks --check` says whether git will run them; the logic is in the
+  CLI, as `brain hook <name>`). **pre-commit** regenerates `index.md` and the generated columns
+  **from what is staged**, stages them, then runs `brain check --staged` on the staged
+  versions, so a malformed page is **rejected** whoever wrote it, and another session's unsaved
+  pages stay out of your catalog. **commit-msg** accepts only a generated message. **pre-push**
+  refuses to push anything that is not ciphertext or has a free-text message. **post-commit**
+  pushes. `brain commit` and `brain sync` refuse when the hooks are not installed. Run
+  `brain check` first for fast feedback.
+  `check` reports enum, required-field and date problems, **broken or ambiguous internal links**
+  (a whole-store pass; under `--staged` links resolve against the *git index*, so an untracked
+  draft cannot satisfy one) and the state readings below as **errors**, and softer issues
+  (done without `finished`, relative markdown paths) as **warnings**. So **create a page
+  before linking it**, and **stage a new page together with the pages that link it**. It rejects
+  a **state reading** (a status word beside an issue key, a PR ledger, an issue tally) only on
+  the lines a commit **adds**; the whole store is a `--strict` warning (`tracker-standings.md`).
+  It also refuses a misspelt field, a `brain.toml` error, a parent cycle, a malformed dated
+  milestone, a staged plaintext file, a conflict marker and the sensitive-page rules
+  (`meetings-and-reviews.md`, `encryption.md`). Deferrals while the store is behind the CLI cover
+  only what a pending migration is about (a retired `kind`, `progress`, state readings).
+- **Auto-push**: the post-commit hook pushes when a remote exists. If the remote moved it
+  **reconciles**: `pull --rebase`, push again. It never force-pushes, and an unreachable remote
+  is non-fatal (`health` reports unpushed commits). It never rebases over **uncommitted
+  changes**, which are usually another session's work: the commit stays unpushed, and a later
+  commit from a clean tree pushes it. A refusal by the pre-push check is printed and stops it.
+  When two machines changed the same file the rebase is aborted, the commit stands and it says
+  so: follow "Two machines changed the same file" in `encryption.md`.
+- **`config`, `day`, `health`, `review`, `activity`, `notify`**: `brain config` shows every
+  threshold and where it came from (`config.md`); `brain day` is the pick list and `brain health`
+  the tokens (`daily.md`); `brain activity` lists each page's last activity (`--warm` builds
+  the cache, which the post-commit hook and `sync` do for you); `brain notify` decides whether a
+  notification is due, from `[notify]` in `brain.toml` (a machine's `local.toml` overrides it);
+  `brain q --due-within N` lists what is dated in the next N days. The tags that make a task
+  owed or waiting are the keys `tasks.owed_tag` and `tasks.waiting_tag`; name the keys, not
+  their values.
+- **`init`, `clone`, `encrypt`, `hooks`, `version`, `sync`**: `brain init` makes an encrypted
+  store (no commit), `brain clone` copies one and installs its hooks, `brain encrypt` unlocks,
+  locks, re-points the filter and reports the state (`encryption.md`), `brain version` compares
+  the CLI and the store, `brain sync` refreshes the manual and scaffold and stamps (refused in a
+  locked or plain store).
+- **Ambient vitals — `brain health`**: the detectors compress into tokens, one line each with
+  its remedy, silent with exit 0 when all is well. Each harness's SessionStart hook injects them,
+  and a timer raises a notification when no session happens. React: oversized log →
+  `brain rotate-log` and commit (mechanical, no approval needed); behind the remote →
+  `git -C ~/brain pull --rebase` **before** writing anything; a store token → its remedy;
+  the rest → the REVIEW pass.

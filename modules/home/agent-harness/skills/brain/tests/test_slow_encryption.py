@@ -744,7 +744,7 @@ class UnlockedClone(StoreCase):
     @budget(6, "a clone unlocked from a key file (each file decrypted, its index entry refreshed), then a commit on each machine; the second rebases over the first and pushes")
     def test_a_commit_after_the_remote_moved_is_rebased_and_pushed(self):
         # different files, neither in a generated one (a new page would change
-        # index.md on both machines: a conflict, ConflictProcedure's case)
+        # index.md on both machines: a conflict, test_slow_procedures' case)
         for store, name in ((self.store, "PERSONAL.md"), (self.clone, "README.md")):
             f = store / name
             f.write_text(f.read_text(encoding="utf-8") + "\nan edit\n", encoding="utf-8")
@@ -758,24 +758,10 @@ class UnlockedClone(StoreCase):
 
 
 class ConflictProcedure(StoreCase):
-    """The manual's "Two machines changed the same file", run as a script:
-    `log.md` merged with `--union` (no line lost), a page both machines added
-    merged against an empty base, `commit -C REBASE_HEAD` through the gate,
-    `rebase --continue`, push. Bad resolutions are refused by G7, G2 and G6."""
-
-    def lines_lost(self, merge, result: str) -> list:
-        """The manual's lost-lines check: each side's added lines (against the
-        base) that the result lacks."""
-        res = set(result.splitlines())
-        lost = []
-        for side in ("2", "3"):
-            d = self.sb.run([self.git_bin, "diff", "--no-index", "-U0", merge / "1",
-                             merge / side]).stdout
-            for ln in d.splitlines():
-                if ln.startswith("+") and not ln.startswith("+++") and ln != "+":
-                    if ln[1:] not in res:
-                        lost.append(ln[1:])
-        return lost
+    """Two resolutions of a stopped rebase that the gate refuses although the
+    file is right: `log.md` staged in plaintext (G2) and git's own message with
+    its `# Conflicts:` lines (G6). The manual's procedure itself, run from the
+    shipped blocks, is test_slow_procedures.TwoMachines."""
 
     def sides(self, path: str, merge) -> None:
         merge.mkdir(parents=True, exist_ok=True)
@@ -783,9 +769,9 @@ class ConflictProcedure(StoreCase):
             r = self.git("cat-file", "--filters", f":{n}:{path}", check=False)
             (merge / n).write_text(r.stdout if r.returncode == 0 else "", encoding="utf-8")
 
-    @budget(12, "a commit on each machine, a clone and unlock, a stopped rebase, three refused "
-                "resolutions and the accepted one, then the push (about 1 s a commit)")
-    def test_the_manuals_procedure(self):
+    @budget(12, "a commit on each machine, a clone and unlock, a stopped rebase and two "
+                "refused resolutions (about 1 s a commit)")
+    def test_a_plaintext_stage_and_gits_own_message_are_refused(self):
         remote = self.sb.empty_repo(self.sb.root / "remote.git", bare=True)
         self.git("remote", "add", "origin", str(remote))
         self.git("push", "-q", "-u", "origin", "main")
@@ -797,42 +783,19 @@ class ConflictProcedure(StoreCase):
         self.ok("commit", "--log", "entry from the second machine", "projects/shared.md",
                 store=c2)
         self.put("projects/shared.md", page("Shared", "from the first machine\n"))
-        r = self.ok("commit", "--log", "entry from the first machine", "projects/shared.md")
-        self.assertIn("brain: not pushed — log.md, projects/shared.md changed here and on the "
-                      "remote", r.stderr)
-        self.assertEqual(self.git("status", "--porcelain").stdout, "")
-        mine = self.git("log", "-1", "--format=%s%n%ad").stdout
-
+        self.ok("commit", "--log", "entry from the first machine", "projects/shared.md")
         self.git("pull", "-q", "--rebase", "origin", "main", check=False)
         self.assertEqual(self.git("diff", "--name-only", "--diff-filter=U").stdout.split(),
                          ["log.md", "projects/shared.md"])
-        merge = self.store / "tmp" / "merge"
-        # the page both machines added: no base, so merge against an empty file
-        self.sides("projects/shared.md", merge)
-        self.assertEqual((merge / "1").read_text(encoding="utf-8"), "")
-        r = self.sb.run([self.git_bin, "merge-file", "-p", merge / "2", merge / "1",
-                         merge / "3"])
-        self.assertGreater(r.returncode, 0)              # a conflict to resolve by hand
         self.put("projects/shared.md", page("Shared", "from the first machine\n"
                                                       "from the second machine\n"))
         self.git("add", "projects/shared.md")
-        # log.md: markers left in (no --union) are refused by G7
+        merge = self.store / "tmp" / "merge"
         self.sides("log.md", merge)
-        r = self.sb.run([self.git_bin, "merge-file", "-p", merge / "2", merge / "1",
-                         merge / "3"])
-        (self.store / "log.md").write_text(r.stdout, encoding="utf-8")
-        self.git("add", "log.md")
-        r = self.git("commit", "-q", "-C", "REBASE_HEAD", check=False)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("log.md: unresolved conflict markers", r.stderr)
-        # the union, staged past the filter, is refused by G2
         union = self.sb.run([self.git_bin, "merge-file", "--union", "-p", merge / "2",
                              merge / "1", merge / "3"]).stdout
-        self.assertEqual(self.lines_lost(merge, union), [])
-        self.assertEqual(self.lines_lost(merge, union.replace(
-            "entry from the second machine", "")), ["- 2026-12-09 — entry from the second "
-                                                    "machine"])
         (self.store / "log.md").write_text(union, encoding="utf-8")
+        # the union, staged past the filter, is refused by G2
         self.git("-c", "filter.git-crypt.clean=cat", "-c", "filter.git-crypt.required=false",
                  "add", "log.md")
         r = self.git("commit", "-q", "-C", "REBASE_HEAD", check=False)
@@ -841,17 +804,6 @@ class ConflictProcedure(StoreCase):
         # staged properly, git's own message (its `# Conflicts:` lines) is refused by G6
         self.git("add", "log.md")
         self.assertG6Refused(self.git("commit", "--no-edit", check=False))
-        # the procedure: the generated message and author date kept
-        self.git("commit", "-q", "-C", "REBASE_HEAD")
-        self.assertEqual(self.git("log", "-1", "--format=%s%n%ad").stdout, mine)
-        r = self.git("rebase", "--continue", extra={"GIT_EDITOR": "true"}, check=False)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        log = (self.store / "log.md").read_text(encoding="utf-8")
-        self.assertIn("entry from the second machine", log)
-        self.assertIn("entry from the first machine", log)
-        self.assertTrue(self.blob("HEAD:log.md").startswith(HEADER))
-        r = self.git("push", "-q", "origin", "main", check=False)
-        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":

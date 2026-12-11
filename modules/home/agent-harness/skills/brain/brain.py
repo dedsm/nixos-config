@@ -104,7 +104,7 @@ from typing import NamedTuple
 # Nix skill only. See the governance note there.
 # --------------------------------------------------------------------------
 
-TEMPLATE_VERSION = 19     # bump with templates/AGENTS.md; `.brain-version` mirrors it
+TEMPLATE_VERSION = 20     # bump with templates/AGENTS.md; `.brain-version` mirrors it
 VERSION_FILE = ".brain-version"
 
 # `goal` is the quarterly outcomes layer: 3-5 live at a time, due = quarter
@@ -7109,7 +7109,7 @@ def _crypt_state(hooks: bool = True) -> CryptState:
 
 def _plain_remedy() -> str:
     tpl = template_dir()
-    where = (f"{tpl.resolve() if tpl else '<brain skill templates>'}/.agents/rules/encryption.md")
+    where = (f"{tpl.resolve() if tpl else '<brain skill templates>'}/.agents/rules/moving-a-store.md")
     return (f"create one with `brain init` and move the content into it ('Moving a store' in "
             f"{where})")
 
@@ -11109,8 +11109,8 @@ def cmd_snooze(args) -> int:
 _TEMPLATE_DIR = "@brainTemplateDir@"  # substituted with the Nix store path at build
 
 # The operating manual: AGENTS.md is the always-loaded core every harness
-# reads; CLAUDE.md is a one-line `@AGENTS.md` import, because Claude Code reads
-# only CLAUDE.md. Since v18 the rest of the manual is topic files in
+# reads; CLAUDE.md imports it (`@AGENTS.md`, then the owner's `@PERSONAL.md`),
+# because Claude Code reads only CLAUDE.md. Since v18 the rest of the manual is topic files in
 # .agents/rules/ (Antigravity's rules convention: `trigger: model_decision`,
 # loaded when the description matches; other harnesses follow the core's index).
 # That directory is canonical as a whole: sync replaces what differs, adds
@@ -11339,7 +11339,11 @@ def cmd_sync(args) -> int:
         tracked = _tracked_files()
     except StagedTreeError as e:
         die(f"cannot read the git index: {e}")
-    changed += _normalize_paths([store / x for x in tracked])
+    # The files sync itself just created are normalized too (their scaffold
+    # dates become the clock's), so a second sync finds nothing to do.
+    created = [store / relp for action, relp in plan
+               if action == "create" and relp not in tracked]
+    changed += _normalize_paths([store / x for x in tracked] + created)
     changed += _fill_gitkeeps([store / x for x in tracked if x.endswith(".gitkeep")])
     # Untrack anything the (possibly just-created) .gitignore now covers.
     ignored = _nul_names(git("ls-files", "-ci", "-z", "--exclude-standard").stdout)

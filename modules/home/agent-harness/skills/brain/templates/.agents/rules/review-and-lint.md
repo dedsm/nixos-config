@@ -10,9 +10,15 @@ description: "The recurring REVIEW pass and the LINT/REORG pass: working review'
 Read-only detection, then judgment. Nothing here is automatic: `brain review` finds, you decide.
 
 1. **`brain review`** (or `--since 7` for the weekly cut). Then work the signals:
-   - **Gone quiet / never verified** → for each, ask *is this still true?* Re-check the claims,
-     update the body, and **`brain set <page> verified today`**. If it's genuinely dormant, say so
-     — change `status`, or `attention: tracking`, rather than leaving it looking live.
+   - **Gone quiet / never verified** → *quiet* means no **activity** for longer than the page's
+     threshold (`brain config --page <ref>` shows both, with the evidence). Activity is a change
+     to the body outside generated regions or to `status`, or a log line naming the page. **A
+     stamp is none**: `verified`, `updated`, `next`, `due`, `attention`, `summary` and `tags`
+     edits, a link rewritten by `brain mv`, whitespace and mechanical commits do not count, and an
+     area counts its descendants'. So `brain set <page> verified today` records a re-check and
+     **does not reset quiet**. For each, ask *is this still true?*, re-check the claims, update the
+     body, stamp it; if it is genuinely dormant, say so (change `status`, or `attention:
+     tracking`) rather than leaving it looking live.
    - **Blocked** → is it still blocked, and on what? A blocker with no named owner is a task.
    - **Orphaned / stalled goals** → the weekly touch in `goals.md`: wire `parent` on the
      work that serves an orphaned goal (or admit nothing does), and triage a stalled one as

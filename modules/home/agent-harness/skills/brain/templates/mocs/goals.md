@@ -21,7 +21,7 @@ This page holds only what no command can produce: the judgment.
 
 ## Why this quarter's order
 
-<!-- REWRITE. Why these 3–5 goals and not others, in your words — the impact each was worked
+<!-- REWRITE. Why these goals and not others, in your words — the impact each was worked
      backwards from, not a restatement of their summaries. -->
 
 <!-- TODO: fill -->

@@ -28,16 +28,16 @@ description: "Workflows for capturing or ingesting information, answering questi
    A **goal idea** ("this should be a quarterly goal") → `brain new goal <slug> --status idea` —
    it queues for the quarterly pass, findable via `brain q --kind goal --status idea`.
 5. **`brain check`**, then commit and record it in one step — only the files you wrote (see
-   **Committing** in `AGENTS.md`): `brain commit -m "<msg>" --log "<what changed> — [[page]]" <paths…>`. The
-   entry is dated from the clock (don't hand-type the date); the pre-commit hook reindexes and
-   re-checks, so a clean `check` means it passes.
+   **Committing** in `AGENTS.md`): `brain commit --log "<what changed> — [[page]]" <paths…>` (no `-m`: the message is generated,
+   and the narrative is the `--log` entry). The entry is dated from the clock (don't hand-type
+   the date); the pre-commit hook reindexes and re-checks, so a clean `check` means it passes.
 
 ### 2. QUERY — "what's the state of X", "what am I tracking"
 
 For "what's going on" as a whole, run **`brain review`** — that's the question it answers.
 
 For a specific thing: read `index.md` first, then the relevant page(s)/MOC; use **`brain q …`** for structured cuts
-(`--status`, `--kind`, `--tag`, `--overdue`, `--due-before`, `--stale DAYS`) and `grep`/`rg` for
+(`--status`, `--kind`, `--tag`, `--overdue`, `--due-before`, `--due-within DAYS`, `--stale DAYS`) and `grep`/`rg` for
 free-text. Pull open dstask tasks and referenced external issues when relevant. Answer with
 current status. Never invent — if a field is stale, say so and offer to refresh.
 

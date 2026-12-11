@@ -35,3 +35,11 @@ people with no Slack handle, no work email, and no job title.
 - **PII:** keep to what you actually need in order to work with them. A personal directory is the
   place in this store where the "no PII you don't need" guardrail actually bites — addresses,
   phone numbers, birthdays, health details.
+- **A person's 1:1s link back to them.** A series is `with` its people, and the person page
+  lists it among where they appear like any other link. The person's stem is also their dstask
+  tag (`dstask_tag` overrides it): rename a person page only with `brain mv`, which prints the
+  `dstask … modify` lines for their open tasks. What you owe a person and wait on lives in dstask
+  with that tag, not on their page (`meetings-and-reviews.md`).
+- **Sensitive pages get IDs, people do not.** A person page keeps its readable stem; the 1:1 or
+  the review about them gets a neutral `n-` ID, so the file list never says who it is about.
+  Commit the person page before any sensitive page that names them (rule N2).

@@ -3,7 +3,9 @@ messages the writers produce, against real git history."""
 
 from __future__ import annotations
 
+import re
 import unittest
+from pathlib import Path
 
 from fixture import SandboxCase, budget, git_dates, load_brain, require_tools, tclock
 
@@ -284,6 +286,53 @@ class SyncMigrations(StoreCase):
         self.assertEqual(self.git("ls-files", ".brain-version").stdout, "")
         self.assertEqual(self.count(), n)
         self.assertEqual(self.status(), "")
+
+
+class V20Bump(StoreCase):
+    """v19 -> v20 is mechanical for a store the branch's CLI made (encrypted,
+    unlocked): the three v20 scaffolds come back, the fixed files are rewritten,
+    the stamp follows; a never-encrypted store is refused and pointed at the
+    shipped manual."""
+
+    def drop_scaffolds(self):
+        for relp in ("brain.toml", "PERSONAL.md", "mocs/meetings.md"):
+            (self.store / relp).unlink()
+        (self.store / ".brain-version").write_text("19\n", encoding="utf-8")
+        self.ok("commit", "brain.toml", "PERSONAL.md", "mocs/meetings.md", ".brain-version")
+
+    def test_a_store_stamped_19_syncs_mechanically_to_20(self):
+        b = load_brain()
+        self.assertEqual(CLI, 20)
+        self.drop_scaffolds()
+        n = self.count()
+        r = self.ok("sync")
+        self.assertIn("stamped v20", r.stdout)
+        for relp in ("brain.toml", "PERSONAL.md", "mocs/meetings.md"):
+            self.assertTrue((self.store / relp).is_file(), relp)
+        self.assertEqual((self.store / ".brain-version").read_text(encoding="utf-8"), "20\n")
+        self.assertEqual((self.store / ".gitattributes").read_text(encoding="utf-8"), b.GITATTRIBUTES)
+        self.assertEqual(self.status(), "")
+        self.assertEqual(self.count(), n + 2)
+        for m in self.git("log", "-2", "--format=%B%x00").stdout.split("\0"):
+            if m.strip():
+                self.assertTrue(b.is_generated_message(m.strip()), m)
+                self.assertTrue(m.strip().endswith("\n\nBrain-Mechanical: true"), m)
+        r = self.ok("sync")
+        self.assertEqual(self.count(), n + 2)         # a second run changes nothing
+
+    def test_a_plain_store_is_refused_and_the_message_names_a_file_that_exists(self):
+        plain = self.sb.mkstore("v19", plain=True)
+        env = {**self.env, "BRAIN_DIR": str(plain)}
+        head = self.sb.git(plain, "rev-parse", "HEAD").stdout
+        r = self.sb.brain("sync", extra=env)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("Moving a store", r.stderr)
+        named = re.findall(r"(/\S*/\.agents/rules/[a-z-]+\.md)", r.stderr)
+        self.assertEqual(len(named), 1, r.stderr)
+        self.assertTrue(Path(named[0]).is_file(), named[0])
+        self.assertIn("# Moving a store", Path(named[0]).read_text(encoding="utf-8"))
+        self.assertEqual(self.sb.git(plain, "rev-parse", "HEAD").stdout, head)
+        self.assertEqual(plain.joinpath(".brain-version").read_text(encoding="utf-8"), "19\n")
 
 
 class LinkGate(StoreCase):

@@ -11,7 +11,7 @@ from nixos-config** (`~/Develop/personal/nixos-config`, at
 Nix-store deployments.
 
 **If a check, the schema, or a hook needs to change** — a new `status`/`kind` value, a new field,
-a relaxed rule, a different hook — **STOP and ask David to update the skill in nixos-config**, then
+a relaxed rule, a different hook — **STOP and ask the owner to update the skill in nixos-config**, then
 rebuild and run `/brain --sync`. Never:
 
 - hand-edit the deployed `brain` binary or the `pre-commit` hook,
@@ -19,12 +19,12 @@ rebuild and run `/brain --sync`. Never:
 - `git commit --no-verify` to bypass the gate to force a malformed page in.
 
 A failing gate means either the page is wrong (fix the page) or the schema should change (a
-nixos-config change David makes) — never a local workaround.
+nixos-config change the owner makes) — never a local workaround.
 
-There is deliberately **no test suite for `brain` — real usage is the test**. The flip side of
-that deal is a duty to notice: if the CLI itself ever misbehaves — mangled frontmatter after a
+The CLI has a test suite in nixos-config, but real usage is still the test, and you are the
+harness. The duty to notice: if the CLI itself ever misbehaves — mangled frontmatter after a
 write, a wrong date, a corrupted index or log, an exit code that contradicts what actually
-happened — **treat it as a bug, not as something to work around**. Stop, tell David exactly what
+happened — **treat it as a bug, not as something to work around**. Stop, tell the owner exactly what
 you observed (command, input, expected vs actual), and propose the fix as a `brain.py` change in
 nixos-config. Never silently hand-repair what a writer got wrong without flagging it.
 
@@ -37,9 +37,10 @@ version-controlled with the skill in the nixos-config repo (`~/Develop/personal/
   — this manual (`AGENTS.md`, plus the `CLAUDE.md` stub that imports it for Claude Code) + the
   empty scaffold. Deployed read-only as the skill's `templates/` in each agent harness.
 - **CLI + schema (mechanism):** `modules/home/agent-harness/skills/brain/brain.py`
-  — packaged to `PATH` as `brain`. The commit hooks (pre-commit gate + post-commit auto-push) are
-  defined in the agent-harness module's `brain.nix` and installed by its activation on rebuild — Nix is their sole
-  installer.
+  — packaged to `PATH` as `brain`. The four git hooks (pre-commit gate, commit-msg, pre-push,
+  post-commit auto-push) are shims that `brain hooks --install` writes and the code in `brain.py`
+  runs; the rebuild's activation, `brain init`, `brain clone` and `brain encrypt --unlock` install
+  them, so there is no other copy to drift.
 - **Skill (mechanism):** `modules/home/agent-harness/skills/brain/SKILL.md`
 
 The store's **content** (pages, `index.md`, `log.md`) is never templated — only the
@@ -55,13 +56,15 @@ the hook, workflows, guardrails, or the skill's behavior:
    missing buckets/scaffold, normalize, reindex, untrack) and stamps, **unless** the version gap
    crosses a registered judgment migration, in which case it stops before stamping and
    **`/brain --sync`** finishes the job (diff-and-ask frontmatter backfill, then stamp last).
-   (The rebuild in step 2 — not sync — installs/refreshes the hooks.)
+   (The rebuild in step 2 — not sync — refreshes the hooks.) A store that was never encrypted
+   (`plain`) is not synced: its content moves into a new store (`moving-a-store.md`).
 
 `brain check` prints a note whenever the store's `.brain-version` is behind the CLI, so a machine
 that has rebuilt but not synced says so on every commit. The stamp is written **last**, after the
 migration succeeds — an interrupted sync therefore leaves the store visibly behind rather than
 silently claiming to be current (which would make the next sync skip it).
 
-The bootstrap only *creates* a missing store (and installs the hooks); it never updates an existing
-store's content — `brain sync` (plus `/brain --sync` when a judgment backfill is pending) is how
-existing stores catch up. Pure content edits (adding/updating pages) need none of this.
+Nothing creates a missing store for you: `brain init <dir>` makes an encrypted one and
+`brain clone <url> <dir>` copies one. Neither updates an existing store's content — `brain sync`
+(plus `/brain --sync` when a judgment backfill is pending) is how existing stores catch up.
+Pure content edits (adding/updating pages) need none of this.
