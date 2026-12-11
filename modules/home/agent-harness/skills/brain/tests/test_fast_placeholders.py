@@ -6,8 +6,7 @@ at test time, unset in the Nix check) holds the user's real names, so the list
 itself never enters the repository; without it that half is skipped with a
 notice. The fixed list of generic leaks is always checked.
 
-Both lists cover brain.py, the tests, the Claude Code mod (skills/brain/mod),
-docs/brain-skill.md and docs/brain-mod.md (when they can be found:
+Both lists cover brain.py, the tests, docs/brain-skill.md (when it can be found:
 BRAIN_DOCS_DIR in the Nix test build, the repo in a checkout; the CLI's own
 build copies the skill directory only and scans without them), SKILL.md and the
 templates. The deny-word scan is split in two: code, docs and
@@ -33,17 +32,14 @@ from fixture import BRAIN_PY, HERE, SKILL, TEMPLATES, docs_dir
 # runs without the doc.
 _DOCS = docs_dir()
 DOC = _DOCS / "brain-skill.md" if _DOCS is not None else None
-MOD_DOC = _DOCS / "brain-mod.md" if _DOCS is not None else None
-MOD = SKILL / "mod"
 
 # Spelled in pieces so this file does not trip its own scan.
 FIXED = ["Yubi" + "Key", "day" + "-30", "day" + " 30"]
 
 
 def _code_docs_fixtures() -> list:
-    files = [BRAIN_PY] + [d for d in (DOC, MOD_DOC) if d is not None and d.is_file()]
+    files = [BRAIN_PY] + [d for d in (DOC,) if d is not None and d.is_file()]
     files += [p for p in HERE.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
-    files += [p for p in MOD.rglob("*") if p.is_file()] if MOD.is_dir() else []
     return sorted(files)
 
 

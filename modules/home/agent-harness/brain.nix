@@ -1,5 +1,5 @@
 # The `brain` plugin's build products: the CLI, the per-harness SessionStart
-# health hooks, the Claude Code mod and the notifier. Imported by ./default.nix, which installs
+# health hooks and the notifier. Imported by ./default.nix, which installs
 # them. The ~/brain commit hooks are not products of this file: `brain hooks
 # --install` writes them (shims into the CLI). See docs/brain-skill.md.
 { pkgs }:
@@ -30,32 +30,6 @@ let
     name = "brain-templates";
     path = ./skills/brain/templates;
   };
-
-  # The Claude Code mod (skills/brain/mod): a pane, a prompt line and /day drawn
-  # from `brain day --json`. Only the loadable part is installed: its tests,
-  # fixtures and snapshot stay in the source tree. The CLI it runs is baked in,
-  # as for the SessionStart hooks: a session the desktop app starts may not
-  # have the profile on PATH (the source tree runs `brain` from PATH).
-  claudeModSrc = builtins.path {
-    name = "brain-day-mod-src";
-    path = ./skills/brain/mod;
-    filter =
-      path: type:
-      let
-        name = baseNameOf path;
-      in
-      !(builtins.elem name [
-        "fixtures"
-        "snapshots"
-      ])
-      && !(pkgs.lib.hasSuffix ".test.tsx" name);
-  };
-  claudeMod = pkgs.runCommandLocal "brain-day-mod" { } ''
-    cp -R ${claudeModSrc} $out
-    chmod -R u+w $out
-    substituteInPlace $out/hooks/register.tsx \
-      --replace-fail "const BRAIN = 'brain'" "const BRAIN = '${cli}/bin/brain'"
-  '';
 
   # `brain` CLI — deterministic frontmatter tooling for the ~/brain store
   # (schema/check/reindex/query + the constrained writers new/set/done). Stdlib
@@ -304,11 +278,10 @@ let
         cp -R ${skillDir} src
         chmod -R u+w src
         # The docs tests (the doc names every config key; the placeholder scan)
-        # read docs/brain-skill.md and docs/brain-mod.md, which live outside the
+        # read docs/brain-skill.md, which lives outside the
         # skill directory.
         mkdir docs
         cp ${../../../docs/brain-skill.md} docs/brain-skill.md
-        cp ${../../../docs/brain-mod.md} docs/brain-mod.md
         export BRAIN_DOCS_DIR=$PWD/docs
         cd src
         python3 tests/prun.py -j "''${NIX_BUILD_CORES:-1}" --times none ${runnerArgs}
@@ -325,7 +298,6 @@ in
   inherit
     skillMd
     templates
-    claudeMod
     cli
     tests
     fastTests

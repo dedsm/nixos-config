@@ -1,6 +1,0 @@
-{
-  "name": "brain-day",
-  "version": "1.0.0",
-  "description": "The brain store's day: a pane and a prompt line rendered from `brain day --json`, and /day",
-  "types": "./types/index.d.ts"
-}

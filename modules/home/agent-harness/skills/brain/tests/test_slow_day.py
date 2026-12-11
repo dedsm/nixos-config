@@ -252,8 +252,7 @@ class Golden(WorkloadStore):
         self.compare("day.json", doc)
 
     def test_day_of_a_plain_store(self):
-        """A never-encrypted store's document, which the Claude Code mod draws
-        with its `encryption` token."""
+        """A never-encrypted store's document, with its `encryption` token."""
         store = self.sb.mkstore("pl", plain=True)
         doc = json.loads(self.ok("day", "--json", extra={"BRAIN_DIR": str(store)}).stdout)
         self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])

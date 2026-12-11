@@ -8273,7 +8273,7 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
     seen_sensitive = {i["id"] for sec in sections.values() for i in sec if i["sensitive"]}
     summary = {
         # The whole Overdue section, overdue meetings included: the counts here
-        # are what the prompt line, the pane and the notification show.
+        # are what the summary line and the notification show.
         "overdue": len(sections["overdue"]), "owed": len(owed), "owed_alert": len(owed_alert),
         "due_lead": len(in_lead), "due_soon": len(due_soon),
         "meetings_today": sum(1 for i in meetings if i["days_until"] == 0),
@@ -8300,7 +8300,7 @@ def _limit_segments(limits: list) -> list:
 
 
 def _summary_line(s: dict, limits: list, pick: list) -> str:
-    """The ready-made prompt line. It names no sensitive item, only counts."""
+    """The ready-made summary line. It names no sensitive item, only counts."""
     segs = _limit_segments(limits)
     if s["overdue"]:
         segs.append(f"{s['overdue']} overdue")
