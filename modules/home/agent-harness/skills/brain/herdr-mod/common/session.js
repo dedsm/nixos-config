@@ -36,8 +36,9 @@ const WAITING = "blocked";
 const labelKey = (label) => String(label ?? "").split("=")[0];
 const labelValue = (label) => String(label ?? "").split("=").slice(1).join("=");
 
-// The terminals carrying the session label key, as plain facts, in herdr's order (the last is the
-// newest): {address, value, agent, status, tab, inSpace}.
+// The terminals carrying the session label key, as plain facts, in herdr's order (space, tab, pane:
+// layout order, not creation order, so "last" below means the last one placed in the layout):
+// {address, value, agent, status, tab, inSpace}.
 export function labelledTerminals(label) {
   const key = labelKey(label);
   if (!key) return [];
@@ -73,6 +74,7 @@ export function sessionPlan(store, terms) {
     if (elsewhere) return { do: "refuse", message: `the session tab works in ${elsewhere.value}, this space shows ${store}` };
     return { do: "create" };
   }
+  // several terminals for one store (rare: a copy made by hand): the last in the layout wins
   const t = mine[mine.length - 1];
   if (!t.agent) return { do: "create", dropLabel: t.address };
   // scan-allow-begin:agent_status

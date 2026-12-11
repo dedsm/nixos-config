@@ -14101,6 +14101,18 @@ def _commit_staged(paths: list) -> dict:
     it regenerates), with the generated message and the push deferred. Raises
     Refused; otherwise {"id", "message", "regenerated"}."""
     message = _commit_message(sorted(paths), False)
+    # the index holds the write set and, at most, files the hook regenerates:
+    # another session's staged file must be neither committed nor mislabelled
+    generated = _generated_files()
+    staged = _nul_names(_git_store("diff", "--cached", "--name-only", "-z").stdout)
+    foreign = [n for n in staged if n not in set(paths) and n not in generated]
+    if foreign:
+        shown = ", ".join(foreign[:3]) + (" …" if len(foreign) > 3 else "")
+        raise Refused("staged", f"other changes were staged while this write ran ({shown}): "
+                                f"most likely another session is committing",
+                      f"retry once that commit is done; if nothing is committing, look with "
+                      f"git -C {_store_arg()} status, and unstage with "
+                      f"git -C {_store_arg()} reset -q")
     r = _run(["git", "-C", str(brain_dir()), "commit", "-m", message],
              env={**os.environ, "BRAIN_HOOK_PUSH": "defer"})
     if r.state != "ok":
@@ -14109,7 +14121,7 @@ def _commit_staged(paths: list) -> dict:
     names = _nul_names(_git_store("diff-tree", "-r", "--root", "--no-commit-id", "--name-only",
                                   "--no-renames", "-z", head).stdout)
     return {"id": head, "message": message,
-            "regenerated": sorted(n for n in names if n not in set(paths))}
+            "regenerated": sorted(n for n in names if n not in set(paths) and n in generated)}
 
 
 def _push_reported() -> dict:
@@ -14440,6 +14452,7 @@ def _capture_commit(args) -> dict:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.title):
             raise Refused("invalid", f"'{args.title}' is not a file name: letters, digits, dots, "
                                      f"dashes and underscores")
+        _write_preconditions()
         target = brain_dir() / "raw" / f"{today()}-{args.title}.md"
         if target.exists():
             raise Refused("immutable", f"{rel(target)} already exists (raw captures are "

@@ -198,6 +198,34 @@ class Commit(CaptureCase):
         self.assertEqual((rc, doc["refusal"]["code"]), (1, "staged"))
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_raw_capture_meets_the_same_preconditions_as_an_inbox_line(self):
+        # a foreign staged page: refused, nothing changed, the foreign file still staged
+        self.git("rm", "-q", "--cached", "projects/project-y.md")
+        before = self.snapshot()
+        rc, doc = self.write("--title", "note1", "--text", "a pasted note", "--commit")
+        self.assertEqual((rc, doc["refusal"]["code"]), (1, "staged"))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.git("diff", "--cached", "--name-only").split(), ["projects/project-y.md"])
+        self.assertFalse(list((self.store / "raw").glob("*note1*")))
+        self.git("reset", "-q")
+        # missing hooks
+        (self.store / ".git" / "hooks" / "pre-commit").unlink()
+        rc, doc = self.write("--title", "note1", "--text", "a pasted note", "--commit")
+        self.assertEqual((rc, doc["refusal"]["code"]), (1, "hooks"))
+        self.assertEqual(doc["refusal"]["remedy"], "brain hooks --install")
+        self.assertFalse(list((self.store / "raw").glob("*note1*")))
+
+    def test_a_raw_capture_in_a_locked_store_is_locked_with_the_unlock_remedy(self):
+        clone = self.sb.root / "clone"
+        self.sb.run(["git", "clone", "-q", self.store, clone], check=True)
+        self.sb.brain("hooks", "--install", extra={**self.env, "BRAIN_DIR": str(clone)})
+        r = self.sb.brain("capture", "--title", "note1", "--text", "a pasted note", "--commit",
+                          "--json", extra={**self.env, "BRAIN_DIR": str(clone)})
+        doc = json.loads(r.stdout)
+        self.assertEqual((r.returncode, doc["refusal"]["code"]), (1, "locked"))
+        self.assertIn("brain encrypt --unlock", doc["refusal"]["remedy"])
+        self.assertFalse(list((clone / "raw").glob("*note1*")))
+
     def test_a_plain_store_refuses_with_a_document(self):
         plain = self.sb.mkstore("pl", plain=True)
         r = self.sb.brain("capture", "mine", "--commit", "--json",
