@@ -11040,6 +11040,20 @@ def _page_doc(ref: str) -> dict:
                             "path": rel(m.path), "stem": m.slug}
                            for d, m in sorted(st["meetings"], key=lambda x: (x[0], rel(x[1].path)),
                                               reverse=True)]
+    elif is_person:
+        # A person's page links the meetings they are in: every meeting of every series that is
+        # `with` them, newest first, and the series itself when there is exactly one (a 1:1).
+        theirs = _series_of_person(p, C.pages, C.index)
+        held_in = []
+        for s in theirs:
+            sst = _series_state(s, C.pages, C.cfg, C.index)
+            held_in += sst["meetings"]
+            if len(theirs) == 1:
+                doc["series"] = _series_entry(s, sst, C)
+        doc["meetings"] = [{"date": d, "status": "held" if _is_held(m) else "planned",
+                            "path": rel(m.path), "stem": m.slug}
+                           for d, m in sorted(held_in, key=lambda x: (x[0], rel(x[1].path)),
+                                              reverse=True)]
     if meeting_of is not None:
         doc["topics"] = _topic_entries(p, C.writable)
     if has_tag(p, EVIDENCE_TAG):

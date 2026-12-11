@@ -191,6 +191,34 @@ class Meetings(Reads):
         stems = [s["stem"] for s in self.j("meet", "--series")["series"]]
         self.assertEqual(stems, [SID, "n-0000b2", "n-0000c3"])
 
+    def test_a_person_page_links_the_meetings_they_are_in(self):
+        """A 1:1: the person's page carries its series and every meeting of it, newest first, so the
+        space can jump from the person to a meeting."""
+        self.meeting(SID, "2026-12-16", status="planned")
+        series = self.j("page", SID)
+        person = self.j("page", "pat-doe")
+        self.assertEqual(person["meetings"], series["meetings"])
+        self.assertTrue(person["meetings"])
+        self.assertEqual(person["meetings"][0]["date"], "2026-12-16")
+        self.assertEqual(person["series"]["stem"], SID)
+        self.assertIn("series", person["blocks"])
+        self.assertIn("meetings", person["blocks"])
+
+    def test_a_person_in_two_series_gets_both_series_meetings_and_no_single_series(self):
+        self.series("n-0000b2", "Standup", ("pat-doe",), cadence="1w", created="2026-12-05")
+        self.meeting("n-0000b2", "2026-12-08")
+        person = self.j("page", "pat-doe")
+        self.assertIsNone(person["series"])
+        mine = person["meetings"]
+        self.assertIn(f"2026-12-08-n-0000b2", [m["stem"] for m in mine])
+        self.assertEqual([m["date"] for m in mine], sorted((m["date"] for m in mine), reverse=True))
+        self.assertEqual(len(mine), len(self.j("page", SID)["meetings"]) + 1)
+
+    def test_a_person_in_no_series_has_no_meetings_block(self):
+        person = self.j("page", "sam-roe")
+        self.assertEqual((person["series"], person["meetings"]), (None, []))
+        self.assertNotIn("meetings", person["blocks"])
+
     def test_a_planned_meeting_is_the_next_one(self):
         self.meeting(SID, "2026-12-16", status="planned")
         s = self.j("meet", "--series")["series"][0]
