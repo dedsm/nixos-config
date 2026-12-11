@@ -40,6 +40,9 @@
     # Also right Command as right Option, i.e. AltGr for us-altgr-intl's
     # accents and dead keys. System Settings can't set that (its Command
     # entry covers both keys), but the entry is a plain list of pairs.
+    #
+    # Each external keyboard gets its own entry, keyed by vendor-product-0.
+    # Declaring one replaces whatever System Settings stored for it.
     targets.darwin.currentHostDefaults.NSGlobalDomain =
       let
         map = src: dst: {
@@ -49,6 +52,8 @@
         fnTopCase = 1095216660483; # 0xFF00000003
         fnVendor = 280379760050179; # 0xFF0100000003
         leftControl = 30064771296; # 0x7000000E0
+        leftOption = 30064771298; # 0x7000000E2
+        leftCommand = 30064771299; # 0x7000000E3
         rightControl = 30064771300; # 0x7000000E4
         rightOption = 30064771302; # 0x7000000E6
         rightCommand = 30064771303; # 0x7000000E7
@@ -67,6 +72,14 @@
         # (1133 = 0x046d, 45944 = 0xb378). Only AltGr: its Fn never leaves
         # the keyboard, so the Control/Fn swap must stay off it.
         "com.apple.keyboard.modifiermapping.1133-45944-0" = [ altGr ];
+        # Das Keyboard over USB (9456 = 0x24f0, 320 = 0x0140). A PC layout,
+        # so the left Alt and Super (Windows) keys are swapped to put Command
+        # beside the space bar, as on a Mac. The right-hand keys stay as they
+        # are.
+        "com.apple.keyboard.modifiermapping.9456-320-0" = [
+          (map leftOption leftCommand)
+          (map leftCommand leftOption)
+        ];
       };
     dedsm.zsh.extraInit = ''
       eval "$(/opt/homebrew/bin/brew shellenv)"
