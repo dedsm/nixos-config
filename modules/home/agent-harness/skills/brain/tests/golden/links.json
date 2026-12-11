@@ -1,0 +1,20 @@
+{
+  "schema": "brain.links/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "to": {
+    "path": "projects/project-x.md",
+    "stem": "project-x",
+    "title": "Project X",
+    "sensitive": false
+  },
+  "from": []
+}

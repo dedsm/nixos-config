@@ -1,0 +1,23 @@
+{
+  "schema": "brain.perf/1",
+  "review": "resources/review-example.md",
+  "subject": "me",
+  "window": {
+    "from": "2026-12-01",
+    "from_exclusive": false,
+    "to": "2027-01-08"
+  },
+  "evidence": [],
+  "pages": [],
+  "log": [],
+  "meetings": [],
+  "tasks": {
+    "state": "ok",
+    "detail": null,
+    "owed": [],
+    "waiting": [],
+    "kept": [],
+    "late": []
+  },
+  "generated_at": "<generated_at>"
+}

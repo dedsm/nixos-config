@@ -1,0 +1,1084 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.page/1",
+  "description": "The document `brain page <ref> --json` prints: one page's working view (design v21 §1.7). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "page",
+    "blocks",
+    "chain",
+    "children",
+    "backlinks",
+    "milestones",
+    "topics",
+    "series",
+    "meetings",
+    "tasks",
+    "evidence",
+    "facts",
+    "segments",
+    "actions",
+    "handoffs"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.page/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "page": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "path",
+        "stem",
+        "group",
+        "title",
+        "kind",
+        "status",
+        "attention",
+        "parent",
+        "tags",
+        "with",
+        "subject",
+        "summary",
+        "next",
+        "due",
+        "days_until",
+        "sensitive",
+        "activity",
+        "quiet",
+        "children",
+        "dirty"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "stem": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attention": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "path",
+            "stem",
+            "title",
+            "sensitive"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "stem": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "sensitive": {
+              "type": "boolean"
+            }
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "with": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "stem",
+              "title",
+              "sensitive"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "stem": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "sensitive": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "subject": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "path",
+            "stem",
+            "title",
+            "sensitive"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "stem": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "sensitive": {
+              "type": "boolean"
+            }
+          }
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "due": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "days_until": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sensitive": {
+          "type": "boolean"
+        },
+        "activity": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "date",
+            "days",
+            "evidence"
+          ],
+          "properties": {
+            "date": {
+              "type": "string"
+            },
+            "days": {
+              "type": "integer"
+            },
+            "evidence": {
+              "type": "string"
+            }
+          }
+        },
+        "quiet": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "days",
+            "threshold",
+            "over"
+          ],
+          "properties": {
+            "days": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "threshold": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "over": {
+              "type": "boolean"
+            }
+          }
+        },
+        "children": {
+          "type": "integer"
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "unreadable": {
+          "type": "string"
+        }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "chain": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "stem",
+          "title",
+          "sensitive"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "stem": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "children": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "stem",
+          "title",
+          "sensitive",
+          "kind",
+          "status"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "stem": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "backlinks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "stem",
+          "title",
+          "sensitive"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "stem": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "milestones": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "done",
+        "total",
+        "items"
+      ],
+      "properties": {
+        "done": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "date",
+              "text",
+              "done",
+              "days_until"
+            ],
+            "properties": {
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "done": {
+                "type": "boolean"
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "carried",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "carried": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "ticked",
+              "struck"
+            ]
+          }
+        }
+      }
+    },
+    "series": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "path",
+        "stem",
+        "title",
+        "sensitive",
+        "status",
+        "with",
+        "one_to_one",
+        "cadence",
+        "cadence_label",
+        "last",
+        "next",
+        "days_until",
+        "next_label",
+        "overdue",
+        "planned",
+        "open_topics",
+        "owe",
+        "owed",
+        "tasks_state",
+        "actions"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "stem": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "sensitive": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "with": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "stem",
+              "title",
+              "sensitive"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "stem": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "sensitive": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "one_to_one": {
+          "type": "boolean"
+        },
+        "cadence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cadence_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "days_until": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "next_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "overdue": {
+          "type": "boolean"
+        },
+        "planned": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "path",
+            "stem",
+            "title",
+            "sensitive"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "stem": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "sensitive": {
+              "type": "boolean"
+            }
+          }
+        },
+        "open_topics": {
+          "type": "integer"
+        },
+        "owe": {
+          "type": "integer"
+        },
+        "owed": {
+          "type": "integer"
+        },
+        "tasks_state": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {}
+        }
+      }
+    },
+    "meetings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "status",
+          "path",
+          "stem"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "stem": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "object",
+      "required": [
+        "state",
+        "detail",
+        "owe",
+        "owed",
+        "other"
+      ],
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owe": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "uuid",
+              "id",
+              "summary",
+              "tags",
+              "project",
+              "priority",
+              "since",
+              "due",
+              "people"
+            ],
+            "properties": {
+              "uuid": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "project": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "string"
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "due": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "owed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "uuid",
+              "id",
+              "summary",
+              "tags",
+              "project",
+              "priority",
+              "since",
+              "due",
+              "people"
+            ],
+            "properties": {
+              "uuid": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "project": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "string"
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "due": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "other": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "uuid",
+              "id",
+              "summary",
+              "tags",
+              "project",
+              "priority",
+              "since",
+              "due",
+              "people"
+            ],
+            "properties": {
+              "uuid": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "project": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "string"
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "due": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "subject",
+        "page",
+        "lines"
+      ],
+      "properties": {
+        "subject": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "path",
+            "stem",
+            "title",
+            "sensitive"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "stem": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "sensitive": {
+              "type": "boolean"
+            }
+          }
+        },
+        "page": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "path",
+            "stem",
+            "title",
+            "sensitive"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "stem": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "sensitive": {
+              "type": "boolean"
+            }
+          }
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "date",
+              "text",
+              "page",
+              "from"
+            ],
+            "properties": {
+              "date": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "page": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "path",
+                  "stem",
+                  "title",
+                  "sensitive"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "stem": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "sensitive": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "from": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "path",
+                  "stem",
+                  "title",
+                  "sensitive"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "stem": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "sensitive": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {}
+    },
+    "handoffs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

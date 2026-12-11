@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.reviews/1",
+  "description": "The document `brain perf --list --json` prints: each subject's evidence, reviews and cycle (design v21 §1.10). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "subjects"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.reviews/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "subjects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "subject",
+          "title",
+          "evidence",
+          "reviews",
+          "next",
+          "cycle",
+          "actions"
+        ],
+        "properties": {
+          "subject": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "path",
+              "stem",
+              "title",
+              "sensitive"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "stem": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "sensitive": {
+                "type": "boolean"
+              }
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "page",
+              "count",
+              "latest"
+            ],
+            "properties": {
+              "page": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "stem",
+                  "title",
+                  "sensitive"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "stem": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "sensitive": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "count": {
+                "type": "integer"
+              },
+              "latest": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "date",
+                  "text"
+                ],
+                "properties": {
+                  "date": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "stem",
+                "title",
+                "sensitive",
+                "due",
+                "days_until",
+                "status"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "stem": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "sensitive": {
+                  "type": "boolean"
+                },
+                "due": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "days_until": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "path",
+              "stem",
+              "title",
+              "sensitive",
+              "due",
+              "days_until",
+              "status",
+              "window",
+              "in_window"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "stem": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "due": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "window": {
+                "type": "object",
+                "required": [
+                  "from",
+                  "from_exclusive",
+                  "to"
+                ],
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "from_exclusive": {
+                    "type": "boolean"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                }
+              },
+              "in_window": {
+                "type": "integer"
+              }
+            }
+          },
+          "cycle": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "next_date",
+              "missing"
+            ],
+            "properties": {
+              "next_date": {
+                "type": "string"
+              },
+              "missing": {
+                "type": "boolean"
+              }
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {}
+          }
+        }
+      }
+    }
+  }
+}

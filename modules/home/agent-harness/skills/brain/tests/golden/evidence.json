@@ -1,0 +1,34 @@
+{
+  "schema": "brain.evidence/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "subject": null,
+  "page": {
+    "path": "resources/evidence-self.md",
+    "stem": "evidence-self",
+    "title": "Evidence",
+    "sensitive": false
+  },
+  "lines": [
+    {
+      "date": "2026-11-20",
+      "text": "shipped the kickoff notes",
+      "page": null,
+      "from": null
+    },
+    {
+      "date": "2026-11-10",
+      "text": "reviewed the plan",
+      "page": null,
+      "from": null
+    }
+  ]
+}

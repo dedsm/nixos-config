@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.links/1",
+  "description": "The document `brain links --to <page> --json` prints: the pages that link to a page (design v21 §1.8). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "to",
+    "from"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.links/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "to": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "path",
+        "stem",
+        "title",
+        "sensitive"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "stem": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "sensitive": {
+          "type": "boolean"
+        }
+      }
+    },
+    "from": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "stem",
+          "title",
+          "sensitive"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "stem": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

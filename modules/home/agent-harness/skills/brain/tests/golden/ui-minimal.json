@@ -12,7 +12,17 @@
   "contracts": {
     "brain.day": 1,
     "brain.health": 1,
-    "brain.ui": 1
+    "brain.ui": 1,
+    "brain.pages": 1,
+    "brain.page": 1,
+    "brain.links": 1,
+    "brain.series": 1,
+    "brain.prep": 1,
+    "brain.meetings": 1,
+    "brain.reviews": 1,
+    "brain.perf": 1,
+    "brain.evidence": 1,
+    "brain.inbox": 1
   },
   "views_state": "complete",
   "views": [

@@ -1,0 +1,433 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.prep/1",
+  "description": "The document `brain meet <series|person> --prep --json` prints (design v21 §1.9). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "series",
+    "topics",
+    "promises",
+    "last_decisions",
+    "notes",
+    "actions"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.prep/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "series": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "path",
+        "stem",
+        "title",
+        "sensitive",
+        "status",
+        "with",
+        "one_to_one",
+        "cadence",
+        "cadence_label",
+        "last",
+        "next",
+        "days_until",
+        "next_label",
+        "overdue",
+        "planned",
+        "open_topics",
+        "owe",
+        "owed",
+        "tasks_state",
+        "actions"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "stem": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "sensitive": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "with": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "stem",
+              "title",
+              "sensitive"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "stem": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "sensitive": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "one_to_one": {
+          "type": "boolean"
+        },
+        "cadence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cadence_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "days_until": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "next_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "overdue": {
+          "type": "boolean"
+        },
+        "planned": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "path",
+            "stem",
+            "title",
+            "sensitive"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "stem": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "sensitive": {
+              "type": "boolean"
+            }
+          }
+        },
+        "open_topics": {
+          "type": "integer"
+        },
+        "owe": {
+          "type": "integer"
+        },
+        "owed": {
+          "type": "integer"
+        },
+        "tasks_state": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {}
+        }
+      }
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "origin",
+          "text",
+          "carried"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "carried": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "promises": {
+      "type": "object",
+      "required": [
+        "state",
+        "detail",
+        "owe",
+        "owed"
+      ],
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owe": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "uuid",
+              "id",
+              "summary",
+              "tags",
+              "project",
+              "priority",
+              "since",
+              "due",
+              "people"
+            ],
+            "properties": {
+              "uuid": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "project": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "string"
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "due": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "owed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "uuid",
+              "id",
+              "summary",
+              "tags",
+              "project",
+              "priority",
+              "since",
+              "due",
+              "people"
+            ],
+            "properties": {
+              "uuid": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "project": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "string"
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "due": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "last_decisions": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "date",
+        "path",
+        "lines"
+      ],
+      "properties": {
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {}
+    }
+  }
+}

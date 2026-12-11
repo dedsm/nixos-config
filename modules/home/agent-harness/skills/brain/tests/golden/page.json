@@ -1,0 +1,143 @@
+{
+  "schema": "brain.page/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "page": {
+    "path": "projects/project-x.md",
+    "stem": "project-x",
+    "group": "projects",
+    "title": "Project X",
+    "kind": "project",
+    "status": "active",
+    "attention": "focus",
+    "parent": {
+      "path": "goals/example-goal.md",
+      "stem": "example-goal",
+      "title": "Example goal",
+      "sensitive": false
+    },
+    "tags": [],
+    "with": [],
+    "subject": null,
+    "summary": "Project X",
+    "next": "draft the plan",
+    "due": "2026-12-20",
+    "days_until": 11,
+    "sensitive": false,
+    "activity": {
+      "date": "2026-12-01",
+      "days": 8,
+      "evidence": "created"
+    },
+    "quiet": {
+      "days": 8,
+      "threshold": 21,
+      "over": false
+    },
+    "children": 0,
+    "dirty": null
+  },
+  "blocks": [
+    "facts",
+    "chain",
+    "milestones",
+    "segments"
+  ],
+  "chain": [
+    {
+      "path": "areas/example-area.md",
+      "stem": "example-area",
+      "title": "Example area",
+      "sensitive": false
+    },
+    {
+      "path": "goals/example-goal.md",
+      "stem": "example-goal",
+      "title": "Example goal",
+      "sensitive": false
+    }
+  ],
+  "children": [],
+  "backlinks": [],
+  "milestones": {
+    "done": 1,
+    "total": 3,
+    "items": [
+      {
+        "id": "projects/project-x.md#m-2026-11-20-5fdfe4ad",
+        "date": "2026-11-20",
+        "text": "kickoff",
+        "done": true,
+        "days_until": -19
+      },
+      {
+        "id": "projects/project-x.md#m-2026-12-15-8f2010a9",
+        "date": "2026-12-15",
+        "text": "first review",
+        "done": false,
+        "days_until": 6
+      },
+      {
+        "id": "projects/project-x.md#m-2027-01-10-f7c91fef",
+        "date": "2027-01-10",
+        "text": "launch",
+        "done": false,
+        "days_until": 32
+      }
+    ]
+  },
+  "topics": [],
+  "series": null,
+  "meetings": [],
+  "tasks": {
+    "state": "ok",
+    "detail": null,
+    "owe": [],
+    "owed": [],
+    "other": []
+  },
+  "evidence": null,
+  "facts": [
+    {
+      "key": "next",
+      "label": "next",
+      "value": "draft the plan"
+    },
+    {
+      "key": "due",
+      "label": "due",
+      "value": "2026-12-20 (in 11d)"
+    },
+    {
+      "key": "milestones",
+      "label": "milestones",
+      "value": "1 of 3 done"
+    },
+    {
+      "key": "activity",
+      "label": "activity",
+      "value": "2026-12-01 · 8d ago (created)"
+    }
+  ],
+  "segments": [
+    {
+      "type": "markdown",
+      "text": "\n# Project X\n\n## Milestones\n\n- [x] 2026-11-20 — kickoff\n- [ ] 2026-12-15 — first review\n- [ ] 2027-01-10 — launch\n"
+    }
+  ],
+  "actions": [],
+  "handoffs": [
+    {
+      "key": "update_page",
+      "label": "Ask the session to update this page"
+    }
+  ]
+}

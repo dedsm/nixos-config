@@ -23,7 +23,7 @@ own files is `~/.config/herdr-app/AGENTS.md`, rewritten on every start; `herdr-a
 is the short version for agents.
 
 The brain store gets a space of its own in herdr-desktop (brain v21, being built): see
-[`brain-space.md`](./brain-space.md) for what the CLI computes for it (`brain ui`) and how its
+[`brain-space.md`](./brain-space.md) for what the CLI computes for it (`brain ui` and the read models) and how its
 tabs follow the store.
 
 It coexists with tmux (`dedsm.tmux`): separate programs, separate servers.

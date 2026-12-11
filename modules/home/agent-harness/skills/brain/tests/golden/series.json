@@ -1,0 +1,44 @@
+{
+  "schema": "brain.series/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "series": [
+    {
+      "path": "resources/n-0000a1.md",
+      "stem": "n-0000a1",
+      "title": "1:1 with Pat",
+      "sensitive": true,
+      "status": "active",
+      "with": [
+        {
+          "path": "resources/pat-doe.md",
+          "stem": "pat-doe",
+          "title": "Pat Doe",
+          "sensitive": false
+        }
+      ],
+      "one_to_one": true,
+      "cadence": "1w",
+      "cadence_label": "every 1w",
+      "last": "2026-12-02",
+      "next": "2026-12-09",
+      "days_until": 0,
+      "next_label": "today",
+      "overdue": false,
+      "planned": null,
+      "open_topics": 1,
+      "owe": 0,
+      "owed": 0,
+      "tasks_state": "ok",
+      "actions": []
+    }
+  ]
+}

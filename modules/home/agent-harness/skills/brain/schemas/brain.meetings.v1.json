@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.meetings/1",
+  "description": "The document `brain meet <series|person> --list --json` prints: a series' meetings, newest first (design v21 §1.9). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "series",
+    "meetings"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.meetings/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "series": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "path",
+        "stem",
+        "title",
+        "sensitive"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "stem": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "sensitive": {
+          "type": "boolean"
+        }
+      }
+    },
+    "meetings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "status",
+          "path",
+          "stem"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "held",
+              "planned"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "stem": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

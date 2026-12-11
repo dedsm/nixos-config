@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.perf/1",
+  "description": "The document `brain perf <review> --json` prints: what a review's evidence region is assembled from (design v21 §1.10). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "review",
+    "subject",
+    "window",
+    "evidence",
+    "pages",
+    "log",
+    "meetings",
+    "tasks"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.perf/1"
+      ]
+    },
+    "review": {
+      "type": "string"
+    },
+    "subject": {
+      "type": "string"
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "from",
+        "from_exclusive",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "from_exclusive": {
+          "type": "boolean"
+        },
+        "to": {
+          "type": "string"
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "text",
+          "page",
+          "from"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "page": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "title",
+          "kind",
+          "status",
+          "started",
+          "finished",
+          "milestones"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "milestones": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "log": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "path",
+          "text"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "meetings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "path",
+          "series"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "series": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "object",
+      "required": [
+        "state",
+        "detail",
+        "owed",
+        "waiting",
+        "kept",
+        "late"
+      ],
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owed": {
+          "type": "array",
+          "items": {}
+        },
+        "waiting": {
+          "type": "array",
+          "items": {}
+        },
+        "kept": {
+          "type": "array",
+          "items": {}
+        },
+        "late": {
+          "type": "array",
+          "items": {}
+        }
+      }
+    }
+  }
+}

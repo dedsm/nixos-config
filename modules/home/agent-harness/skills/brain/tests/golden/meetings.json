@@ -1,0 +1,27 @@
+{
+  "schema": "brain.meetings/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "series": {
+    "path": "resources/n-0000a1.md",
+    "stem": "n-0000a1",
+    "title": "1:1 with Pat",
+    "sensitive": true
+  },
+  "meetings": [
+    {
+      "date": "2026-12-02",
+      "status": "held",
+      "path": "resources/n-0000a1/2026-12-02-n-0000a1.md",
+      "stem": "2026-12-02-n-0000a1"
+    }
+  ]
+}

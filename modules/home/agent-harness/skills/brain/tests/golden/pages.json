@@ -1,0 +1,558 @@
+{
+  "schema": "brain.pages/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "filter": null,
+  "groups": [
+    "index",
+    "areas",
+    "goals",
+    "projects",
+    "resources",
+    "mocs",
+    "raw",
+    "archive"
+  ],
+  "pages": [
+    {
+      "path": "areas/example-area.md",
+      "stem": "example-area",
+      "group": "areas",
+      "title": "Example area",
+      "kind": "area",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [],
+      "with": [],
+      "subject": null,
+      "summary": "Example area",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": {
+        "days": 8,
+        "threshold": 21,
+        "over": false
+      },
+      "children": 1,
+      "dirty": null
+    },
+    {
+      "path": "goals/example-goal.md",
+      "stem": "example-goal",
+      "group": "goals",
+      "title": "Example goal",
+      "kind": "goal",
+      "status": "active",
+      "attention": null,
+      "parent": {
+        "path": "areas/example-area.md",
+        "stem": "example-area",
+        "title": "Example area",
+        "sensitive": false
+      },
+      "tags": [],
+      "with": [],
+      "subject": null,
+      "summary": "Example goal",
+      "next": null,
+      "due": "2026-12-31",
+      "days_until": 22,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": {
+        "days": 8,
+        "threshold": null,
+        "over": false
+      },
+      "children": 1,
+      "dirty": null
+    },
+    {
+      "path": "projects/project-x.md",
+      "stem": "project-x",
+      "group": "projects",
+      "title": "Project X",
+      "kind": "project",
+      "status": "active",
+      "attention": "focus",
+      "parent": {
+        "path": "goals/example-goal.md",
+        "stem": "example-goal",
+        "title": "Example goal",
+        "sensitive": false
+      },
+      "tags": [],
+      "with": [],
+      "subject": null,
+      "summary": "Project X",
+      "next": "draft the plan",
+      "due": "2026-12-20",
+      "days_until": 11,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": {
+        "days": 8,
+        "threshold": 21,
+        "over": false
+      },
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "projects/project-y.md",
+      "stem": "project-y",
+      "group": "projects",
+      "title": "Project Y",
+      "kind": "project",
+      "status": "planned",
+      "attention": null,
+      "parent": null,
+      "tags": [],
+      "with": [],
+      "subject": null,
+      "summary": "Project Y",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "resources/clear-gutters.md",
+      "stem": "clear-gutters",
+      "group": "resources",
+      "title": "Clear the gutters",
+      "kind": "resource",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "maintenance"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Clear the gutters",
+      "next": null,
+      "due": "2026-12-14",
+      "days_until": 5,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "resources/evidence-self.md",
+      "stem": "evidence-self",
+      "group": "resources",
+      "title": "Evidence",
+      "kind": "resource",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "evidence"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Evidence",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "resources/example-book.md",
+      "stem": "example-book",
+      "group": "resources",
+      "title": "An example book",
+      "kind": "resource",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "book"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "An example book",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "resources/n-0000a1.md",
+      "stem": "n-0000a1",
+      "group": "resources",
+      "title": "1:1 with Pat",
+      "kind": "resource",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "series"
+      ],
+      "with": [
+        {
+          "path": "resources/pat-doe.md",
+          "stem": "pat-doe",
+          "title": "Pat Doe",
+          "sensitive": false
+        }
+      ],
+      "subject": null,
+      "summary": "1:1 with Pat",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": true,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 1,
+      "dirty": null
+    },
+    {
+      "path": "resources/n-0000a1/2026-12-02-n-0000a1.md",
+      "stem": "2026-12-02-n-0000a1",
+      "group": "resources",
+      "title": "1:1 with Pat — 2026-12-02",
+      "kind": "resource",
+      "status": "done",
+      "attention": null,
+      "parent": {
+        "path": "resources/n-0000a1.md",
+        "stem": "n-0000a1",
+        "title": "1:1 with Pat",
+        "sensitive": true
+      },
+      "tags": [
+        "event"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "1:1 with Pat — 2026-12-02",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": true,
+      "activity": {
+        "date": "2026-12-02",
+        "days": 7,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "resources/pat-doe.md",
+      "stem": "pat-doe",
+      "group": "resources",
+      "title": "Pat Doe",
+      "kind": "resource",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "person"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Pat Doe",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "resources/plain-text-notes.md",
+      "stem": "plain-text-notes",
+      "group": "resources",
+      "title": "Keep notes in plain text",
+      "kind": "resource",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "decision"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Keep notes in plain text",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "resources/review-example.md",
+      "stem": "review-example",
+      "group": "resources",
+      "title": "Review",
+      "kind": "resource",
+      "status": "planned",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "perf-review"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Review",
+      "next": null,
+      "due": "2027-01-08",
+      "days_until": 30,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "resources/sam-roe.md",
+      "stem": "sam-roe",
+      "group": "resources",
+      "title": "Sam Roe",
+      "kind": "resource",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "person"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Sam Roe",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "2026-12-01",
+        "days": 8,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "mocs/goals.md",
+      "stem": "goals",
+      "group": "mocs",
+      "title": "Goals",
+      "kind": "moc",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "goals",
+        "quarter"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "the quarter's judgment — the ordering and NOT-doing list `brain review` can't generate",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "1970-01-01",
+        "days": 20796,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "mocs/meetings.md",
+      "stem": "meetings",
+      "group": "mocs",
+      "title": "Meetings",
+      "kind": "moc",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "meetings"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Directory of recurring 1:1 and group meetings — who they are with, how often, last and next",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "1970-01-01",
+        "days": 20796,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "mocs/now.md",
+      "stem": "now",
+      "group": "mocs",
+      "title": "Now",
+      "kind": "moc",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "focus",
+        "now"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "why the current ordering — the judgment `brain review` can't generate",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "1970-01-01",
+        "days": 20796,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "mocs/orgs.md",
+      "stem": "orgs",
+      "group": "mocs",
+      "title": "Organisations",
+      "kind": "moc",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "orgs"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Directory of organisations — employers, clients, vendors, counterparties, and where they appear",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "1970-01-01",
+        "days": 20796,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    },
+    {
+      "path": "mocs/people.md",
+      "stem": "people",
+      "group": "mocs",
+      "title": "People",
+      "kind": "moc",
+      "status": "active",
+      "attention": null,
+      "parent": null,
+      "tags": [
+        "people"
+      ],
+      "with": [],
+      "subject": null,
+      "summary": "Directory of people — who they are, how to reach them, where they appear",
+      "next": null,
+      "due": null,
+      "days_until": null,
+      "sensitive": false,
+      "activity": {
+        "date": "1970-01-01",
+        "days": 20796,
+        "evidence": "created"
+      },
+      "quiet": null,
+      "children": 0,
+      "dirty": null
+    }
+  ]
+}

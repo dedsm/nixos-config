@@ -1,0 +1,60 @@
+{
+  "schema": "brain.reviews/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "subjects": [
+    {
+      "subject": null,
+      "title": "Me",
+      "evidence": {
+        "page": {
+          "path": "resources/evidence-self.md",
+          "stem": "evidence-self",
+          "title": "Evidence",
+          "sensitive": false
+        },
+        "count": 2,
+        "latest": {
+          "date": "2026-11-20",
+          "text": "shipped the kickoff notes"
+        }
+      },
+      "reviews": [
+        {
+          "path": "resources/review-example.md",
+          "stem": "review-example",
+          "title": "Review",
+          "sensitive": false,
+          "due": "2027-01-08",
+          "days_until": 30,
+          "status": "planned"
+        }
+      ],
+      "next": {
+        "path": "resources/review-example.md",
+        "stem": "review-example",
+        "title": "Review",
+        "sensitive": false,
+        "due": "2027-01-08",
+        "days_until": 30,
+        "status": "planned",
+        "window": {
+          "from": "2026-12-01",
+          "from_exclusive": false,
+          "to": "2027-01-08"
+        },
+        "in_window": 0
+      },
+      "cycle": null,
+      "actions": []
+    }
+  ]
+}

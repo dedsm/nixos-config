@@ -76,7 +76,17 @@
       "required": [
         "brain.day",
         "brain.health",
-        "brain.ui"
+        "brain.ui",
+        "brain.pages",
+        "brain.page",
+        "brain.links",
+        "brain.series",
+        "brain.prep",
+        "brain.meetings",
+        "brain.reviews",
+        "brain.perf",
+        "brain.evidence",
+        "brain.inbox"
       ],
       "properties": {
         "brain.day": {
@@ -86,6 +96,36 @@
           "type": "integer"
         },
         "brain.ui": {
+          "type": "integer"
+        },
+        "brain.pages": {
+          "type": "integer"
+        },
+        "brain.page": {
+          "type": "integer"
+        },
+        "brain.links": {
+          "type": "integer"
+        },
+        "brain.series": {
+          "type": "integer"
+        },
+        "brain.prep": {
+          "type": "integer"
+        },
+        "brain.meetings": {
+          "type": "integer"
+        },
+        "brain.reviews": {
+          "type": "integer"
+        },
+        "brain.perf": {
+          "type": "integer"
+        },
+        "brain.evidence": {
+          "type": "integer"
+        },
+        "brain.inbox": {
           "type": "integer"
         }
       }

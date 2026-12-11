@@ -1,0 +1,40 @@
+{
+  "schema": "brain.inbox/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "path": "raw/inbox.md",
+  "entries": [
+    {
+      "id": "e-951584cd",
+      "stamp": "2026-12-01 09:30",
+      "text": "look into the backup schedule",
+      "about": [],
+      "committed": false,
+      "actions": []
+    },
+    {
+      "id": "e-08a7764d",
+      "stamp": "2026-12-01 10:15",
+      "text": "re: [[project-x]] — ask when the first review is",
+      "about": [
+        {
+          "path": "projects/project-x.md",
+          "stem": "project-x",
+          "title": "Project X",
+          "sensitive": false
+        }
+      ],
+      "committed": false,
+      "actions": []
+    }
+  ],
+  "captures": []
+}

@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.series/1",
+  "description": "The document `brain meet --series --json` prints: every series and where it stands (design v21 §1.9). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "series"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.series/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "series": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "stem",
+          "title",
+          "sensitive",
+          "status",
+          "with",
+          "one_to_one",
+          "cadence",
+          "cadence_label",
+          "last",
+          "next",
+          "days_until",
+          "next_label",
+          "overdue",
+          "planned",
+          "open_topics",
+          "owe",
+          "owed",
+          "tasks_state",
+          "actions"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "stem": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "with": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "stem",
+                "title",
+                "sensitive"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "stem": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "sensitive": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "one_to_one": {
+            "type": "boolean"
+          },
+          "cadence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cadence_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "days_until": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "next_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overdue": {
+            "type": "boolean"
+          },
+          "planned": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "path",
+              "stem",
+              "title",
+              "sensitive"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "stem": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "sensitive": {
+                "type": "boolean"
+              }
+            }
+          },
+          "open_topics": {
+            "type": "integer"
+          },
+          "owe": {
+            "type": "integer"
+          },
+          "owed": {
+            "type": "integer"
+          },
+          "tasks_state": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {}
+          }
+        }
+      }
+    }
+  }
+}
