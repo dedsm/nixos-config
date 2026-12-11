@@ -19,7 +19,8 @@ function meta(i) {
 }
 
 function itemRow(key, item, text, extra) {
-  return { key, item, text: `${item.title} ${text}`, actions: item.actions ?? [], stem: item.stem ?? item.series?.stem ?? null, ...extra };
+  return { key, item, text: `${item.title} ${text}`, actions: item.actions ?? [], stem: item.stem ?? item.series?.stem ?? null,
+    ident: item.id ? { id: item.id, title: item.title } : null, ...extra };
 }
 
 export function rows(doc) {

@@ -4,26 +4,31 @@
   "generated_at": "<generated_at>",
   "store": {
     "path": "<store>",
-    "version": 21,
-    "cli_version": 21,
+    "version": 22,
+    "cli_version": 22,
     "state": "unlocked",
     "interrupted": false,
     "remedy": null
   },
-  "path": "raw/inbox.md",
+  "path": "raw/inbox",
   "entries": [
     {
-      "id": "e-951584cd",
+      "id": "e-ab048795",
+      "path": "raw/inbox/2026-12-01-0930-e-ab048795.md",
       "stamp": "2026-12-01 09:30",
       "text": "look into the backup schedule",
       "about": [],
+      "item": null,
+      "from": null,
+      "module": null,
       "committed": false,
       "actions": []
     },
     {
-      "id": "e-08a7764d",
+      "id": "e-d3dcb8d3",
+      "path": "raw/inbox/2026-12-01-1015-e-d3dcb8d3.md",
       "stamp": "2026-12-01 10:15",
-      "text": "re: [[project-x]] — ask when the first review is",
+      "text": "ask when the first review is",
       "about": [
         {
           "path": "projects/project-x.md",
@@ -32,6 +37,9 @@
           "sensitive": false
         }
       ],
+      "item": null,
+      "from": null,
+      "module": null,
       "committed": false,
       "actions": []
     }

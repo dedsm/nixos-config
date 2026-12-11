@@ -3,6 +3,7 @@ messages the writers produce, against real git history."""
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -288,55 +289,90 @@ class SyncMigrations(StoreCase):
         self.assertEqual(self.status(), "")
 
 
-class V21Bump(StoreCase):
-    """v20 -> v21 is mechanical for a store the branch's CLI made (encrypted, unlocked): the
-    manual files come back (the v21 manual adds `.agents/rules/app.md` and a pointer in
-    AGENTS.md), the stamp follows, and nothing else in the store changes: no page, no `raw/`
-    file, no `modules/` folder. A never-encrypted store is refused and pointed at the shipped
-    manual."""
+class V22Bump(StoreCase):
+    """v21 -> v22 is mechanical for a store the branch's CLI made (encrypted, unlocked): the
+    manual files come back, `raw/inbox.md` becomes one file per line under `raw/inbox/` (its
+    stamp, `re: [[page]] —` prefix and text carried over) and is deleted, the stamp follows, and
+    no page changes. A never-encrypted store is refused and pointed at the shipped manual."""
 
-    def v20_manual(self):
-        """The store as a v20 CLI left it: no app.md, an older AGENTS.md, stamped 20."""
-        (self.store / ".agents/rules/app.md").unlink()
-        agents = self.store / "AGENTS.md"
-        agents.write_text(agents.read_text(encoding="utf-8").replace(
-            "brain-template v21", "brain-template v20"), encoding="utf-8")
-        (self.store / ".brain-version").write_text("20\n", encoding="utf-8")
-        self.ok("commit", ".agents/rules/app.md", "AGENTS.md", ".brain-version")
+    V21_INBOX = ("# Inbox\n\nUnprocessed captures. Compile into pages, then delete the line.\n\n"
+                 "- 2026-12-01 09:30 — look into the backup schedule\n"
+                 "- 2026-12-01 10:15 — re: [[kept]] — ask when the first review is\n"
+                 "- 2026-12-01 10:15 — re: [[kept]] — ask when the first review is\n"
+                 "- hand written, no stamp\n"
+                 "- 2026-12-02 08:00 — re: [[nowhere]] — a \"quoted\" note: with a colon\n")
 
-    @budget(11, "two commits to set the store up, a sync (two commits) and a second no-op sync, all through the real gate over git-crypt")
-    def test_a_store_stamped_20_syncs_mechanically_to_21(self):
-        b = load_brain()
-        self.assertEqual(CLI, 21)
+    def v21_store(self):
+        """The store as a v21 CLI left it: one inbox file, an older manual, stamped 21."""
         self.ok("new", "project", "kept")
         self.ok("commit", "projects/kept.md")
-        self.v20_manual()
+        (self.store / "raw" / "inbox.md").write_text(self.V21_INBOX, encoding="utf-8")
+        agents = self.store / "AGENTS.md"
+        agents.write_text(agents.read_text(encoding="utf-8").replace(
+            "brain-template v22", "brain-template v21"), encoding="utf-8")
+        (self.store / ".brain-version").write_text("21\n", encoding="utf-8")
+        self.ok("commit", "raw/inbox.md", "AGENTS.md", ".brain-version")
+
+    @budget(14, "two commits to set the store up, a sync (two commits) and a second no-op sync, all through the real gate over git-crypt")
+    def test_a_store_stamped_21_syncs_mechanically_to_22(self):
+        b = load_brain()
+        self.assertEqual(CLI, 22)
+        self.v21_store()
         n = self.count()
         r = self.ok("sync")
-        self.assertIn("stamped v21", r.stdout)
-        self.assertEqual((self.store / ".brain-version").read_text(encoding="utf-8"), "21\n")
-        # a rules file sync creates is the template's bytes (it is not a page to normalize)
-        self.assertEqual((self.store / ".agents/rules/app.md").read_bytes(),
-                         (TEMPLATES / ".agents/rules/app.md").read_bytes())
-        self.assertIn("brain-template v21", (self.store / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIn("stamped v22", r.stdout)
+        self.assertEqual((self.store / ".brain-version").read_text(encoding="utf-8"), "22\n")
+        self.assertIn("brain-template v22", (self.store / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertEqual(self.status(), "")
         self.assertEqual(self.count(), n + 2)
         subjects = self.git("log", "-2", "--format=%s").stdout.splitlines()
-        self.assertEqual(subjects, ["brain sync: stamp v21",
-                                    "brain sync: mechanical refresh (v20 \u2192 v21)"])
+        self.assertEqual(subjects, ["brain sync: stamp v22",
+                                    "brain sync: mechanical refresh (v21 \u2192 v22)"])
         for m in self.git("log", "-2", "--format=%B%x00").stdout.split("\0"):
             if m.strip():
                 self.assertTrue(b.is_generated_message(m.strip()), m)
                 self.assertTrue(m.strip().endswith("\n\nBrain-Mechanical: true"), m)
-        changed = self.git("show", "--name-only", "--format=", "HEAD~1", "HEAD").stdout.split()
-        content = [p for p in changed if re.match(
-            r"(areas|goals|projects|resources|archive|raw|modules)/", p)]
-        self.assertEqual(content, [], "a sync changes the manual, the stamp and generated files only")
-        self.assertIn("AGENTS.md", changed)
-        self.assertIn(".agents/rules/app.md", changed)
-        self.assertFalse((self.store / "modules").exists(), "a sync creates no modules/ folder")
+        changed = self.git("show", "--name-status", "--format=", "HEAD~1", "HEAD").stdout.split("\n")
+        self.assertIn("D\traw/inbox.md", changed)
+        self.assertFalse((self.store / "raw" / "inbox.md").exists())
+        pages = [p for p in changed if re.match(r"\w\t(areas|goals|projects|resources|archive|modules)/", p)]
+        self.assertEqual(pages, [], "a sync changes no page")
+        # every line became one file (the repeated line, same minute, is one capture)
+        entries = json.loads(self.ok("inbox", "--json").stdout)["entries"]
+        self.assertEqual([(e["stamp"], e["text"], [a["stem"] for a in e["about"]]) for e in entries],
+                         [("2026-12-01 09:30", "look into the backup schedule", []),
+                          ("2026-12-01 10:15", "ask when the first review is", ["kept"]),
+                          ("2026-12-02 08:00", 'a "quoted" note: with a colon', []),
+                          ("2026-12-09 12:00", "hand written, no stamp", [])])     # the clock's
+        self.assertTrue(all(e["committed"] for e in entries))
+        first = (self.store / entries[1]["path"]).read_text(encoding="utf-8")
+        self.assertEqual(first, '---\ncaptured: 2026-12-01 10:15\nabout: "[[kept]]"\n---\n'
+                                "ask when the first review is\n")
+        self.assertRegex(entries[1]["path"], r"^raw/inbox/2026-12-01-1015-e-[0-9a-f]{8}\.md$")
+        r = self.b("check")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("`about` [[nowhere]] names no single page", r.stderr)   # a warning
+        self.assertIn('about: "[[nowhere]]"\n', (self.store / entries[2]["path"]).read_text(
+            encoding="utf-8"))
         r = self.ok("sync")
         self.assertEqual(self.count(), n + 2, r.stdout + self.git("log", "-1", "--stat").stdout)
+
+    def test_a_dry_run_names_the_inbox_move_and_changes_nothing(self):
+        self.v21_store()
+        r = self.ok("sync", "--dry-run")
+        self.assertIn("inbox    raw/inbox.md \u2192 raw/inbox/", r.stdout)
+        self.assertTrue((self.store / "raw" / "inbox.md").is_file())
+        self.assertEqual(self.status(), "")
+
+    def test_an_uncommitted_inbox_file_is_left_alone_and_the_sync_still_runs(self):
+        self.ok("new", "project", "kept")
+        self.ok("commit", "projects/kept.md")
+        (self.store / "raw" / "inbox.md").write_text(self.V21_INBOX, encoding="utf-8")   # untracked
+        self.old_stamp()
+        r = self.ok("sync")
+        self.assertTrue((self.store / "raw" / "inbox.md").is_file())
+        self.assertFalse((self.store / "raw" / "inbox").exists())
+        self.assertIn("stamped v22", r.stdout)
 
     def test_init_creates_no_modules_folder_either(self):
         self.assertFalse((self.store / "modules").exists())

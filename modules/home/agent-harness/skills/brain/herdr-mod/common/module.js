@@ -13,7 +13,7 @@ export function rows(doc) {
   const out = [];
   for (const it of doc.items) {
     out.push({ key: it.id, item: it, text: `${it.title} ${it.date ?? ""} ${it.group ?? ""}`, actions: it.actions ?? [],
-      stem: it.page?.stem ?? null });
+      stem: it.page?.stem ?? null, ident: it.id ? { id: it.id, title: it.title } : null });
   }
   return out;
 }

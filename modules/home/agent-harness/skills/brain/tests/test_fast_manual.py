@@ -1,5 +1,5 @@
 """The manual that ships into stores (templates/AGENTS.md, templates/CLAUDE.md,
-templates/.agents/rules/) and SKILL.md describe v21 as a whole: they name every
+templates/.agents/rules/) and SKILL.md describe v22 as a whole: they name every
 verb the CLI has, carry the version the CLI is at, hold no number a config key
 now owns, and say how to commit, how to unlock and what to do when two machines
 changed one file. Size and placeholders are test_fast_manual_size and
@@ -32,8 +32,8 @@ class Version(unittest.TestCase):
         self.assertIsNotNone(m, "AGENTS.md has no `brain-template vN` comment")
         self.assertEqual(int(m.group(1)), load_brain().TEMPLATE_VERSION)
 
-    def test_v21(self):
-        self.assertEqual(load_brain().TEMPLATE_VERSION, 21)
+    def test_v22(self):
+        self.assertEqual(load_brain().TEMPLATE_VERSION, 22)
 
 
 class Verbs(SandboxCase):
@@ -196,7 +196,7 @@ class App(unittest.TestCase):
     def test_it_says_what_the_space_is_and_what_an_agent_receives_from_it(self):
         text = " ".join(self.TEXT.split())
         for needle in ("herdr", "`brain ui`", "hand-off", "`file_entry`", "`brain inbox --json`",
-                       "re: [[stem]] —", "`process_inbox`", "[ui]", "modules/<name>.toml",
+                       "raw/inbox/", "--item", "`process_inbox`", "[ui]", "modules/<name>.toml",
                        "brain module", "brain do", "brain capture", "--commit", "--about",
                        "brain pages", "brain page <ref>", "brain.write/1", "session.agent"):
             with self.subTest(needle=needle):
@@ -210,7 +210,7 @@ class App(unittest.TestCase):
     def test_the_core_points_at_it_and_states_the_capture_convention(self):
         core = " ".join(AGENTS.split())
         self.assertIn("`app.md`", core)
-        self.assertIn("re: [[stem]] —", core)
+        self.assertIn("`raw/inbox/` is the one exception", core)
         self.assertIn("brain space", core)
 
     def test_the_core_and_the_rules_use_the_resolved_store_not_a_fixed_path(self):

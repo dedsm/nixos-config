@@ -4,7 +4,7 @@ v_flex .size_full
   div :id[Str("w-1")]
     text "reload  /s/projects/a.md"
   div :id[Str("w-2")]
-    text "reload  /s/raw/inbox.md"
+    text "reload  /s/raw/inbox/2026-12-09-0900-e-08a7764d.md"
   div :id[Str("w-3")]
     text "reload  /s/modules/x.toml"
   div :id[Str("w-4")]

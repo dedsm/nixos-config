@@ -40,6 +40,21 @@ export function putFocus(stem) {
   setShared("brain.focus", stem);
 }
 
+// The item the focused row is (an item id, as brain.day / brain.module give it) and the view it was
+// selected in (a view id), each or null: what the capture dialog opened from a key or the palette
+// records as `--item` and `--from`. Ids only, like the stem above.
+export function getFocusItem() {
+  const v = shared("brain.focus.item");
+  if (!v || typeof v !== "object") return { item: null, view: null };
+  return { item: isId(v.item) ? v.item : null, view: isId(v.view) ? v.view : null };
+}
+export function putFocusItem(f) {
+  if (f !== null && ((f.item !== null && !isId(f.item)) || (f.view !== null && !isId(f.view)))) {
+    throw new Error("brain.focus.item holds an item id and a view id");
+  }
+  setShared("brain.focus.item", f === null ? null : { item: f.item, view: f.view });
+}
+
 // A wall-clock stamp (epoch ms) for the entries of shared() that expire: when a capture was made, when
 // a copy started making the session. Never a store date.
 export const clock = () => {

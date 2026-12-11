@@ -128,8 +128,6 @@ DIRECT_READS = {
     "_gen_snapshot": "the generated files' working bytes, kept to put them back (never parsed)",
     "_rollback": "the pre-image of a write set, written back as bytes (never parsed)",
     "_write_plan": "the pre-images of a write set, kept to put them back (never parsed)",
-    "_exec_inbox": "the inbox's working bytes, kept to put them back (read as text through "
-                   "`_read_store`)",
     "cmd_edit": "the page's bytes before and after the editor ran, to tell whether it changed",
 }
 
@@ -258,9 +256,9 @@ class StagedNames(unittest.TestCase):
         self.assertIn("-z", calls[0])
 
     def test_the_name_only_readers(self):
-        b, calls = self.staged("raw/r\u00e9union.md\0raw/inbox.md\0")
-        self.assertEqual(b._staged_raw_modifications(), ["raw/r\u00e9union.md"])
-        self.assertEqual([p.name for p in b._staged_pages()], ["r\u00e9union.md", "inbox.md"])
+        b, calls = self.staged("raw/r\u00e9union.md\0raw/inbox/a.md\0")
+        self.assertEqual(b._staged_raw_modifications(), ["raw/r\u00e9union.md", "raw/inbox/a.md"])
+        self.assertEqual([p.name for p in b._staged_pages()], ["r\u00e9union.md", "a.md"])
         self.assertTrue(all("-z" in c for c in calls), calls)
 
 

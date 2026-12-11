@@ -7,11 +7,13 @@ description: "Workflows for capturing or ingesting information, answering questi
 
 ### 1. CAPTURE / INGEST — "track this", "remember", an info dump
 
-0. **Process the inbox first if it has entries.** `raw/inbox.md` holds one-line captures made
-   outside a session with **`brain capture`**. For each: route it (update an existing page, create
-   one, file a dstask, reference an external issue, save it as reference knowledge in `resources/`,
-   or drop it), then **delete that line** — the pending count is the backlog, so nothing else needs
-   tracking.
+0. **Process the inbox first if it has entries.** `raw/inbox/` holds one file per capture, made
+   outside a session with **`brain capture`** (`brain inbox --json` lists them oldest first). Each
+   says what it is about in its frontmatter (`about`, `item`, `from`): route it there (update an
+   existing page, create one, file a dstask, reference an external issue, save it as reference
+   knowledge in `resources/`, or drop it), then **`git rm` the file and commit both together**
+   through `brain commit` — the file count is the backlog, so nothing else needs tracking. A
+   capture file is never edited.
 1. If the input is substantial source material, save it verbatim to `raw/YYYY-MM-DD-slug.md`
    (**`brain capture - --title <slug>`** does this from stdin) — skip for trivial one-liners.
 2. Create or update the page: **`brain new <kind> <slug> --summary "…" [--status …]`** for a new

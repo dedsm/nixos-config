@@ -2,7 +2,7 @@ v_flex :id[Str("brain-undo")] :track_focus[Number(0.0)] :on_key_down(fn) .size_f
   div .text_size[Number(15.0)] .font_semibold
     text "Undo a capture"
   div .text_size[Number(11.5)] .text_color[Str("<color>")]
-    text "enter removes the selected line from the inbox (a second commit; nothing else changes)"
+    text "enter deletes the selected capture from the inbox (a second commit; nothing else changes)"
   div .text_size[Number(12.5)] .text_color[Str("<color>")]
     text "no recent capture is still in the inbox"
   h_flex .gap[Number(8.0)] .items_center

@@ -5,6 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { ofPage } from "./handoffs.js";
+import { nameOf } from "./ui.js";
 
 // The slice of brain.ui a popup or dialog needs, as plain JSON (no title, nothing persisted).
 export const flowUi = (ui) => ({ store: { path: ui?.store?.path ?? null }, session: ui?.session ?? null, handoffs: ui?.handoffs ?? {} });
@@ -23,12 +24,18 @@ export function itemActions(row, pageDoc) {
 // page other than the row's (a followed link, or a j/k since the last open) the target is that page,
 // with the items the panel draws for it: the buttons on screen are what a mnemonic runs. Otherwise it
 // is the row (a detail that is not a page, such as a review's, draws the row's own actions). The stem
-// is the panel's when it has one: what `e` edits and `c` captures about. {stem, items}.
+// is the panel's when it has one: what `e` edits and `c` captures about. `ident` is the item `c`
+// captures on, {id, title}, or null: the row's own (rows that have an id carry one: a task, a
+// milestone, a page of a module) or, for a followed page, the page's path once it has loaded.
+// {stem, items, ident}.
 export function targetOf(row, shown) {
   const stem = shown?.stem ?? null;
-  if (shown?.page === true && stem && (!row || row.stem !== stem)) return { stem, items: itemActions(null, shown.doc ?? null) };
-  if (!row) return { stem, items: [] };
-  return { stem: stem ?? row.stem ?? null, items: itemActions(row, shown?.page === true ? shown.doc ?? null : null) };
+  if (shown?.page === true && stem && (!row || row.stem !== stem)) {
+    const p = shown.doc?.page;
+    return { stem, items: itemActions(null, shown.doc ?? null), ident: p?.path ? { id: p.path, title: nameOf(p) } : null };
+  }
+  if (!row) return { stem, items: [], ident: null };
+  return { stem: stem ?? row.stem ?? null, items: itemActions(row, shown?.page === true ? shown.doc ?? null : null), ident: row.ident ?? null };
 }
 
 // The hand-offs among them, and the mnemonic table of the writes.

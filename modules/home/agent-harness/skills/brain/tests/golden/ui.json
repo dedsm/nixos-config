@@ -3,8 +3,8 @@
   "generated_at": "<generated_at>",
   "store": {
     "path": "<store>",
-    "version": 21,
-    "cli_version": 21,
+    "version": 22,
+    "cli_version": 22,
     "state": "unlocked",
     "interrupted": false,
     "remedy": null
@@ -240,8 +240,8 @@
     "folder": "<store>"
   },
   "handoffs": {
-    "process_inbox": "Process the brain inbox (raw/inbox.md) with the brain skill: file each entry, then commit.",
-    "file_entry": "File the brain inbox entry {entry_id} (run brain inbox --json to read it) with the brain skill, then remove it from raw/inbox.md and commit.",
+    "process_inbox": "Process the brain inbox (the files in raw/inbox/) with the brain skill: file each capture into the page it is about, delete the file, then commit.",
+    "file_entry": "File the brain inbox capture {path} with the brain skill: it says what it is about; file it there, delete the file, then commit.",
     "summarise_meeting": "Summarise the meeting {path} with the brain skill: fill ## Notes and ## Decisions from what is on the page and what I tell you; carry decisions that outlive it to the series' parent. Ask before writing.",
     "draft_review": "Draft ## Assessment of the review {path} from its ## Evidence (run brain perf {stem} --write first if the region is stale). Show me the draft before writing.",
     "update_page": "Review {path} with the brain skill: compare status, next and Current state with its recent activity and log, propose changes, and wait for my OK.",
@@ -250,9 +250,14 @@
   "capture": {
     "forms": {
       "inbox": "{text}",
-      "about": "re: [[{stem}]] — {text}"
+      "about": "{text}"
     },
-    "raw_over_chars": 500
+    "raw_over_chars": 500,
+    "where": {
+      "about": "Saved as a capture about {title}: the session files it into that page.",
+      "module": "Saved as a capture through the {module} template.",
+      "inbox": "Saved as a capture about nothing in particular: the session decides where it goes."
+    }
   },
   "keys": {
     "reserved": [

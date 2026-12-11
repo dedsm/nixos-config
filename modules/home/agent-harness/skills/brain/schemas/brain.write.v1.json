@@ -146,12 +146,15 @@
         "object",
         "null"
       ],
-      "description": "What the write made, for a caller that must refer to it: `entry` (the inbox entry a capture added or a drop removed, as `brain inbox --json` names it) and `topic` (the id `brain tick` takes, for `meet --topic`). Null when the write made nothing a caller refers to.",
+      "description": "What the write made, for a caller that must refer to it: `entry` (the inbox capture a capture wrote or a drop deleted, as `brain inbox --json` names it), `path` (its file under raw/inbox/, since v22) and `topic` (the id `brain tick` takes, for `meet --topic`). Null when the write made nothing a caller refers to.",
       "properties": {
         "entry": {
           "type": "string"
         },
         "topic": {
+          "type": "string"
+        },
+        "path": {
           "type": "string"
         }
       }

@@ -383,44 +383,66 @@ class Inbox(Reads):
         self.put("resources/digest-done.md", fm("Digest", "resource", "active", tags=["digest"],
                                                 extra="source: raw/2026-12-01-done.md\n"))
         doc = self.j("inbox")
-        self.assertEqual(doc["path"], "raw/inbox.md")
+        self.assertEqual(doc["path"], "raw/inbox")
         e = doc["entries"]
         self.assertEqual([x["stamp"] for x in e], ["2026-12-01 09:30", "2026-12-01 10:15"])
         self.assertEqual(e[0]["text"], "look into the backup schedule")
         self.assertEqual(e[0]["about"], [])
         self.assertEqual([a["stem"] for a in e[1]["about"]], ["project-x"])
-        self.assertEqual(e[1]["text"], "re: [[project-x]] — ask when the first review is")
+        self.assertEqual(e[1]["text"], "ask when the first review is")
         self.assertRegex(e[0]["id"], r"^e-[0-9a-f]{8}$")
+        self.assertEqual(e[0]["path"], f"raw/inbox/2026-12-01-0930-{e[0]['id']}.md")
+        self.assertEqual((e[0]["item"], e[0]["from"], e[0]["module"]), (None, None, None))
         self.assertEqual((e[0]["committed"], e[0]["actions"]), (False, []))
+        # the capture files are not "raw files nothing digests": only the others are
         self.assertEqual(doc["captures"], [{"path": "raw/2026-12-05-notes.md",
                                             "date": "2026-12-05", "digested": False}])
 
-    def test_the_id_is_the_sha1_of_the_line_as_stored(self):
+    def test_the_id_is_the_sha1_of_the_files_whole_content(self):
         import hashlib
         self.seed("full")
-        line = "- 2026-12-01 09:30 — look into the backup schedule"
-        want = "e-" + hashlib.sha1(line.encode()).hexdigest()[:8]
-        self.assertEqual(self.j("inbox")["entries"][0]["id"], want)
+        for e in self.j("inbox")["entries"]:
+            content = self.read(e["path"])
+            self.assertEqual(e["id"], "e-" + hashlib.sha1(content.encode()).hexdigest()[:8])
 
-    def test_entries_are_the_lines_of_raw_inbox(self):
+    def test_entries_are_the_files_of_raw_inbox_oldest_first_then_by_path(self):
         self.seed("full")
-        lines = [ln for ln in self.read("raw/inbox.md").splitlines() if ln.startswith("- ")]
+        late = "---\ncaptured: 2026-12-01 09:30\n---\nsame minute, later name\n"
+        sha = "e-" + __import__("hashlib").sha1(late.encode()).hexdigest()[:8]
+        self.put(f"raw/inbox/2026-12-01-0930-{sha}.md", late)
+        self.put("raw/inbox/2026-11-30-2359-e-00000000.md",
+                 "---\ncaptured: 2026-11-30 23:59\nitem: dstask:abc\nfrom: today\n"
+                 "module: reading-list\n---\nfirst\n")
         entries = self.j("inbox")["entries"]
-        self.assertEqual(len(entries), len(lines))
-        for ln, e in zip(lines, entries):
-            self.assertTrue(ln.endswith(e["text"]))
+        self.assertEqual(len(entries), 4)
+        self.assertEqual([e["stamp"] for e in entries],
+                         ["2026-11-30 23:59", "2026-12-01 09:30", "2026-12-01 09:30",
+                          "2026-12-01 10:15"])
+        first = entries[0]
+        self.assertEqual((first["id"], first["item"], first["from"], first["module"]),
+                         ("e-00000000", "dstask:abc", "today", "reading-list"))
+        same_minute = [e["path"] for e in entries[1:3]]
+        self.assertEqual(same_minute, sorted(same_minute))
 
-    def test_an_unstamped_line_has_no_stamp_and_identical_lines_share_an_id(self):
-        self.put("raw/inbox.md", "# Inbox\n\n- hand written\n- hand written\n")
-        e = self.j("inbox")["entries"]
-        self.assertEqual((e[0]["stamp"], e[0]["text"]), (None, "hand written"))
-        self.assertEqual(e[0]["id"], e[1]["id"])
+    def test_a_file_without_frontmatter_or_stamp_is_all_text_with_no_stamp(self):
+        self.put("raw/inbox/hand-written.md", "just a line\nand another\n")
+        (e,) = self.j("inbox")["entries"]
+        self.assertEqual((e["stamp"], e["text"], e["about"]), (None, "just a line\nand another", []))
+        self.assertRegex(e["id"], r"^e-[0-9a-f]{8}$")
 
-    def test_committed_is_the_line_in_head(self):
+    def test_a_multi_line_text_is_one_entry_and_links_in_it_count_as_about(self):
         self.seed("full")
+        self.ok("capture", "--about", "project-x", "see [[example-area]]\nand more")
+        e = self.j("inbox")["entries"][-1]
+        self.assertEqual(e["text"], "see [[example-area]]\nand more")
+        self.assertEqual([a["stem"] for a in e["about"]], ["project-x", "example-area"])
+
+    def test_committed_is_the_file_in_head(self):
+        self.seed("full")
+        first = self.j("inbox")["entries"][0]["path"].rsplit("/", 1)[1]
 
         def head(b):
-            b._head_text = lambda relp: "# Inbox\n\n- 2026-12-01 09:30 — look into the backup schedule\n"
+            b._inbox_in_head = lambda: {first}
         e = self.j("inbox", setup=head)["entries"]
         self.assertEqual([x["committed"] for x in e], [True, False])
 
@@ -431,7 +453,7 @@ class Inbox(Reads):
             real = b._read_store
 
             def read(path, *a, **k):
-                if str(path).endswith("inbox.md"):
+                if "/raw/inbox/" in str(path):
                     raise b.StoreLocked(path)
                 return real(path, *a, **k)
             b._read_store = read
@@ -446,8 +468,10 @@ class Inbox(Reads):
 
     def test_the_text_form(self):
         self.seed("full")
+        self.ok("capture", "two\n   lines")
         out = self.text("inbox")
         self.assertIn("look into the backup schedule", out)
+        self.assertIn("two lines", out)      # the list shows a capture on one line
 
 
 if __name__ == "__main__":

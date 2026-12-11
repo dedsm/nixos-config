@@ -116,9 +116,10 @@ class BrainSpaceDocs(unittest.TestCase):
             self.assertIn(name, self.space, name)
         self.assertNotIn("being built", self.space)
 
-    def test_the_v21_bump_and_the_manual_are_described(self):
+    def test_the_v21_and_v22_bumps_and_the_manual_are_described(self):
         for name in ("### v21 is a mechanical bump too", "`app.md`", "`modules/`", "(v20 → v21)",
-                     "`V21Bump`", "`$STORE`", "hand-off", "`re: [[stem]] —"):
+                     "`V21Bump`", "`$STORE`", "hand-off", "### v22: one file per inbox capture",
+                     "`V22Bump`", "(v21 → v22)", "`raw/inbox/<YYYY-MM-DD-HHMM>-<id>.md`"):
             self.assertIn(name, self.skill, name)
 
     def test_the_herdr_doc_covers_the_install_the_keys_and_the_resume(self):

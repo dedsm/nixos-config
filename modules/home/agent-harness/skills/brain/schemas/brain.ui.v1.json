@@ -345,7 +345,8 @@
       "type": "object",
       "required": [
         "forms",
-        "raw_over_chars"
+        "raw_over_chars",
+        "where"
       ],
       "properties": {
         "forms": {
@@ -365,8 +366,28 @@
         },
         "raw_over_chars": {
           "type": "integer"
+        },
+        "where": {
+          "type": "object",
+          "required": [
+            "about",
+            "module",
+            "inbox"
+          ],
+          "properties": {
+            "about": {
+              "type": "string"
+            },
+            "module": {
+              "type": "string"
+            },
+            "inbox": {
+              "type": "string"
+            }
+          }
         }
-      }
+      },
+      "description": "What the capture dialog shows. `where` (since v22) are the sentences it prints under its chips, with `{title}` (the item's title on screen) and `{module}` filled by the mod. `forms` and `raw_over_chars` are kept only for a consumer that still reads them: since v22 the text is stored as typed, so the forms are the identity and no length offers a raw capture."
     },
     "keys": {
       "type": "object",

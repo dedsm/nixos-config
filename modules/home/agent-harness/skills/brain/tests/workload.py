@@ -234,13 +234,23 @@ class SeriesCase(WorkloadCase):
 # build on: `full` has a work chain with milestones and a due date, two people,
 # a 1:1 series with one held meeting, your own review and evidence pages, pages
 # for the four example store modules (a book, a maintenance job with a date, a
-# decision, a second project) and two inbox lines; `minimal` only the area, the
+# decision, a second project) and two inbox captures (one file each); `minimal` only the area, the
 # goal and project-x (no person, series, review or evidence).
 
 SEED_SERIES = "n-0000a1"
-_INBOX = ("# Inbox\n\nUnprocessed captures. Compile into pages, then delete the line.\n\n"
-          "- 2026-12-01 09:30 — look into the backup schedule\n"
-          "- 2026-12-01 10:15 — re: [[project-x]] — ask when the first review is\n")
+
+
+def _inbox_files() -> dict:
+    """The seed's two inbox captures (v22: one file each), named and hashed by
+    the CLI's own renderer: one about nothing, one about project-x."""
+    import datetime  # noqa: PLC0415
+    render = load_brain()._inbox_render
+    out = {}
+    for stamp, text, link in (("2026-12-01 09:30", "look into the backup schedule", None),
+                              ("2026-12-01 10:15", "ask when the first review is", "[[project-x]]")):
+        cap = render(datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M"), text, link)
+        out[cap["path"]] = cap["content"]
+    return out
 
 
 def _work_chain() -> dict:
@@ -274,7 +284,7 @@ def profile_groups(profile: str = "full") -> list:
                                          due="2026-12-14", tags=["maintenance"]),
         "resources/plain-text-notes.md": fm("Keep notes in plain text", "resource", "active",
                                             tags=["decision"]),
-        "raw/inbox.md": _INBOX,
+        **_inbox_files(),
     }
     second = {
         f"resources/{sid}.md": fm("1:1 with Pat", "resource", "active", created="2026-12-01",

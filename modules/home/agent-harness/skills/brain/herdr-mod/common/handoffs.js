@@ -1,19 +1,21 @@
 // Hand-offs to the session (design v21 §3.4): judgment is never done by the app. A hand-off is a
-// template of `brain ui` (`handoffs`) filled with the item's neutral fields (path, stem, entry id, the
-// store) and typed into the session. Which buttons exist comes from the documents: an action with a
+// template of `brain ui` (`handoffs`) filled with the item's neutral fields (path, stem, the store)
+// and typed into the session. Which buttons exist comes from the documents: an action with a
 // `handoff`, or a page's `handoffs` list. This file is the one place that names a template key: the
-// two hand-offs the mod itself offers (the inbox's, which belongs to no item, and the session's own
-// first message). Nothing here is a status, a kind or a path.
+// hand-offs the mod itself offers (the inbox's, which belongs to no item, the capture dialog's for the
+// file it just wrote, and the session's own first message). Nothing here is a status, a kind or a path.
 import { own } from "./ui.js";
 
-// The inbox-wide hand-off: the Inbox header and the capture dialog's "Save & process".
+// The inbox-wide hand-off: the Inbox header's button.
 export const PROCESS = { key: "process_inbox", label: "Process the inbox" };
+// The capture dialog's "Save & send to the session": the file it just wrote, as {path}.
+export const FILE = { key: "file_entry", label: "File this capture" };
 // The session's first message when it is made by "Open session" rather than by a hand-off.
 // scan-allow-begin:handoff_key
 export const OPEN_KEY = "open";
 // scan-allow-end:handoff_key
 
-const PLACEHOLDER = /\{(path|stem|title|entry_id|store)\}/g;
+const PLACEHOLDER = /\{(path|stem|title|store)\}/g;
 
 // The template with its placeholders replaced, or {error} when the store has no such template or a
 // placeholder had nothing to fill it (a half-filled message must never reach a terminal).

@@ -1,0 +1,7 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "about: Saved as a capture about Project X: the session files it into that page."
+  div :id[Str("ln-1")]
+    text "module: Saved as a capture through the home-maintenance template."
+  div :id[Str("ln-2")]
+    text "inbox: Saved as a capture about nothing in particular: the session decides where it goes."

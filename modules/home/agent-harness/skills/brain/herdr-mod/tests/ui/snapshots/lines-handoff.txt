@@ -1,13 +1,13 @@
 v_flex .size_full
   div :id[Str("ln-0")]
-    text "process: Process the brain inbox (raw/inbox.md) with the brain skill: file each entry, then commit."
+    text "process: Process the brain inbox (the files in raw/inbox/) with the brain skill: file each capture into the page it is about, delete the file, then commit."
   div :id[Str("ln-1")]
-    text "file an entry: File the brain inbox entry e-08a7764d (run brain inbox --json to read it) with the brain skill, then remove it from raw/inbox.md and commit."
+    text "file an entry: File the brain inbox capture raw/inbox/2026-12-09-0900-e-08a7764d.md with the brain skill: it says what it is about; file it there, delete the file, then commit."
   div :id[Str("ln-2")]
     text "a page: Review projects/project-x.md with the brain skill: compare status, next and Current state with its recent activity and log, propose changes, and wait for my OK."
   div :id[Str("ln-3")]
     text "the session's first message: This session works in the brain store <store>. Run brain day and wait."
   div :id[Str("ln-4")]
-    text "a placeholder with nothing to fill it: the \"file_entry\" hand-off needs entry_id"
+    text "a placeholder with nothing to fill it: the \"file_entry\" hand-off needs path"
   div :id[Str("ln-5")]
     text "a template this store lacks: this store has no \"summarise_meeting\" hand-off"

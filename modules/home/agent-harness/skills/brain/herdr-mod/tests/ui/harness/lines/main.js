@@ -3,7 +3,7 @@
 // hand-off texts and the argv the dialogs build. fixture.js is written by tests/ui/run.py.
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { captureArgv, chipsFor, isLong, previewLine } from "./capture.js";
+import { captureArgv, chipsFor, previewLine, whereLine } from "./capture.js";
 import { fillArgv } from "./flow.js";
 import { targetOf } from "./actions.js";
 import { fillHandoff } from "./handoffs.js";
@@ -22,9 +22,9 @@ const KINDS = {
   toast: (c) => JSON.stringify([savedText(c.about), removedText(), doneText(c.message), sentText(c.message)]),
   handoff: (c) => { const r = fillHandoff(c.ui, c.key, c.params); return r.error ?? r.text; },
   argv: (c) => JSON.stringify(fillArgv(c.argv, c.value)),
-  capture: (c) => JSON.stringify(captureArgv(c.chip, c.text, c.raw ?? null)),
-  long: (c) => String(isLong(c.text, c.over)),
-  preview: (c) => previewLine(c.template, c.text, c.stem),
+  capture: (c) => JSON.stringify(captureArgv(c.chip, c.text, c.from ?? null)),
+  preview: (c) => previewLine(c.template, c.text),
+  where: (c) => whereLine(c.where, c.chip),
   chips: (c) => JSON.stringify(chipsFor(c.args).map((x) => x.label)),
 };
 

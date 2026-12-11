@@ -1,11 +1,11 @@
 v_flex .size_full
   div :id[Str("ln-0")]
-    text "about: [\"capture\",\"--about\",\"project-x\",\"--text=webhook needs a retry budget\",\"--commit\",\"--json\"]"
+    text "about a page item: [\"capture\",\"--about=project-x\",\"--item=projects/project-x.md\",\"--from=today\",\"--text=webhook needs a retry budget\",\"--commit\",\"--json\"]"
   div :id[Str("ln-1")]
-    text "inbox: [\"capture\",\"--text=call the plumber\",\"--commit\",\"--json\"]"
+    text "about a task of no page: [\"capture\",\"--item=dstask:5f0c2d54-1111-4222-8333-944455566677\",\"--from=today\",\"--text=ask for the quote\",\"--commit\",\"--json\"]"
   div :id[Str("ln-2")]
-    text "module: [\"capture\",\"--module\",\"home-maintenance\",\"--text=gutters cleared\",\"--commit\",\"--json\"]"
+    text "inbox: [\"capture\",\"--text=call the plumber\",\"--commit\",\"--json\"]"
   div :id[Str("ln-3")]
-    text "a text that looks like an option: [\"capture\",\"--text=--drop e-00000000\",\"--commit\",\"--json\"]"
+    text "module: [\"capture\",\"--module=home-maintenance\",\"--from=module:home-maintenance\",\"--text=gutters cleared\",\"--commit\",\"--json\"]"
   div :id[Str("ln-4")]
-    text "raw: [\"capture\",\"--title\",\"meeting-notes\",\"--text=a long note\",\"--commit\",\"--json\"]"
+    text "a text that looks like an option: [\"capture\",\"--text=--drop e-00000000\",\"--commit\",\"--json\"]"

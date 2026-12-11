@@ -97,9 +97,12 @@ class CaptureModule(ModuleCase):
     def test_the_template_line_is_committed_alone(self):
         self.commit_modules("home-maintenance")
         rc, doc = self.write("call the roofer", "--module", "home-maintenance", "--commit")
-        self.assertEqual((rc, doc["ok"], doc["paths"]), (0, True, ["raw/inbox.md"]))
-        head = self.git("cat-file", "--filters", "HEAD:raw/inbox.md")
-        self.assertIn("— call the roofer (re: [[example-area]])", head)
+        self.assertEqual((rc, doc["ok"]), (0, True))
+        (path,) = doc["paths"]
+        self.assertRegex(path, r"^raw/inbox/2026-12-10-1200-e-[0-9a-f]{8}\.md$")
+        head = self.git("cat-file", "--filters", f"HEAD:{path}")
+        self.assertEqual(head, "---\ncaptured: 2026-12-10 12:00\nmodule: home-maintenance\n---\n"
+                               "call the roofer (re: [[example-area]])\n")
         self.assertEqual(doc["argv"], ["capture", "--module", "home-maintenance", "--commit"])
 
     def test_a_module_that_cannot_be_used_is_refused_and_nothing_changes(self):

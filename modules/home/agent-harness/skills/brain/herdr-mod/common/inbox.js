@@ -1,5 +1,5 @@
-// Inbox: brain.inbox/1. The entries of raw/inbox.md (another session's uncommitted capture is shown
-// dimmed), then the capture files nobody has digested yet. The entry's text comes from brain; the
+// Inbox: brain.inbox/1. The capture files of raw/inbox/ (another session's uncommitted capture is
+// shown dimmed), then the raw files nobody has digested yet. The entry's text comes from brain; the
 // mod never reads the file.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -21,7 +21,7 @@ export function row(r, sel, u) {
   const dim = r.entry && r.entry.committed === false;
   const body = r.entry
     ? v_flex().flex_1().min_w(0).gap(1)
-      .child(div().text_size(12.5).truncate().child(r.entry.text))
+      .child(div().text_size(12.5).truncate().child(String(r.entry.text).split(/\s+/).join(" ")))
       .child(div().text_size(11).text_color(t.dim).child(`${r.entry.stamp}${dim ? " · not committed" : ""}`))
     : v_flex().flex_1().min_w(0).gap(1)
       .child(div().text_size(12.5).truncate().child(r.capture.path))
@@ -42,6 +42,9 @@ function drawEntry(host, u, _docs, spec) {
       .child(div().text_size(13).child(e.text))
       .when(e.about.length > 0, (el) => el.child(factRow(u, "about", div().flex().flex_row().flex_wrap().gap(8)
         .children(e.about.map((p, i) => u.link(`ab-${i}`, nameOf(p), p.stem))))))
+      .when(Boolean(e.item), (el) => el.child(factRow(u, "item", div().text_size(12).child(e.item))))
+      .when(Boolean(e.from), (el) => el.child(factRow(u, "view", div().text_size(12).child(e.from))))
+      .when(Boolean(e.module), (el) => el.child(factRow(u, "module", div().text_size(12).child(e.module))))
       .when(!e.committed, (el) => el.child(u.note("Another session's capture: not committed yet.")))
       .when(r.actions.length > 0, (el) => el.child(actionBar(host, u, "ie", r.actions))));
 }

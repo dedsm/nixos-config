@@ -35,7 +35,7 @@ class Seed(SandboxCase):
     def test_full(self):
         self.check("full", ["resources: 4 files",
                             "goals: 1 file; projects: 2 files; areas: 1 file; resources: 5 "
-                            "files; raw: 1 file"])
+                            "files; raw: 2 files"])
 
     def test_minimal(self):
         self.check("minimal", ["goals: 1 file; projects: 1 file; areas: 1 file"])

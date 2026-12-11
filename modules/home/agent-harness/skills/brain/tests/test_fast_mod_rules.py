@@ -42,6 +42,8 @@ MODS = ("brain", "brain-open", "brain-capture", "brain-undo", "brain-session")
 
 # (file name, marker id) -> why this part of the source may break a rule.
 ALLOW = {
+    ("capture.js", "where_key"): "`inbox` is the key of brain's own `capture.where` sentence for a capture "
+                                 "about nothing, not a view",
     ("data.js", "opencmd"): "`open` is the macOS command that opens a link, not a topic state",
     ("view.js", "command"): "`focus` is the command herdr sends a mod (nextCommand), not a day section",
     ("today.js", "label"): "the word 'quiet' in a label; the numbers in it came from brain",
@@ -85,7 +87,7 @@ STATES = {"open", "struck", "ok"}
 LITERALS = STATUSES | KINDS | BUCKETS | TAGS | DAY_WORDS | STATES
 STORE_PATH_PARTS = ("raw/", "projects/", "areas/", "goals/", "resources/", "mocs/", "archive/",
                     "brain.toml", "local.toml", ".brain-version", "modules/", "/Users/", "~/")
-SHARED_KEYS = {"brain.space", "brain.tabs", "brain.focus", "brain.recent", "brain.opened",
+SHARED_KEYS = {"brain.space", "brain.tabs", "brain.focus", "brain.focus.item", "brain.recent", "brain.opened",
                "brain.session.pending", "brain.watch", "brain.strip"}
 # `<mod>.<command>` names the mod runs on itself (herdr delivers the command to a copy's nextCommand())
 MOD_COMMANDS = {"brain.show"}
@@ -435,16 +437,16 @@ class ActionRules(unittest.TestCase):
                 self.assertEqual(calls, [], f"{name} posts a notification itself")
 
     def test_no_source_holds_a_line_template(self):
-        """The capture preview substitutes into the forms brain.ui sent (or a module's template): the
-        only literals are the two placeholders, in capture.js."""
+        """capture.js shows a module's template filled with the text, and brain's `capture.where` sentence
+        with a title or module name put in: the only placeholders in any literal."""
         for name, src in self.sources().items():
             for text in string_literals(src):
                 self.assertNotIn("[[", text, f"{name}: a wikilink literal: {text!r}")
                 if name != "capture.js":
-                    for ph in ("{text}", "{stem}"):
-                        self.assertNotIn(ph, text, f"{name}: {ph} outside the capture preview")
+                    for ph in ("{text}", "{title}", "{module}"):
+                        self.assertNotIn(ph, text, f"{name}: {ph} outside the capture dialog")
         used = [t for t in string_literals(self.sources()["capture.js"]) if "{" in t]
-        self.assertEqual(sorted(set(used)), ["{stem}", "{text}"])
+        self.assertEqual(sorted(set(used)), ["{module}", "{text}", "{title}"])
 
     def action_keys(self) -> set:
         text = (SKILL / "brain.py").read_text(encoding="utf-8")

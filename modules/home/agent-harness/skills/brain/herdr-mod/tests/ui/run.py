@@ -161,7 +161,7 @@ def lines_cases(ui: dict) -> dict:
         ]},
         "handoff": {"kind": "handoff", "cases": [
             {"name": "process", "ui": ui, "key": "process_inbox", "params": {}},
-            {"name": "file an entry", "ui": ui, "key": "file_entry", "params": {"entry_id": "e-08a7764d"}},
+            {"name": "file an entry", "ui": ui, "key": "file_entry", "params": {"path": "raw/inbox/2026-12-09-0900-e-08a7764d.md"}},
             {"name": "a page", "ui": ui, "key": "update_page", "params": {"path": "projects/project-x.md", "stem": "project-x"}},
             {"name": "the session's first message", "ui": ui, "key": "open", "params": {}},
             {"name": "a placeholder with nothing to fill it", "ui": ui, "key": "file_entry", "params": {}},
@@ -173,30 +173,27 @@ def lines_cases(ui: dict) -> dict:
             {"name": "a value that looks like an option", "argv": action(page, "next")["argv"], "value": "--force"},
         ]},
         "capture": {"kind": "capture", "cases": [
-            {"name": "about", "chip": chip_about, "text": "webhook needs a retry budget"},
+            {"name": "about a page item", "chip": {"id": "about", "stem": "project-x", "item": "projects/project-x.md"}, "text": "webhook needs a retry budget", "from": "today"},
+            {"name": "about a task of no page", "chip": {"id": "about", "stem": None, "item": "dstask:5f0c2d54-1111-4222-8333-944455566677"}, "text": "ask for the quote", "from": "today"},
             {"name": "inbox", "chip": {"id": "box"}, "text": "call the plumber"},
-            {"name": "module", "chip": {"id": "module", "module": "home-maintenance"}, "text": "gutters cleared"},
+            {"name": "module", "chip": {"id": "module", "module": "home-maintenance"}, "text": "gutters cleared", "from": "module:home-maintenance"},
             {"name": "a text that looks like an option", "chip": {"id": "box"}, "text": "--drop e-00000000"},
-            {"name": "raw", "chip": {"id": "box"}, "text": "a long note", "raw": "meeting-notes"},
         ]},
-        "long": {"kind": "long", "cases": [
-            {"name": "one line", "text": "call the plumber", "over": ui["capture"]["raw_over_chars"]},
-            {"name": "a pasted note of two lines", "text": "first line\nsecond line", "over": ui["capture"]["raw_over_chars"]},
-            {"name": "a trailing newline only", "text": "call the plumber\n", "over": ui["capture"]["raw_over_chars"]},
-            {"name": "over the limit", "text": "x" * (ui["capture"]["raw_over_chars"] + 1), "over": ui["capture"]["raw_over_chars"]},
-            {"name": "at the limit", "text": "x" * ui["capture"]["raw_over_chars"], "over": ui["capture"]["raw_over_chars"]},
+        "where": {"kind": "where", "cases": [
+            {"name": "about", "where": ui["capture"]["where"], "chip": {"id": "about", "title": "Project X"}},
+            {"name": "module", "where": ui["capture"]["where"], "chip": {"id": "module", "module": "home-maintenance"}},
+            {"name": "inbox", "where": ui["capture"]["where"], "chip": {"id": "box"}},
         ]},
         "preview": {"kind": "preview", "cases": [
-            {"name": "about", "template": ui["capture"]["forms"]["about"], "text": "ask when it ships", "stem": "project-x"},
-            {"name": "inbox", "template": ui["capture"]["forms"]["inbox"], "text": "call the plumber", "stem": None},
-            {"name": "module", "template": "{text} (re: [[example-area]])", "text": "gutters cleared", "stem": None},
-            {"name": "a pasted note of two lines", "template": ui["capture"]["forms"]["inbox"], "text": "first line\nsecond   line", "stem": None},
+            {"name": "module", "template": "{text} (re: [[example-area]])", "text": "gutters cleared"},
+            {"name": "a pasted note of two lines", "template": "{text}", "text": "first line\nsecond   line"},
         ]},
         "chips": {"kind": "chips", "cases": [
-            {"name": "focused item", "args": {"aboutStem": "project-x", "aboutTitle": "Project X", "forms": ui["capture"]["forms"]}},
-            {"name": "from anywhere", "args": {"aboutStem": None, "forms": ui["capture"]["forms"]}},
-            {"name": "module tab", "args": {"aboutStem": None, "module": "home-maintenance", "moduleTemplate": "{text}", "forms": ui["capture"]["forms"]}},
-            {"name": "module tab, item focused", "args": {"aboutStem": "project-x", "aboutTitle": "Project X", "module": "reading-list", "moduleTemplate": "{text}", "forms": ui["capture"]["forms"]}},
+            {"name": "focused item", "args": {"aboutStem": "project-x", "aboutItem": "projects/project-x.md", "aboutTitle": "Project X"}},
+            {"name": "a task of no page", "args": {"aboutStem": None, "aboutItem": "dstask:5f0c2d54", "aboutTitle": "Ask for the quote"}},
+            {"name": "from anywhere", "args": {"aboutStem": None}},
+            {"name": "module tab", "args": {"aboutStem": None, "module": "home-maintenance", "moduleTemplate": "{text}"}},
+            {"name": "module tab, item focused", "args": {"aboutStem": "project-x", "aboutItem": "projects/project-x.md", "aboutTitle": "Project X", "module": "reading-list", "moduleTemplate": "{text}"}},
         ]},
     }
 
@@ -239,7 +236,7 @@ def view_cases() -> dict:
         "tabplan-skew": ("plan", {"ui": ui_major(ui), "tabs": {}, "live": []}),
         "watch": ("watch", {
             "root": "/s", "watch": ui["watch"],
-            "paths": ["/s", "/s/projects/a.md", "/s/raw/inbox.md", "/s/modules/x.toml", "/s/.git/HEAD",
+            "paths": ["/s", "/s/projects/a.md", "/s/raw/inbox/2026-12-09-0900-e-08a7764d.md", "/s/modules/x.toml", "/s/.git/HEAD",
                       "/s/.git/refs/heads/main", "/s/.git/logs/HEAD", "/s/.git/packed-refs", "/s/.git/index",
                       "/s/.git/brain/activity-v2.json", "/s/.git/objects/ab/cd", "/s/tmp", "/s/tmp/scratch.md"]}),
     }
@@ -281,8 +278,8 @@ def view_cases() -> dict:
         "capture-inbox": ("capture", capture_fixture(ui, text="call the plumber about the boiler")),
         "capture-module": ("capture", capture_fixture(ui, module="home-maintenance", template="{text} (re: [[example-area]])",
                                                       text="gutters cleared, check again in spring")),
-        "capture-long": ("capture", capture_fixture(ui, text="first line\nsecond line", about="project-x", title="Project X")),
-        "capture-long-named": ("capture", capture_fixture(ui, text="first line\nsecond line", slug="call-notes")),
+        "capture-long": ("capture", capture_fixture(ui, text="first line\nsecond line", about="project-x", item="projects/project-x.md", title="Project X")),
+        "capture-task": ("capture", capture_fixture(ui, text="ask for the quote", item="dstask:5f0c2d54-1111-4222-8333-944455566677", title="Ask for the quote")),
         "capture-refused": ("capture", capture_fixture(ui, text="call the plumber", refusal=refusal(
             "locked", "store is locked (git-crypt)", "brain encrypt --unlock (needs your GPG key)"))),
         "undo-two": ("undo", {"entries": inbox["entries"]}),

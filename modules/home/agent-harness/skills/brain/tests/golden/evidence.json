@@ -4,8 +4,8 @@
   "generated_at": "<generated_at>",
   "store": {
     "path": "<store>",
-    "version": 21,
-    "cli_version": 21,
+    "version": 22,
+    "cli_version": 22,
     "state": "unlocked",
     "interrupted": false,
     "remedy": null

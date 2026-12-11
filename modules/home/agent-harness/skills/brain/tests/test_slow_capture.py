@@ -1,7 +1,8 @@
-"""Slow tier: `capture --commit` and `--drop` on a real, encrypted store (design
-v21 §4.4): each commits only its own line, another session's uncommitted lines
-stay in the working inbox and out of every commit, the staged blob is ciphertext,
-and a refusal changes nothing."""
+"""Slow tier: `capture --commit` and `--drop` on a real, encrypted store (design v22):
+each commits only its own file, another session's uncommitted capture files stay in the
+working tree and out of every commit, the staged blob is ciphertext, a refusal changes
+nothing, and filing (a `git rm` of the file) goes through `brain commit` while an
+in-place edit is refused by the gate."""
 
 from __future__ import annotations
 
@@ -13,8 +14,9 @@ import schemacheck
 from fixture import SKILL, SandboxCase, budget, git_dates, require_tools, tclock, tree_bytes
 
 DAY = "2026-12-10"
-INBOX = "raw/inbox.md"
+INBOX = "raw/inbox"
 HEADER = b"\x00GITCRYPT\x00"
+OTHER = "---\ncaptured: 2026-12-10 08:00\n---\nother session\n"
 
 
 def schema():
@@ -42,62 +44,83 @@ class CaptureCase(SandboxCase):
     def git(self, *args, check=True):
         return self.sb.git(self.store, *args, extra=self.env, check=check).stdout
 
-    def working(self):
-        return (self.store / INBOX).read_text(encoding="utf-8")
+    def inbox(self):
+        """The entries `brain inbox --json` lists, oldest first."""
+        return json.loads(self.b("inbox", "--json").stdout)["entries"]
 
-    def head(self):
-        """HEAD's inbox, decrypted (a plain `git show` prints ciphertext)."""
-        return self.git("cat-file", "--filters", f"HEAD:{INBOX}")
+    def entry(self, text):
+        return next(e for e in self.inbox() if e["text"] == text)
 
-    def add_uncommitted(self, line):
-        (self.store / INBOX).write_text(self.working() + line + "\n", encoding="utf-8")
+    def head_files(self):
+        return [x for x in self.git("ls-tree", "-r", "--name-only", "HEAD", "--", INBOX + "/")
+                .split("\n") if x]
+
+    def head_text(self, path):
+        """A committed file, decrypted (a plain `git show` prints ciphertext)."""
+        return self.git("cat-file", "--filters", f"HEAD:{path}")
+
+    def add_uncommitted(self, name="2026-12-10-0800-e-00000001.md", text=OTHER):
+        """Another session's capture, written but not committed."""
+        path = self.store / INBOX / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return f"{INBOX}/{name}"
 
     def snapshot(self):
         return (self.git("rev-parse", "HEAD"), self.git("write-tree"),
                 hashlib.sha1(repr(sorted(tree_bytes(self.store).items())).encode()).hexdigest())
 
-    def entry_id(self, text):
-        entries = json.loads(self.b("inbox", "--json").stdout)["entries"]
-        return next(e["id"] for e in entries if e["text"].endswith(text))
-
-
-class UnreadableHead(CaptureCase):
-    def test_a_head_inbox_that_cannot_be_read_is_never_replaced_by_a_new_one(self):
-        # HEAD's inbox holds a stray byte (committed past the gate); the working copy was repaired
-        (self.store / INBOX).write_bytes(b"# Inbox\n\n- 2026-12-09 08:00 \xff old\n")
-        self.git("add", INBOX)
-        self.git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "raw: 1 file")
-        (self.store / INBOX).write_text("# Inbox\n\n- 2026-12-09 08:00 old\n", encoding="utf-8")
-        before = self.snapshot()
-        r = self.b("capture", "mine", "--commit", "--json")
-        doc = json.loads(r.stdout)
-        self.assertEqual((r.returncode, doc["ok"], doc["refusal"]["code"]), (2, False, "internal"))
-        self.assertIn("not UTF-8", doc["refusal"]["message"])
-        self.assertEqual(self.snapshot(), before)
+    def slow_signing_shim(self):
+        """gpg.program standing in for a PIN prompt that times out while another
+        session captures: it writes a capture file of its own, then fails."""
+        shim = self.sb.root / "gpg-slow-fail"
+        other = self.store / INBOX / "2026-12-10-1000-e-0000000a.md"
+        shim.write_text(f"#!/bin/sh\nmkdir -p '{other.parent}'\n"
+                        f"printf '%s' '{OTHER}' > '{other}'\n"
+                        "echo 'gpg: signing failed: Operation cancelled' >&2\nexit 2\n",
+                        encoding="utf-8")
+        shim.chmod(0o755)
+        self.git("config", "gpg.program", str(shim))
+        self.git("config", "commit.gpgsign", "true")
+        return other
 
 
 class Commit(CaptureCase):
-    def test_another_sessions_line_stays_uncommitted_and_mine_is_committed_alone(self):
-        self.add_uncommitted("- 2026-12-10 08:00 — other session")
+    def test_another_sessions_file_stays_uncommitted_and_mine_is_committed_alone(self):
+        other = self.add_uncommitted()
         rc, doc = self.write("mine", "--about", "project-x", "--commit")
-        self.assertEqual((rc, doc["ok"], doc["paths"], doc["verb"]), (0, True, [INBOX], "capture"))
+        self.assertEqual((rc, doc["ok"], doc["verb"]), (0, True, "capture"))
+        (path,) = doc["paths"]
+        self.assertRegex(path, rf"^{INBOX}/2026-12-10-1200-e-[0-9a-f]{{8}}\.md$")
         self.assertEqual(doc["commit"]["message"], "raw: 1 file")
         self.assertTrue(doc["notes"][0].startswith("entry e-"))
-        self.assertNotIn("other session", self.head())
-        self.assertIn("re: [[project-x]] — mine", self.head())
-        self.assertIn("other session", self.working())
-        self.assertIn("re: [[project-x]] — mine", self.working())
-        self.assertIn(f"M {INBOX}", self.git("status", "--porcelain"))      # their line, still dirty
+        self.assertEqual(self.head_text(path),
+                         '---\ncaptured: 2026-12-10 12:00\nabout: "[[project-x]]"\n---\nmine\n')
+        self.assertNotIn(other, self.head_files())
+        self.assertEqual(self.git("status", "--porcelain", "--", other).strip(), f"?? {other}")
         self.assertEqual(self.git("log", "-1", "--format=%s").strip(), "raw: 1 file")
+        self.assertEqual(self.git("diff", "--name-only", "HEAD~1", "HEAD").split(), [path])
 
-    def test_the_entry_id_is_data_in_ids_and_the_one_the_inbox_reads(self):
-        rc, doc = self.write("mine", "--commit")
-        self.assertEqual(doc["ids"], {"entry": self.entry_id("mine")})
-        self.assertEqual(doc["notes"], [f"entry {self.entry_id('mine')}"])
+    def test_the_entry_and_path_are_data_in_ids_and_the_ones_the_inbox_reads(self):
+        rc, doc = self.write("mine", "--item", "projects/project-x.md", "--from", "today",
+                             "--commit")
+        e = self.entry("mine")
+        self.assertEqual(doc["ids"], {"entry": e["id"], "path": e["path"]})
+        self.assertEqual(doc["notes"], [f"entry {e['id']}"])
+        self.assertEqual((e["item"], e["from"], e["committed"]),
+                         ("projects/project-x.md", "today", True))
+        self.assertEqual([a["key"] for a in e["actions"]], ["file", "drop"])
         rc, dropped = self.write("--drop", doc["ids"]["entry"])
         self.assertEqual(dropped["ids"], doc["ids"])
 
-    def test_the_text_given_twice_is_refused_as_the_legacy_path_does(self):
+    def test_the_same_capture_in_the_same_minute_is_refused_as_immutable(self):
+        self.write("mine", "--commit")
+        before = self.snapshot()
+        rc, doc = self.write("mine", "--commit")
+        self.assertEqual((rc, doc["refusal"]["code"]), (1, "immutable"))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_text_given_twice_is_refused_as_the_plain_path_does(self):
         before = self.snapshot()
         rc, doc = self.write("positional", "--text", "option", "--commit")
         self.assertEqual((rc, doc["refusal"]["code"]), (1, "invalid"))
@@ -105,8 +128,8 @@ class Commit(CaptureCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_the_staged_blob_is_ciphertext(self):
-        self.write("mine", "--commit")
-        blob = self.sb.run(["git", "-C", self.store, "cat-file", "blob", f"HEAD:{INBOX}"],
+        rc, doc = self.write("mine", "--commit")
+        blob = self.sb.run(["git", "-C", self.store, "cat-file", "blob", f"HEAD:{doc['paths'][0]}"],
                            text=False, check=True).stdout
         self.assertTrue(blob.startswith(HEADER))
 
@@ -120,11 +143,18 @@ class Commit(CaptureCase):
         rc, doc = self.write("--title", "call-notes", "--text", "line one\nline two", "--commit")
         path = f"raw/{DAY}-call-notes.md"
         self.assertEqual((rc, doc["paths"]), (0, [path]))
-        self.assertEqual(self.git("cat-file", "--filters", f"HEAD:{path}"), "line one\nline two\n")
+        self.assertEqual(self.head_text(path), "line one\nline two\n")
         before = self.snapshot()
         rc, again = self.write("--title", "call-notes", "--text", "other", "--commit")
         self.assertEqual((rc, again["refusal"]["code"]), (1, "immutable"))
         self.assertEqual(self.snapshot(), before)
+
+    def test_a_raw_capture_may_be_about_a_page(self):
+        rc, doc = self.write("--title", "call-notes", "--about", "project-x", "--text", "body",
+                             "--commit")
+        self.assertEqual(rc, 0, doc)
+        self.assertEqual(self.head_text(doc["paths"][0]),
+                         '---\nabout: "[[project-x]]"\n---\nbody\n')
 
     def test_an_empty_raw_file_name_is_refused_and_changes_nothing(self):
         before = self.snapshot()
@@ -133,63 +163,62 @@ class Commit(CaptureCase):
         self.assertIn("--title needs a file name", doc["refusal"]["message"])
         self.assertEqual(self.snapshot(), before)
 
-    def test_a_failed_signing_leaves_the_inbox_as_before(self):
+    def test_a_failed_signing_leaves_the_store_as_before(self):
         shim = self.sb.root / "gpg-fail"
         shim.write_text("#!/bin/sh\necho 'gpg: signing failed: no secret key' >&2\nexit 2\n",
                         encoding="utf-8")
         shim.chmod(0o755)
         self.git("config", "gpg.program", str(shim))
         self.git("config", "commit.gpgsign", "true")
-        self.add_uncommitted("- 2026-12-10 08:00 — other session")
+        self.add_uncommitted()
         before = self.snapshot()
         rc, doc = self.write("mine", "--commit")
         self.assertEqual((rc, doc["refusal"]["code"]), (1, "sign"))
         self.assertEqual(self.snapshot(), before)
 
-    def slow_signing_shim(self, line):
-        """gpg.program standing in for a PIN prompt that times out while another
-        session captures: it appends `line` to the working inbox, then fails."""
-        shim = self.sb.root / "gpg-slow-fail"
-        shim.write_text(f"#!/bin/sh\nprintf '%s\\n' '{line}' >> '{self.store / INBOX}'\n"
-                        "echo 'gpg: signing failed: Operation cancelled' >&2\nexit 2\n",
-                        encoding="utf-8")
-        shim.chmod(0o755)
-        self.git("config", "gpg.program", str(shim))
-        self.git("config", "commit.gpgsign", "true")
-
     def test_a_refused_capture_keeps_what_another_session_captured_meanwhile(self):
-        other = "- 2026-12-10 10:00 — captured by another session during signing"
-        self.slow_signing_shim(other)
+        other = self.slow_signing_shim()
         head, tree = self.git("rev-parse", "HEAD"), self.git("write-tree")
         rc, doc = self.write("mine", "--commit")
         self.assertEqual((rc, doc["refusal"]["code"]), (1, "sign"))
-        self.assertIn(other, self.working().split("\n"))
-        self.assertNotIn("— mine", self.working())
+        self.assertEqual(other.read_text(encoding="utf-8"), OTHER)
+        self.assertEqual([f.name for f in (self.store / INBOX).glob("*-e-*.md")
+                          if "mine" in f.read_text(encoding="utf-8")], [])
         self.assertEqual((self.git("rev-parse", "HEAD"), self.git("write-tree")), (head, tree))
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
 
-    def test_a_refused_drop_puts_the_line_back_where_it_was_and_keeps_the_other_capture(self):
+    def test_a_refused_drop_puts_the_file_back_and_keeps_the_other_capture(self):
         self.write("first", "--commit")
         self.write("second", "--commit")
-        eid = self.entry_id("first")
-        other = "- 2026-12-10 10:00 — captured by another session during signing"
-        self.slow_signing_shim(other)
-        rc, doc = self.write("--drop", eid)
+        first = self.entry("first")
+        before = (self.store / first["path"]).read_bytes()
+        other = self.slow_signing_shim()
+        rc, doc = self.write("--drop", first["id"])
         self.assertEqual((rc, doc["refusal"]["code"]), (1, "sign"))
-        lines = [ln for ln in self.working().split("\n") if ln.startswith("- ")]
-        self.assertEqual([ln.split(" — ", 1)[1] for ln in lines][-3:],
-                         ["first", "second", other.split(" — ", 1)[1]])
+        self.assertEqual((self.store / first["path"]).read_bytes(), before)
+        self.assertTrue(other.is_file())
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertIn(first["path"], self.head_files())
 
-    def test_a_refused_first_capture_keeps_the_line_another_session_wrote_to_the_new_inbox(self):
-        self.git("rm", "-q", "-f", INBOX)
-        self.git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "raw: 1 file")
-        self.slow_signing_shim("- 2026-12-10 10:00 — other")
+    def test_a_refused_first_capture_keeps_the_file_another_session_wrote_to_the_new_folder(self):
+        for f in self.head_files():
+            self.git("rm", "-q", "-f", f)
+        self.git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "raw: 2 files")
+        self.assertFalse((self.store / INBOX).exists())
+        other = self.slow_signing_shim()
         rc, doc = self.write("mine", "--commit")
         self.assertEqual((rc, doc["refusal"]["code"]), (1, "sign"))
-        # the other session's line stays, ours is gone
-        self.assertEqual([ln for ln in self.working().split("\n") if ln.startswith("- ")],
-                         ["- 2026-12-10 10:00 — other"])
+        self.assertEqual([f.name for f in (self.store / INBOX).iterdir()], [other.name])
+
+    def test_a_refused_first_capture_leaves_no_empty_folder_behind(self):
+        for f in self.head_files():
+            self.git("rm", "-q", "-f", f)
+        self.git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "raw: 2 files")
+        self.git("config", "gpg.program", "/usr/bin/false")
+        self.git("config", "commit.gpgsign", "true")
+        rc, doc = self.write("mine", "--commit")
+        self.assertEqual((rc, doc["refusal"]["code"]), (1, "sign"))
+        self.assertFalse((self.store / INBOX).exists())
 
     def test_a_staged_change_of_another_session_refuses_and_changes_nothing(self):
         self.git("rm", "-q", "--cached", "projects/project-y.md")
@@ -198,7 +227,7 @@ class Commit(CaptureCase):
         self.assertEqual((rc, doc["refusal"]["code"]), (1, "staged"))
         self.assertEqual(self.snapshot(), before)
 
-    def test_a_raw_capture_meets_the_same_preconditions_as_an_inbox_line(self):
+    def test_a_raw_capture_meets_the_same_preconditions_as_an_inbox_capture(self):
         # a foreign staged page: refused, nothing changed, the foreign file still staged
         self.git("rm", "-q", "--cached", "projects/project-y.md")
         before = self.snapshot()
@@ -236,26 +265,68 @@ class Commit(CaptureCase):
     def test_without_json_a_commit_prints_the_lines_a_person_reads(self):
         r = self.b("capture", "mine", "--commit")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("raw/inbox.md ← entry e-", r.stdout)
+        self.assertRegex(r.stdout, r"raw/inbox/2026-12-10-1200-e-[0-9a-f]{8}\.md ← entry e-")
         self.assertRegex(r.stdout, r"committed [0-9a-f]{8}  raw: 1 file")
 
 
-class Drop(CaptureCase):
-    def test_a_drop_removes_exactly_that_line_and_keeps_another_sessions(self):
-        self.add_uncommitted("- 2026-12-10 08:00 — other session")
-        self.write("mine", "--commit")
-        eid = self.entry_id("mine")
-        rc, doc = self.write("--drop", eid)
-        self.assertEqual((rc, doc["ok"], doc["paths"]), (0, True, [INBOX]))
-        self.assertEqual(doc["commit"]["message"], "raw: 1 file")
-        self.assertNotIn("mine", self.head())
-        self.assertNotIn("mine", self.working())
-        self.assertIn("other session", self.working())
-        self.assertNotIn("other session", self.head())
+class Filing(CaptureCase):
+    """What a session does with a capture: file it into a page and `git rm` the file, both
+    committed through `brain commit`; the file itself is never edited."""
 
-    def test_a_second_drop_of_the_same_entry_is_not_found(self):
+    def test_filing_a_capture_commits_the_page_and_the_deletion_together(self):
+        rc, doc = self.write("note for the plan", "--about", "project-x", "--commit")
+        path = doc["paths"][0]
+        page = self.store / "projects" / "project-x.md"
+        page.write_text(page.read_text(encoding="utf-8") + "\n- note for the plan\n",
+                        encoding="utf-8")
+        self.git("rm", "-q", path)
+        r = self.b("commit", "projects/project-x.md", path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn(path, self.head_files())
+        self.assertEqual(self.git("diff", "--name-status", "HEAD~1", "HEAD", "--", path).split(),
+                         ["D", path])
+
+    def test_an_in_place_edit_of_a_capture_is_refused_by_the_gate(self):
+        rc, doc = self.write("note", "--commit")
+        path = doc["paths"][0]
+        (self.store / path).write_text("---\ncaptured: 2026-12-10 12:00\n---\nedited\n",
+                                       encoding="utf-8")
+        before = self.git("rev-parse", "HEAD")
+        r = self.b("commit", path)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("raw/ is immutable", r.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+
+    def test_check_judges_the_capture_files(self):
+        path = self.add_uncommitted("2026-12-10-0800-e-00000001.md", "no frontmatter\n")
+        r = self.b("check")
+        self.assertIn(f"warning: {path}: the id in its name is not the hash of its content",
+                      r.stderr)
+        self.assertIn("no frontmatter", r.stderr)
+        # the gate (a commit that adds one) refuses what check only warns about
+        self.git("add", path)
+        r = self.b("commit", path)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"{path}: no frontmatter", r.stderr)
+
+
+class Drop(CaptureCase):
+    def test_a_drop_deletes_exactly_that_file_and_keeps_another_sessions(self):
+        other = self.add_uncommitted()
         self.write("mine", "--commit")
-        eid = self.entry_id("mine")
+        e = self.entry("mine")
+        rc, doc = self.write("--drop", e["id"])
+        self.assertEqual((rc, doc["ok"], doc["paths"]), (0, True, [e["path"]]))
+        self.assertEqual(doc["commit"]["message"], "raw: 1 file")
+        self.assertNotIn(e["path"], self.head_files())
+        self.assertFalse((self.store / e["path"]).exists())
+        self.assertTrue((self.store / other).is_file())
+        self.assertEqual(self.git("diff", "--name-status", "HEAD~1", "HEAD").split(),
+                         ["D", e["path"]])
+
+    def test_a_second_drop_of_the_same_capture_is_not_found(self):
+        self.write("mine", "--commit")
+        eid = self.entry("mine")["id"]
         self.write("--drop", eid)
         before = self.snapshot()
         rc, doc = self.write("--drop", eid)
@@ -263,42 +334,41 @@ class Drop(CaptureCase):
         self.assertIn("already filed or removed", doc["refusal"]["message"])
         self.assertEqual(self.snapshot(), before)
 
-    def test_an_entry_that_is_not_committed_cannot_be_dropped(self):
-        self.add_uncommitted("- 2026-12-10 08:00 — only in the working file")
-        eid = self.entry_id("only in the working file")
+    def test_a_capture_that_is_not_committed_cannot_be_dropped(self):
+        path = self.add_uncommitted("2026-12-10-0800-e-00000001.md")
         before = self.snapshot()
-        rc, doc = self.write("--drop", eid)
-        self.assertEqual((rc, doc["refusal"]["code"]), (1, "not_found"))
+        rc, doc = self.write("--drop", "e-00000001")
+        self.assertEqual((rc, doc["refusal"]["code"]), (1, "dirty"))
+        self.assertIn(path, doc["refusal"]["message"])
         self.assertEqual(self.snapshot(), before)
 
-    def test_an_entry_a_session_is_filing_is_not_dropped(self):
+    def test_a_capture_a_session_is_editing_is_not_dropped(self):
         self.write("mine", "--commit")
-        eid = self.entry_id("mine")
-        lines = [ln for ln in self.working().split("\n") if not ln.endswith("— mine")]
-        (self.store / INBOX).write_text("\n".join(lines), encoding="utf-8")   # filed, uncommitted
+        e = self.entry("mine")
+        (self.store / e["path"]).write_text("---\ncaptured: 2026-12-10 12:00\n---\nmine!\n",
+                                            encoding="utf-8")
         before = self.snapshot()
-        rc, doc = self.write("--drop", eid)
-        self.assertEqual((rc, doc["refusal"]["code"]), (1, "not_found"))
-        self.assertIn("a session is filing this entry", doc["refusal"]["message"])
+        rc, doc = self.write("--drop", e["id"])
+        self.assertEqual((rc, doc["refusal"]["code"]), (1, "dirty"))
         self.assertEqual(self.snapshot(), before)
 
-    def test_of_two_identical_lines_the_newest_goes(self):
-        same = "- 2026-12-10 09:00 — same words"
-        text = f"# Inbox\n\nUnprocessed captures.\n\n{same}\n- 2026-12-10 09:05 — between\n{same}\n"
-        (self.store / INBOX).write_text(text, encoding="utf-8")
-        self.git("add", INBOX)
-        self.git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "raw: 1 file")
-        eid = self.entry_id("same words")
-        rc, doc = self.write("--drop", eid)
-        self.assertEqual(rc, 0, doc)
-        self.assertEqual(self.working(),
-                         f"# Inbox\n\nUnprocessed captures.\n\n{same}\n"
-                         "- 2026-12-10 09:05 — between\n")
-        self.assertEqual(self.head(), self.working())
+    def test_a_capture_whose_file_is_gone_is_not_found(self):
+        self.write("mine", "--commit")
+        e = self.entry("mine")
+        (self.store / e["path"]).unlink()
+        rc, doc = self.write("--drop", e["id"])
+        self.assertEqual((rc, doc["refusal"]["code"]), (1, "not_found"))
 
     def test_a_malformed_id_is_invalid(self):
         rc, doc = self.write("--drop", "not-an-id")
         self.assertEqual((rc, doc["refusal"]["code"]), (1, "invalid"))
+
+    def test_the_last_file_of_the_folder_goes_and_the_next_capture_makes_it_again(self):
+        for e in self.inbox():
+            self.assertEqual(self.write("--drop", e["id"])[0], 0)
+        self.assertFalse((self.store / INBOX).exists())
+        rc, doc = self.write("again", "--commit")
+        self.assertEqual(rc, 0, doc)
 
 
 if __name__ == "__main__":

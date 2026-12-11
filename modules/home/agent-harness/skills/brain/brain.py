@@ -29,8 +29,8 @@ Subcommands:
             argv, hand-off texts, reserved keys, watch patterns (--json: brain.ui/1)
   pages     every page in Browse order, filtered like q (--kind, --tag, --under; --json:
             brain.pages/1); page PAGE is one page's working view (--json: brain.page/1);
-            inbox lists raw/inbox.md and the raw captures nothing digests (--json:
-            brain.inbox/1). Read only; --json answers a locked store with state: locked
+            inbox lists the files of raw/inbox/ and the raw captures nothing digests
+            (--json: brain.inbox/1). Read only; --json answers a locked store with state: locked
   new       create a schema-perfect page in the right bucket
   set       set one frontmatter field (validated), stamping dates
   unset     remove one optional frontmatter field (never a required one)
@@ -54,9 +54,9 @@ Subcommands:
             it; never a stamp) and its evidence; --warm builds the cache in full
   done      mark a page done (status=done, finished=today)
   normalize repair-on-drift: canonicalise status/kind/tags in place
-  capture   append a timestamped entry to raw/inbox.md (or a raw file from stdin); --about
-            files it as `re: [[page]] — …`, --commit commits that line alone, --drop removes
-            a committed entry
+  capture   write one file under raw/inbox/ (or a named raw file with --title); --about,
+            --item and --from say what it is about, --commit commits that file alone, --drop
+            deletes a committed one
   log       prepend a dated activity entry to log.md (date from the system clock)
   rotate-log  move log.md's older tail into log-archive/YYYY.md (mechanical)
   health    store vitals and workload tokens; exits non-zero when something needs attention
@@ -123,7 +123,7 @@ from typing import Callable, NamedTuple
 # Nix skill only. See the governance note there.
 # --------------------------------------------------------------------------
 
-TEMPLATE_VERSION = 21     # bump with templates/AGENTS.md; `.brain-version` mirrors it
+TEMPLATE_VERSION = 22     # bump with templates/AGENTS.md; `.brain-version` mirrors it
 VERSION_FILE = ".brain-version"
 
 # The contract registry: every JSON document this CLI emits, by name and major
@@ -3228,7 +3228,7 @@ def cmd_check(args) -> int:
     # v16: raw/ is immutable — the manual said so from the start, and nothing
     # enforced it. In-place modification is refused; adding a capture and
     # moving a mis-filed note OUT (brain mv … --event: a delete here) are not.
-    # raw/inbox.md is the documented exception (lines are deleted as processed).
+    # A file under raw/inbox/ is added and deleted, never edited: this same rule.
     # G7: no conflict marker is committed (the added lines of every staged text
     # page; whole pages in a plain `check`), and G5 in a plain `check`.
     try:
@@ -3285,6 +3285,10 @@ def cmd_check(args) -> int:
             all_warnings += pwarns
             # v21: store modules (modules/*.toml) validate against the same pages
             all_errors += _module_findings(source, pages_here, cfg)
+            # v22: the inbox's one-file captures
+            ierrs, iwarns = _inbox_findings(bool(args.staged))
+            all_errors += ierrs
+            all_warnings += iwarns
             claimed = _claims(pages_here)
             for key, owners in sorted(claimed.items()):
                 if len(owners) > 1:
@@ -3416,7 +3420,7 @@ def _staged_raw_modifications() -> list:
     r = _git_store("diff", "--cached", "--name-only", "-z", "--diff-filter=M", "--", "raw/")
     if r.state != "ok":
         raise StagedTreeError(_git_failure("diff --cached", r))
-    return [x for x in _nul_names(r.stdout) if x != "raw/inbox.md"]
+    return _nul_names(r.stdout)
 
 
 def _staged_pages() -> list:
@@ -4305,8 +4309,9 @@ def cmd_new(args) -> int:
             tags.append(shape)
     if shape == DIGEST_TAG:
         src = _raw_file(args.digest_of)
-        if src is not None and src.name == "inbox.md":
-            die("raw/inbox.md is a queue, not a source — process its lines instead")
+        if src is not None and rel(src).startswith(INBOX_DIR + "/"):
+            die("a file in raw/inbox/ is a queue entry, not a source — file it into a page "
+                "instead")
         if src is None:
             die(f"--digest-of '{args.digest_of}': not a raw/ markdown file "
                 f"(a PDF is digested through its -fulltext.md sibling)")
@@ -5049,8 +5054,8 @@ def cmd_mv(args) -> int:
         if not args.event:
             die(f"'{srel}' is in raw/, which is immutable — only a note you wrote "
                 f"for yourself may leave it, as an event page: add --event")
-        if srel == "raw/inbox.md":
-            die("raw/inbox.md stays put — process its lines instead")
+        if srel.startswith(INBOX_DIR + "/"):
+            die(f"{srel} is an inbox capture — file it into a page and delete it instead")
     elif args.event or args.parent:
         die("--event/--parent apply only when moving a note out of raw/ "
             "(use `brain set <page> parent …` on a page that is already one)")
@@ -6631,13 +6636,34 @@ def _task_date(value) -> str | None:
     return s[:10]
 
 
+# -- the inbox: one file per capture (v22) ------------------------------------------------
+# `raw/inbox/<YYYY-MM-DD-HHMM>-<id>.md`: frontmatter, then the person's text as typed. The id is
+# `e-` and the first eight hex digits of the SHA-1 of the file's whole content, so it is
+# deterministic and no two captures share a name. A file is added by `capture` and deleted when it
+# is filed (`git rm`); it is never edited, which is the `raw/` rule applied file by file.
+INBOX_DIR = "raw/inbox"
+INBOX_KEYS = ("captured", "about", "item", "from", "module")    # the frontmatter a capture holds
+_INBOX_ID = re.compile(r"e-[0-9a-f]{8}")
+_INBOX_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{4})-(e-[0-9a-f]{8})\.md")
+_INBOX_STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+_INBOX_ITEM = re.compile(r"\S(?:[^\n\r]{0,298}\S)?")   # an item id: a path, `dstask:<uuid>`, …
+_INBOX_FROM = re.compile(r"[A-Za-z0-9_.:-]{1,64}")   # a view id or `module:<name>`
+
+
+def _inbox_id(content: str) -> str:
+    import hashlib  # noqa: PLC0415
+    return "e-" + hashlib.sha1(content.encode("utf-8")).hexdigest()[:8]
+
+
+def _inbox_names() -> list:
+    """The `.md` files of raw/inbox/ in the working tree, by name."""
+    d = brain_dir() / INBOX_DIR
+    return sorted(f for f in d.iterdir() if f.suffix == ".md" and f.is_file()) \
+        if d.is_dir() else []
+
+
 def _inbox_count() -> int:
-    inbox = brain_dir() / "raw" / "inbox.md"
-    try:
-        text = _read_store(inbox)
-    except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
-        return 0
-    return sum(1 for ln in text.splitlines() if ln.startswith("- "))
+    return len(_inbox_names())
 
 
 def _page_lines(page: Page) -> int:
@@ -6845,7 +6871,7 @@ def _goal_json(g: dict) -> dict:
 
 
 def _undigested_raw(pages: list) -> tuple:
-    """(files, drifted). `files`: every raw/ markdown file but inbox.md that no
+    """(files, drifted). `files`: every raw/ markdown file but the inbox's that no
     digest page's `source` names, sorted by path (the one rule for what counts
     as digested, shared by health and the inbox read model). `drifted`: digest
     pages whose source no longer matches the pinned sha256."""
@@ -6861,7 +6887,7 @@ def _undigested_raw(pages: list) -> tuple:
             drifted.append(p)
     raw = brain_dir() / "raw"
     files = [f for f in (sorted(raw.rglob("*.md")) if raw.is_dir() else [])
-             if f.name != "inbox.md" and f.resolve() not in digested]
+             if not rel(f).startswith(INBOX_DIR + "/") and f.resolve() not in digested]
     return files, drifted
 
 
@@ -9265,7 +9291,7 @@ def _review_window(args) -> int:
 def cmd_capture(args) -> int:
     if args.drop or args.commit:
         if args.drop and (args.text or args.text_opt or args.title or args.about or args.module
-                          or args.commit):
+                          or args.item or args.from_view or args.commit):
             die("--drop takes the entry id alone")
         return _run_capture_write(args)
     if args.json:
@@ -9280,29 +9306,31 @@ def cmd_capture(args) -> int:
         die("nothing to capture (empty input)")
     if args.title == "":
         die("--title needs a file name")
-    raw = brain_dir() / "raw"
-    raw.mkdir(parents=True, exist_ok=True)
-
+    store = brain_dir()
     if args.title:
-        if args.about or args.module:
-            die("--about and --module go with an inbox line, not a raw capture")
+        if args.module or args.item or args.from_view:
+            die("--module, --item and --from go with an inbox capture, not a named raw file")
+        if not _TITLE_RE.fullmatch(args.title):
+            die(f"'{args.title}' is not a file name: letters, digits, dots, dashes and "
+                f"underscores")
         # Substantial source material: its own immutable raw file, never edited.
-        path = raw / f"{today()}-{args.title}.md"
-        if path.exists():
-            die(f"{rel(path)} already exists (raw captures are immutable)")
-        path.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
-        print(f"wrote {rel(path)} ({len(text)} bytes)")
+        relp, content = _title_file(text, args.about, args.title)
+        if (store / relp).exists():
+            die(f"{relp} already exists (raw captures are immutable)")
+        (store / relp).parent.mkdir(parents=True, exist_ok=True)
+        (store / relp).write_text(content, encoding="utf-8")
+        print(f"wrote {relp} ({len(content.encode('utf-8'))} bytes)")
         return 0
 
     # Time comes from the clock like every other date in this store.
-    entry = _capture_line(text, args.about, args.module)
-    inbox = raw / "inbox.md"
-    if not inbox.exists():
-        inbox.write_text(INBOX_HEADER + entry + "\n", encoding="utf-8")
-    else:
-        body = _read_store(inbox).rstrip("\n")
-        inbox.write_text(body + "\n" + entry + "\n", encoding="utf-8")
-    print(f"raw/inbox.md ← 1 entry ({_inbox_count()} pending)")
+    cap = _capture_file(text, args.about, args.module, args.item, args.from_view)
+    target = store / cap["path"]
+    if target.exists():
+        die(f"{cap['path']} already exists: the same capture in the same minute (raw captures "
+            f"are immutable)")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(cap["content"], encoding="utf-8")
+    print(f"{cap['path']} ← entry {cap['id']} ({_inbox_count()} pending)")
     return 0
 
 
@@ -9472,13 +9500,9 @@ HEALTH_DIGEST_AGE_DAYS = 7  # a heavy raw file undigested longer than this is fl
 
 
 def _inbox_oldest_days() -> int | None:
-    inbox = brain_dir() / "raw" / "inbox.md"
-    try:
-        text = _read_store(inbox)
-    except (FileNotFoundError, UnicodeDecodeError, StoreLocked, OSError):
-        return None
-    ages = [d for ln in text.splitlines()
-            if (m := re.match(r"^- (\d{4}-\d{2}-\d{2})", ln))
+    """Age in days of the oldest capture, from the date in its file name."""
+    ages = [d for f in _inbox_names()
+            if (m := _INBOX_NAME.fullmatch(f.name))
             and (d := days_since(m.group(1))) is not None]
     return max(ages, default=None)
 
@@ -10091,12 +10115,12 @@ _HIDDEN_REASON = {
 }
 # Hand-off templates (a session's first or next message); the mod fills only
 # these placeholders, from the item it was invoked on.
-HANDOFF_PLACEHOLDERS = ("path", "stem", "title", "entry_id", "store")
+HANDOFF_PLACEHOLDERS = ("path", "stem", "title", "store")
 HANDOFFS = {
-    "process_inbox": "Process the brain inbox (raw/inbox.md) with the brain skill: file each "
-                     "entry, then commit.",
-    "file_entry": "File the brain inbox entry {entry_id} (run brain inbox --json to read it) "
-                  "with the brain skill, then remove it from raw/inbox.md and commit.",
+    "process_inbox": "Process the brain inbox (the files in raw/inbox/) with the brain skill: "
+                     "file each capture into the page it is about, delete the file, then commit.",
+    "file_entry": "File the brain inbox capture {path} with the brain skill: it says what it is "
+                  "about; file it there, delete the file, then commit.",
     "summarise_meeting": "Summarise the meeting {path} with the brain skill: fill ## Notes and "
                          "## Decisions from what is on the page and what I tell you; carry "
                          "decisions that outlive it to the series' parent. Ask before writing.",
@@ -10110,9 +10134,17 @@ HANDOFFS = {
 # A hand-off that applies only where the store has what its view detects: a
 # content rule, so [ui] show/hide (a display choice) moves neither.
 _HANDOFF_VIEW = {"summarise_meeting": "meetings", "draft_review": "reviews"}
-# The inbox line forms, for the capture dialog's preview only (brain composes
-# the line it writes); above RAW_OVER_CHARS the dialog offers a raw capture.
-CAPTURE_FORMS = {"inbox": "{text}", "about": "re: [[{stem}]] — {text}"}
+# What the capture dialog says under its chips about where the text goes (`{title}` and
+# `{module}` are the item's title on screen and the module's name; the mod fills them).
+CAPTURE_WHERE = {
+    "about": "Saved as a capture about {title}: the session files it into that page.",
+    "module": "Saved as a capture through the {module} template.",
+    "inbox": "Saved as a capture about nothing in particular: the session decides where it goes.",
+}
+# Kept for a consumer of brain.ui/1 that still reads them (removing a key is a major change): the
+# text is stored as typed since v22, so the "forms" are the identity and nothing offers a raw
+# capture over a length.
+CAPTURE_FORMS = {"inbox": "{text}", "about": "{text}"}
 CAPTURE_RAW_OVER_CHARS = 500
 # The mod's fixed keys (design v21 §2.3): no mnemonic brain emits may be one.
 RESERVED_KEYS = ("j", "k", "h", "l", "enter", "backspace", "tab", "/", "a", "c", "C", "e", "N",
@@ -10277,7 +10309,8 @@ def _ui_doc() -> dict:
         "session": {"argv": ["env", f"BRAIN_DIR={store}", *cfg["session.agent"]],
                     "label": f"brain.store={store}", "folder": store},
         "handoffs": _applicable_handoffs(detected),
-        "capture": {"forms": dict(CAPTURE_FORMS), "raw_over_chars": CAPTURE_RAW_OVER_CHARS},
+        "capture": {"forms": dict(CAPTURE_FORMS), "raw_over_chars": CAPTURE_RAW_OVER_CHARS,
+                    "where": dict(CAPTURE_WHERE)},
         "keys": {"reserved": list(RESERVED_KEYS)},
         "watch": {k: list(v) for k, v in WATCH.items()},
     }
@@ -10795,17 +10828,16 @@ def _review_actions(C: _ReadCtx, nxt: dict | None) -> list:
                             {"path": nxt["path"], "stem": nxt["stem"]})]
 
 
-def _inbox_actions(C: _ReadCtx, entry_id: str, committed: bool) -> list:
-    """File a committed entry (a hand-off carrying its id, never its text) or
+def _inbox_actions(C: _ReadCtx, entry_id: str, path: str, committed: bool) -> list:
+    """File a committed capture (a hand-off carrying its path, never its text) or
     Drop it. Another session's uncommitted capture offers neither."""
     if not committed or not C.writable:
         return []
     out = []
     if _handoff_offered(C, "file_entry"):
-        out.append(_handoff_action("file", "File this", "f", "file_entry",
-                                   {"entry_id": entry_id}))
+        out.append(_handoff_action("file", "File this", "f", "file_entry", {"path": path}))
     out.append(_action("drop", "Drop", "d", ["capture", "--drop", entry_id],
-                       confirm="Remove this entry from the inbox?"))
+                       confirm="Delete this capture from the inbox?"))
     return out
 
 
@@ -10872,48 +10904,132 @@ def _reviews_text(doc: dict) -> str:
 
 # -- the inbox -------------------------------------------------------------------------------
 
-_INBOX_ENTRY = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) — (.*)$")
+def _inbox_in_head() -> set:
+    """The names of the raw/inbox/ files HEAD records (none before a first commit)."""
+    r = _git_store("ls-tree", "-z", "--name-only", "HEAD", "--", INBOX_DIR + "/")
+    if r.state != "ok":
+        return set()
+    return {Path(x).name for x in _nul_names(r.stdout)}
+
+
+def _read_capture(path: Path) -> dict:
+    """One inbox file as a record: `id`, `stamp` (`captured`, else None), `text`
+    (the body, trailing line break dropped), the `about` link text, `item`,
+    `from`, `module` (each None when absent). The id is the file name's when it
+    has the capture form, else the hash of the content. A file without
+    frontmatter is all text. Raises what `_read_store` raises."""
+    content = _read_store(path)
+    m = _INBOX_NAME.fullmatch(path.name)
+    eid = m.group(3) if m else _inbox_id(content)
+    page = parse_page(path, content)
+    f = page.fields if page.has_fm else {}
+
+    def one(key):
+        v = f.get(key)
+        return v if isinstance(v, str) and v else None
+    stamp = one("captured")
+    return {"id": eid, "stamp": stamp if stamp and _INBOX_STAMP.fullmatch(stamp) else None,
+            "text": (page.body if page.has_fm else content).rstrip("\n"),
+            "about": one("about"), "item": one("item"), "from": one("from"),
+            "module": one("module")}
+
+
+def _inbox_findings(staged: bool) -> tuple:
+    """(errors, warnings) for the inbox files, which `check` and the gate share.
+    The gate judges the files this commit adds (from the index) and a finding is
+    an error there, since nothing can fix a committed capture but deleting it;
+    a plain `check` reads every file in the working tree and warns. A file is
+    well formed when it is named `<date>-<HHMM>-<id>.md` after its own `captured`
+    stamp and content, has only the keys of INBOX_KEYS, each a single value,
+    a valid `captured` and a body; an `about` that no longer names a page is a
+    warning even at the gate (the page may have moved since)."""
+    texts: dict = {}
+    if staged:
+        r = _git_store("diff", "--cached", "--name-only", "-z", "--diff-filter=A", "--",
+                       INBOX_DIR + "/")
+        if r.state != "ok":
+            raise StagedTreeError(_git_failure("diff --cached", r))
+        relps = [x for x in _nul_names(r.stdout) if x.endswith(".md")]
+        texts = {k: v for k, v in _staged_texts(relps).items() if v is not None}
+    else:
+        for f in _inbox_names():
+            try:
+                texts[rel(f)] = _read_store(f)
+            except (StoreLocked, UnicodeDecodeError, OSError):
+                continue
+    errs, warns = [], []
+    index = None
+    for relp, text in sorted(texts.items()):
+        name = Path(relp).name
+        found, soft = [], []
+        page = parse_page(Path(relp), text)
+        nm = _INBOX_NAME.fullmatch(name)
+        if not nm:
+            found.append("not named <YYYY-MM-DD>-<HHMM>-e-<8 hex>.md")
+        elif nm.group(3) != _inbox_id(text):
+            found.append(f"the id in its name is not the hash of its content ({_inbox_id(text)})")
+        if not page.has_fm:
+            found.append("no frontmatter: a capture opens with `---` and `captured: …`")
+        else:
+            for k in page.fields:
+                if k not in INBOX_KEYS:
+                    found.append(f"unknown key `{k}` (a capture holds {', '.join(INBOX_KEYS)})")
+            for k in INBOX_KEYS:
+                v = page.fields.get(k)
+                if k in page.fields and (not isinstance(v, str) or not v):
+                    found.append(f"`{k}` must be one non-empty value")
+            stamp = page.fields.get("captured")
+            if not isinstance(stamp, str) or not _INBOX_STAMP.fullmatch(stamp) \
+                    or not is_valid_date(stamp[:10]):
+                found.append("`captured` is missing or not `YYYY-MM-DD HH:MM`")
+            elif nm and f"{nm.group(1)} {nm.group(2)[:2]}:{nm.group(2)[2:]}" != stamp:
+                found.append("its name's date and time are not its `captured` stamp")
+            about = page.fields.get("about")
+            if isinstance(about, str) and about:
+                if index is None:
+                    index = _RefIndex([pg for pg in _pages_at("index" if staged else "worktree")
+                                   if pg.has_fm])
+                if index.resolve(about) is None:
+                    soft.append(f"`about` {about} names no single page")
+            if not page.body.strip():
+                found.append("no text")
+        (errs if staged else warns).extend(f"{relp}: {m}" for m in found)
+        warns.extend(f"{relp}: {m}" for m in soft)
+    return errs, warns
 
 
 def _inbox_doc() -> dict:
-    import hashlib  # noqa: PLC0415
     doc, readable = _doc_head("brain.inbox")
-    doc.update(path="raw/inbox.md", entries=[], captures=[], actions=[])
+    doc.update(path=INBOX_DIR, entries=[], captures=[], actions=[])
     if not readable:
         return doc
     C = _ReadCtx()
-    try:
-        lines = _read_store(brain_dir() / "raw" / "inbox.md").split("\n")
-    except StoreLocked:             # the working file is still ciphertext: say so, don't fail
-        lines = []
-        doc["unreadable"] = UNREADABLE_CIPHERTEXT
-    except (FileNotFoundError, UnicodeDecodeError, OSError):
-        lines = []
-    try:
-        head = _head_text("raw/inbox.md").split("\n")
-    except GitReadError:
-        head = []
-    budget: dict = {}
-    for ln in head:
-        budget[ln] = budget.get(ln, 0) + 1
-    for ln in lines:
-        if not ln.startswith("- "):
+    in_head = _inbox_in_head()
+    found = []
+    for f in _inbox_names():
+        try:
+            rec = _read_capture(f)
+        except StoreLocked:             # still ciphertext: say so, don't fail
+            doc["unreadable"] = UNREADABLE_CIPHERTEXT
             continue
-        m = _INBOX_ENTRY.match(ln)
-        text = m.group(2) if m else ln[2:]
-        about = []                       # every page the line links, in order, once each
-        for lm in WIKILINK_RE.finditer(text):
-            hit = C.index.resolve(lm.group(1).strip())
+        except (UnicodeDecodeError, OSError):
+            continue
+        about = []                       # the page it is about, then any other it links, once each
+        for target in ([_ref_target(rec["about"])] if rec["about"] else []) + \
+                [lm.group(1).strip() for lm in WIKILINK_RE.finditer(rec["text"])]:
+            hit = C.index.resolve(target)
             if hit is not None and hit not in about:
                 about.append(hit)
-        committed = budget.get(ln, 0) > 0
-        if committed:
-            budget[ln] -= 1
-        eid = "e-" + hashlib.sha1(ln.encode("utf-8")).hexdigest()[:8]
-        doc["entries"].append({
-            "id": eid, "stamp": m.group(1) if m else None, "text": text,
-            "about": [C.ref(h) for h in about], "committed": committed,
-            "actions": _inbox_actions(C, eid, committed)})
+        relp = rel(f)
+        committed = f.name in in_head
+        nm = _INBOX_NAME.fullmatch(f.name)
+        order = rec["stamp"] or (f"{nm.group(1)} {nm.group(2)[:2]}:{nm.group(2)[2:]}" if nm else "")
+        found.append((order, relp, {
+            "id": rec["id"], "path": relp, "stamp": rec["stamp"], "text": rec["text"],
+            "about": [C.ref(h) for h in about], "item": rec["item"], "from": rec["from"],
+            "module": rec["module"], "committed": committed,
+            "actions": _inbox_actions(C, rec["id"], relp, committed)}))
+    doc["entries"] = [e for _, _, e in sorted(found, key=lambda x: (x[0], x[1]))]
     caps = []
     for f in _undigested_raw(C.pages)[0]:
         d = re.match(r"(\d{4}-\d{2}-\d{2})-", f.name)
@@ -10926,7 +11042,7 @@ def _inbox_doc() -> dict:
 
 
 def _inbox_text(doc: dict) -> str:
-    rows = [f"{e['stamp'] or '—':16} {e['text']}" for e in doc["entries"]]
+    rows = [f"{e['stamp'] or '—':16} {' '.join(e['text'].split())}" for e in doc["entries"]]
     return "\n".join(rows) or "(inbox empty)"
 
 
@@ -13601,6 +13717,54 @@ JUDGMENT_MIGRATIONS = {
 }
 
 
+# v22: raw/inbox.md (one line per capture) became raw/inbox/ (one file per capture). The
+# line form is `- YYYY-MM-DD HH:MM — <text>`, a page it was about as `re: [[page]] — <text>`.
+_V21_LINE = re.compile(r"- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) — (.*)")
+_V21_ABOUT = re.compile(r"re: \[\[([^\]\n]+)\]\] — (.*)")
+
+
+def _v21_inbox_files(text: str) -> list:
+    """The capture files for the lines of a v21 raw/inbox.md, in file order, as
+    `_inbox_render` writes them: `captured` from the line's stamp (the clock's
+    for a line without one), `about` from a `re: [[x]] — ` prefix, which leaves
+    the text. A line that repeats an earlier one in the same minute is the same
+    capture and collapses with it."""
+    out, seen = [], set()
+    for ln in text.split("\n"):
+        if not ln.startswith("- "):
+            continue
+        m = _V21_LINE.fullmatch(ln)
+        when = datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M") if m and \
+            is_valid_date(m.group(1)[:10]) else _now()
+        body = m.group(2) if m else ln[2:]
+        am = _V21_ABOUT.fullmatch(body)
+        link, body = (f"[[{am.group(1).strip()}]]", am.group(2)) if am else (None, body)
+        if not body.strip():
+            continue
+        cap = _inbox_render(when, body, link)
+        if cap["path"] not in seen:
+            seen.add(cap["path"])
+            out.append(cap)
+    return out
+
+
+def _migrate_inbox() -> list:
+    """Turn the working raw/inbox.md into raw/inbox/ files and delete it; the paths
+    it wrote and removed (for staging)."""
+    store = brain_dir()
+    old = store / "raw" / "inbox.md"
+    caps = _v21_inbox_files(_read_store(old))
+    paths = []
+    for cap in caps:
+        dst = store / cap["path"]
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(cap["content"], encoding="utf-8")
+        paths.append(cap["path"])
+    old.unlink()
+    return paths + ["raw/inbox.md"]
+
+
 def template_dir() -> Path | None:
     env = os.environ.get("BRAIN_TEMPLATE_DIR")
     if env:
@@ -13675,6 +13839,11 @@ def cmd_sync(args) -> int:
             for old in sorted((store / d).rglob("*")):
                 if old.is_file() and not (tpl / old.relative_to(store)).exists():
                     plan.append(("remove", str(old.relative_to(store))))
+    # v22: the one-line-per-capture inbox becomes one file per capture. Only a
+    # committed raw/inbox.md moves: an untracked one is someone's draft, left alone.
+    if (store / "raw" / "inbox.md").is_file() \
+            and _git_store("ls-files", "--cached", "--", "raw/inbox.md").stdout.strip():
+        plan.append(("inbox", "raw/inbox.md → raw/inbox/"))
 
     if args.dry_run:
         print(f"brain sync (dry run, {gap}):")
@@ -13723,6 +13892,8 @@ def cmd_sync(args) -> int:
         elif action == "remove":
             dst.unlink()
             changed.append(relp)
+        elif action == "inbox":
+            changed += _migrate_inbox()
         elif action == "exclude":
             excl = _info_exclude()
             have = (excl.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -13929,11 +14100,8 @@ REFUSAL_CODES = ("locked", "plain", "hooks", "busy", "staged", "interrupted", "d
                  "immutable", "dstask", "internal")
 DO_VERBS = ("set", "unset", "done", "tick", "meet", "capture")
 # Where a write is refused whatever the verb: raw captures and archives are
-# immutable (the inbox is the one raw file that is edited, by capture).
+# immutable (an inbox capture is added by `capture` and deleted when filed, never edited).
 IMMUTABLE_PREFIXES = ("raw/", "log-archive/")
-INBOX_PATH = "raw/inbox.md"
-INBOX_HEADER = "# Inbox\n\nUnprocessed captures. Compile into pages, then delete the line.\n\n"
-_INBOX_ID = re.compile(r"e-[0-9a-f]{8}")
 
 
 class Refused(Exception):
@@ -14322,131 +14490,99 @@ def cmd_do(args) -> int:
     return code
 
 
-# -- capture: one line, committed alone ---------------------------------------
+# -- capture: one file, committed alone ---------------------------------------
 
-def _inbox_id(line: str) -> str:
-    import hashlib  # noqa: PLC0415
-    return "e-" + hashlib.sha1(line.encode("utf-8")).hexdigest()[:8]
-
-
-def _capture_line(text: str, about: str | None, module: str | None = None) -> str:
-    """The inbox entry for `text`: one line, whitespace collapsed, stamped by
-    the clock; `about` (a page ref) makes it `re: [[<stem>]] — <text>`, `module`
-    (a store module's name) puts the text through its `[capture] template`."""
-    body = " ".join(text.split())
+def _capture_body(text: str) -> str:
+    """The person's text as typed: its inner whitespace and line breaks kept,
+    only the whitespace around the whole text dropped."""
+    body = text.replace("\r\n", "\n").strip()
     if not body:
         die("nothing to capture (empty input)", refusal="invalid")
+    return body
+
+
+def _about_link(path: Path) -> str:
+    """`[[stem]]` for a page, `[[path]]` when its stem is not unique."""
+    stem = slug_of(path)
+    return f"[[{stem if stem not in _dup_stems() else rel(path)[:-3]}]]"
+
+
+def _task_project_page(item: str) -> Path | None:
+    """The page of the project a dstask task (`dstask:<uuid>`) belongs to: the
+    page whose stem is the task's `project:`. None when dstask cannot say, the
+    task has no project, or no single page carries that name."""
+    uuid = item[len("dstask:"):]
+    cfg, _ = _state_config()
+    read = _dstask_read(cfg)
+    task = next((t for t in read.tasks if str(t.get("uuid")) == uuid), None)
+    project = str((task or {}).get("project") or "")
+    if not project:
+        return None
+    hit = _RefIndex([p for p in _pages_at("worktree") if p.has_fm]).resolve(project)
+    return hit.path if hit is not None else None
+
+
+def _capture_file(text: str, about: str | None, module: str | None = None,
+                  item: str | None = None, from_view: str | None = None) -> dict:
+    """The inbox capture for `text`: {"path": store-relative, "content", "id",
+    "stamp"}. Frontmatter (`captured` from the clock, then `about` as a link,
+    `item`, `from` and `module` when given), then the text as typed. `about`
+    (a page ref) and `module` (a store module whose `[capture] template` shapes
+    the text) exclude each other. A dstask `item` with no `about` is about its
+    project's page when one carries that name."""
+    body = _capture_body(text)
     if about and module:
         die("give --about or --module, not both", refusal="invalid")
+    for flag, value, pattern in (("--item", item, _INBOX_ITEM), ("--from", from_view, _INBOX_FROM)):
+        if value is not None and not pattern.fullmatch(value):
+            die(f"{flag} '{value}' is not a valid value", refusal="invalid")
+    link = None
     if module:
         body = _module_capture_text(module, body)
     elif about:
-        path = resolve_page(about)
-        stem = slug_of(path)
-        body = f"re: [[{stem if stem not in _dup_stems() else rel(path)[:-3]}]] — {body}"
-    return f"- {_now().strftime('%Y-%m-%d %H:%M')} — {body}"
+        link = _about_link(resolve_page(about))
+    elif item and item.startswith("dstask:"):
+        page = _task_project_page(item)
+        link = _about_link(page) if page is not None else None
+    return _inbox_render(_now(), body, link, item, from_view, module)
 
 
-class _InboxEdit(NamedTuple):
-    """What an inbox change does: the text to stage, the text to leave in the
-    working file, the notes and ids of the result, and `undo(text)`, which
-    takes the current working text back to without this change and nothing else."""
-    staged: str
-    work: str
-    notes: list
-    ids: dict
-    undo: Callable
+def _inbox_render(when: datetime.datetime, body: str, link: str | None = None,
+                  item: str | None = None, from_view: str | None = None,
+                  module: str | None = None) -> dict:
+    """The capture file for `body`, captured at `when`: {"path", "content", "id",
+    "stamp"}. The one place a capture's bytes are decided (`capture` and the
+    v21 -> v22 migration both come here)."""
+    stamp = when.strftime("%Y-%m-%d %H:%M")
+    head = [f"captured: {stamp}"]
+    if link:
+        head.append(f"about: {_emit_scalar(link)}")
+    for key, value in (("item", item), ("from", from_view), ("module", module)):
+        if value:
+            head.append(f"{key}: {_emit_scalar(value)}")
+    content = "---\n" + "\n".join(head) + "\n---\n" + body + "\n"
+    eid = _inbox_id(content)
+    return {"path": f"{INBOX_DIR}/{when.strftime('%Y-%m-%d-%H%M')}-{eid}.md", "content": content,
+            "id": eid, "stamp": stamp}
 
 
-def _exec_inbox(verb: str, argv: list, edit) -> dict:
-    """Change `raw/inbox.md` and commit that change alone. `edit(head, work)`
-    gets the inbox as HEAD records it and as the working file holds it (None
-    for a missing one) and returns an `_InboxEdit`; the working file keeps
-    whatever other sessions added, uncommitted, because only the staged text is
-    committed. A refusal undoes this change only, on the file as it is by then:
-    another session may have captured during the commit's gate and signing."""
-    _write_preconditions()
-    store = brain_dir()
-    inbox = store / INBOX_PATH
-    try:
-        head = _head_text(INBOX_PATH)
-    except NotInHead:
-        head = None             # any other read error stands: never commit over what HEAD holds
-    pre = inbox.read_bytes() if inbox.is_file() else None
-    work = _read_store(inbox) if pre is not None else None
-    change = edit(head, work)
-    gen_pre = _gen_snapshot()
-    made = _new_dirs([INBOX_PATH])
-    try:
-        inbox.parent.mkdir(parents=True, exist_ok=True)
-        inbox.write_text(change.work, encoding="utf-8")
-        _captured(lambda: _stage_text(INBOX_PATH, change.staged))
-        info = _commit_staged([INBOX_PATH])
-    except BaseException:
-        try:
-            _undo_inbox(inbox, change.undo, pre is None, made)
-        finally:
-            _rollback({}, gen_pre, [], [INBOX_PATH], keep_working=True)
-        raise
-    return _finish(verb, argv, [INBOX_PATH], info, change.notes, change.ids)
+def _title_file(text: str, about: str | None, title: str) -> tuple:
+    """(store-relative path, content) of a named raw capture `raw/<date>-<title>.md`:
+    the text as given, behind an `about` link when there is one. Not an inbox
+    capture: nothing files it, and a digest may pin it by hash."""
+    body = text if text.endswith("\n") else text + "\n"
+    if about:
+        body = f"---\nabout: {_emit_scalar(_about_link(resolve_page(about)))}\n---\n" + body
+    return f"raw/{today()}-{title}.md", body
 
 
-def _undo_inbox(inbox: Path, undo, created: bool, made: list) -> None:
-    """Take this change out of the working inbox as it is now. A file this change
-    created goes again when nothing else is in it."""
-    try:
-        now = _read_store(inbox) if inbox.is_file() else None
-    except Exception:  # noqa: BLE001 — unreadable now: not ours to rewrite
-        return
-    if now is None:
-        return
-    back = undo(now)
-    if created and back.strip("\n") == INBOX_HEADER.strip("\n"):
-        inbox.unlink()
-        for d in sorted(made, key=lambda x: len(str(x)), reverse=True):
-            try:
-                d.rmdir()
-            except OSError:
-                pass
-    elif back != now:
-        inbox.write_text(back, encoding="utf-8")
-
-
-def _append_line(text: str | None, entry: str) -> str:
-    if text is None:
-        return INBOX_HEADER + entry + "\n"
-    return text.rstrip("\n") + "\n" + entry + "\n"
-
-
-def _drop_last(text: str, line: str) -> str:
-    lines = text.split("\n")
-    at = max(i for i, ln in enumerate(lines) if ln == line)
-    del lines[at]
-    return "\n".join(lines)
-
-
-def _without_last(text: str, line: str) -> str:
-    """`text` without the newest copy of `line` (unchanged when it is gone)."""
-    return _drop_last(text, line) if line in text.split("\n") else text
-
-
-def _with_line_back(text: str, line: str, before: str | None) -> str:
-    """`text` with `line` put back after `before` (the line it followed; the
-    first line when None), the last copy of `before` if the text has moved on,
-    else at the end of the entries."""
-    lines = text.split("\n")
-    if before is None:
-        at = 0
-    elif before in lines:
-        at = max(i for i, ln in enumerate(lines) if ln == before) + 1
-    else:
-        at = len(lines) - 1 if lines and lines[-1] == "" else len(lines)
-    lines.insert(at, line)
-    return "\n".join(lines)
+_TITLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def _capture_commit(args) -> dict:
     argv = ["capture", *(["--about", args.about] if args.about else []),
+            *(["--item", args.item] if args.item else []),
+            *(["--from", args.from_view] if args.from_view else []),
             *(["--module", args.module] if args.module else []),
             *(["--title", args.title] if args.title is not None else []), "--commit"]
     if args.title == "":
@@ -14460,59 +14596,77 @@ def _capture_commit(args) -> dict:
     if not text or not text.strip():
         raise Refused("invalid", "nothing to capture (empty input)")
     if args.title is not None:
-        if args.about or args.module:
-            raise Refused("invalid", "--about and --module go with an inbox line, not a raw "
-                                     "capture")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.title):
+        if args.module or args.item or args.from_view:
+            raise Refused("invalid", "--module, --item and --from go with an inbox capture, not a "
+                                     "named raw file")
+        if not _TITLE_RE.fullmatch(args.title):
             raise Refused("invalid", f"'{args.title}' is not a file name: letters, digits, dots, "
                                      f"dashes and underscores")
         _write_preconditions()
-        target = brain_dir() / "raw" / f"{today()}-{args.title}.md"
+        relp, content = _captured(lambda: _title_file(text, args.about, args.title))
+        target = brain_dir() / relp
         if target.exists():
-            raise Refused("immutable", f"{rel(target)} already exists (raw captures are "
-                                       f"immutable)")
+            raise Refused("immutable", f"{relp} already exists (raw captures are immutable)")
         plan = Plan("capture")
-        plan.put(target, text if text.endswith("\n") else text + "\n")
+        plan.put(target, content)
         return _write_plan("capture", argv, plan, immutable=("log-archive/",))
-    entry = _captured(lambda: _capture_line(text, args.about, args.module))
-
-    def edit(head, work):
-        eid = _inbox_id(entry)
-        return _InboxEdit(_append_line(head, entry), _append_line(work, entry), [f"entry {eid}"],
-                          {"entry": eid}, lambda text: _without_last(text, entry))
-    return _exec_inbox("capture", argv, edit)
+    _write_preconditions()
+    cap = _captured(lambda: _capture_file(text, args.about, args.module, args.item,
+                                          args.from_view))
+    target = brain_dir() / cap["path"]
+    if target.exists():
+        raise Refused("immutable", f"{cap['path']} already exists: the same capture in the same "
+                                   f"minute (raw captures are immutable)")
+    plan = Plan("capture")
+    plan.put(target, cap["content"])
+    plan.notes.append(f"entry {cap['id']}")
+    plan.ids = {"entry": cap["id"], "path": cap["path"]}
+    return _write_plan("capture", argv, plan, immutable=("log-archive/",))
 
 
 def _capture_drop(args) -> dict:
+    """Delete one committed inbox capture, in a commit of its own."""
     eid = args.drop
     argv = ["capture", "--drop", eid]
     if not _INBOX_ID.fullmatch(eid):
-        raise Refused("invalid", f"'{eid}' is not an inbox entry id (e- and eight hex digits, "
+        raise Refused("invalid", f"'{eid}' is not an inbox capture id (e- and eight hex digits, "
                                  f"as `brain inbox --json` gives them)")
-
-    def edit(head, work):
-        mine = [ln for ln in (head or "").split("\n") if ln.startswith("- ")
-                and _inbox_id(ln) == eid]
-        if not mine:
-            raise Refused("not_found", f"no committed inbox entry {eid}: it was already filed "
-                                       f"or removed")
-        line = mine[-1]
-        if work is None or line not in work.split("\n"):
-            raise Refused("not_found", "a session is filing this entry — nothing dropped")
-        wl = work.split("\n")
-        at = max(i for i, ln in enumerate(wl) if ln == line)
-        before = wl[at - 1] if at else None
-        return _InboxEdit(_drop_last(head, line), _drop_last(work, line), [f"dropped {eid}"],
-                          {"entry": eid}, lambda text: _with_line_back(text, line, before))
-    return _exec_inbox("capture", argv, edit)
+    _write_preconditions()
+    store = brain_dir()
+    hits = [f for f in _inbox_names() if f.name.endswith(f"-{eid}.md")]
+    if not hits:
+        raise Refused("not_found", f"no inbox capture {eid}: it was already filed or removed")
+    if len(hits) > 1:
+        raise Refused("ambiguous", f"{len(hits)} inbox files carry the id {eid}")
+    relp = rel(hits[0])
+    dirty = _dirty_in([relp])
+    if dirty:
+        raise Refused("dirty", f"{relp} has uncommitted changes (another session is filing it, "
+                               f"or it is not committed yet): commit or discard them first",
+                      f"brain commit {shlex.quote(relp)}")
+    pre = {relp: _read_store(hits[0], binary=True)}
+    gen_pre = _gen_snapshot()
+    try:
+        r = _git_store("--literal-pathspecs", "rm", "-q", "--", relp)
+        if r.state != "ok":
+            raise Refused(code="commit", message=f"git rm {relp}: {_git_failure('rm', r)}")
+        info = _commit_staged([relp])
+    except BaseException:
+        (store / relp).parent.mkdir(parents=True, exist_ok=True)   # git rm took an emptied folder
+        _rollback(pre, gen_pre, [], [relp])
+        raise
+    return _finish("capture", argv, [relp], info, [f"dropped {eid}"],
+                   {"entry": eid, "path": relp})
 
 
 def _run_capture_write(args) -> int:
     argv = ["capture", "--drop", args.drop] if args.drop else ["capture", "--commit"]
     doc, code = _guarded("capture", argv,
                          lambda: _capture_drop(args) if args.drop else _capture_commit(args))
-    _show_write(doc, args.json,
-                [f"raw/inbox.md ← {doc['notes'][0]}"] if doc["ok"] and doc["notes"] else [])
+    shown = []
+    if doc["ok"] and doc["paths"]:
+        shown = [f"{doc['paths'][0]} ← {doc['notes'][0]}" if doc["notes"] else doc["paths"][0]]
+    _show_write(doc, args.json, shown)
     return code
 
 
@@ -14807,23 +14961,30 @@ def _build_parser() -> argparse.ArgumentParser:
     nm.add_argument("paths", nargs="*")
     nm.set_defaults(func=cmd_normalize)
 
-    cp = sub.add_parser("capture", help="append to raw/inbox.md (or '-' from stdin); "
-                                        "--commit commits only that line, --drop removes one")
+    cp = sub.add_parser("capture", help="write one file under raw/inbox/ (or '-' from stdin); "
+                                        "--commit commits only that file, --drop deletes one")
     cp.add_argument("text", nargs="?", help="the capture, or '-' to read stdin")
     cp.add_argument("--text", dest="text_opt", metavar="TEXT",
                     help="the capture as an option (for a caller that cannot use stdin)")
     cp.add_argument("--title", metavar="SLUG",
-                    help="write raw/YYYY-MM-DD-SLUG.md instead of an inbox line")
+                    help="write raw/YYYY-MM-DD-SLUG.md instead of an inbox capture (a source "
+                         "file a digest may pin; --about is its only other option)")
     cp.add_argument("--about", metavar="REF",
-                    help="file the line as `re: [[<page>]] — <text>`")
+                    help="the page the capture is about: written as `about: [[<page>]]`")
+    cp.add_argument("--item", metavar="ID",
+                    help="the exact item it was captured on (a day or page item id, such as "
+                         "dstask:<uuid>, a milestone or a topic id); a dstask task with a "
+                         "project page is also about that page")
+    cp.add_argument("--from", dest="from_view", metavar="VIEW",
+                    help="the view it was captured from (a view id or module:<name>)")
     cp.add_argument("--module", metavar="NAME",
                     help="put the text through the store module's [capture] template")
     cp.add_argument("--commit", action="store_true",
-                    help="commit the capture alone (other sessions' uncommitted lines stay "
+                    help="commit the capture alone (other sessions' uncommitted files stay "
                          "uncommitted), with a generated message")
     cp.add_argument("--drop", metavar="ID",
-                    help="remove the committed inbox entry ID (as `brain inbox --json` gives it) "
-                         "and commit that alone")
+                    help="delete the committed inbox capture ID (as `brain inbox --json` gives "
+                         "it) and commit that alone")
     cp.add_argument("--json", action="store_true",
                     help="with --commit or --drop: the result as brain.write/1")
     cp.set_defaults(func=cmd_capture)
@@ -14875,7 +15036,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pw.add_argument("--json", action="store_true")
     pw.set_defaults(func=cmd_page)
 
-    ib = sub.add_parser("inbox", help="the lines of raw/inbox.md and the raw captures nothing "
+    ib = sub.add_parser("inbox", help="the files of raw/inbox/ and the raw captures nothing "
                                       "digests; --json is brain.inbox/1")
     ib.add_argument("--json", action="store_true")
     ib.set_defaults(func=cmd_inbox)

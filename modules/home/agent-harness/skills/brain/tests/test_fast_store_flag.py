@@ -35,7 +35,8 @@ class StoreFlag(WorkloadCase):
         r = self.sb.brain("--store", self.store, "capture", "a thought",
                           extra={**self.env, "BRAIN_DIR": str(other)})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("a thought", (self.store / "raw" / "inbox.md").read_text(encoding="utf-8"))
+        (written,) = (self.store / "raw" / "inbox").glob("*.md")
+        self.assertIn("a thought", written.read_text(encoding="utf-8"))
         self.assertFalse((other / "raw").exists())
 
     def test_the_guard_refuses_a_writer_with_neither_set(self):

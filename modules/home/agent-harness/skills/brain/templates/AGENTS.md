@@ -1,6 +1,6 @@
 # Brain — Personal Tracking Store
 
-<!-- brain-template v21 — bump when conventions change, then rebuild + run `/brain --sync` per machine -->
+<!-- brain-template v22 — bump when conventions change, then rebuild + run `/brain --sync` per machine -->
 
 Operating manual for this store. **Read this before any operation here**, then `PERSONAL.md`:
 the owner's own standing instructions for any agent in this store (it may tighten this manual
@@ -71,8 +71,8 @@ sends you **hand-off messages**; `.agents/rules/app.md` covers it.
   one mis-filed here leaves only via **`brain mv raw/<file> resources/<slug> --event --parent
   <page>`**. A PDF is kept beside its `-fulltext.md` extraction, which is what links and digests
   point at. A raw markdown file of 16 KiB or more without a digest is listed by `brain review`.
-  `raw/inbox.md` is the one exception: an append-only list of one-line
-  captures written by **`brain capture`**, from which lines are *deleted* as they're processed.
+  `raw/inbox/` is the one exception: one file per capture, written by **`brain capture`** and
+  *deleted* (never edited) when filed.
 - `mocs/now.md` — the **judgment** behind the current ordering. The generated view (what's live,
   blocked, overdue, gone quiet, open tasks) is **`brain review`** — never hand-maintain that here.
   This page holds only why this order, and what you're deliberately not doing.
@@ -172,9 +172,9 @@ brain q [--status S | --kind K | --tag T | --attention A | --overdue | --due-bef
 brain check [--staged] [--strict]  # validate frontmatter + links + state readings (the gate);
                                    # --staged: only lines a commit ADDS; --strict: whole store
 brain normalize [paths…]           # repair-on-drift: lowercase status/kind, map synonyms, sort tags
-brain capture "<text>" | - [--title SLUG] [--about P | --module M] [--commit]
-                                   # append to raw/inbox.md (--about: `re: [[stem]] — text`), or
-                                   # write a raw file from stdin; --commit commits only that line
+brain capture "<text>" | - [--title SLUG] [--about P | --module M] [--item ID] [--commit]
+                                   # one file in raw/inbox/ (what it is about is in its frontmatter),
+                                   # or with --title a raw file; --commit commits only that file
 brain log "<what changed> — [[page]]"  # prepend a dated log.md entry (date from the clock)
 brain log --for <page>             # read that page's log entries (don't re-narrate them in the body)
 brain rotate-log [--keep N]        # move log.md's older tail into log-archive/, verbatim

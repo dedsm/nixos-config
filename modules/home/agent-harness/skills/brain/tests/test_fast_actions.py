@@ -14,13 +14,8 @@ PAGE_KEYS = ["done", "status", "next", "due", "attention"]
 
 
 def committed(b):
-    """Every inbox line counts as in HEAD (these stores have no git)."""
-    def head(relp):
-        try:
-            return (b.brain_dir() / relp).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            raise b.GitReadError("no such file") from None
-    b._head_text = head
+    """Every inbox file counts as in HEAD (these stores have no git)."""
+    b._inbox_in_head = lambda: {f.name for f in b._inbox_names()}
 
 
 class Actions(WorkloadCase):
@@ -212,7 +207,7 @@ class Actions(WorkloadCase):
         for e in entries:
             file, drop = e["actions"]
             self.assertEqual((file["key"], file["argv"]), ("file", None))
-            self.assertEqual(file["handoff"], {"key": "file_entry", "params": {"entry_id": e["id"]}})
+            self.assertEqual(file["handoff"], {"key": "file_entry", "params": {"path": e["path"]}})
             self.assertEqual((drop["key"], drop["argv"], drop["handoff"]),
                              ("drop", ["capture", "--drop", e["id"]], None))
             self.assertTrue(drop["confirm"])
@@ -230,7 +225,6 @@ class Actions(WorkloadCase):
 
     def test_an_empty_inbox_has_nothing_to_process(self):
         self.seed("minimal")
-        (self.store / "raw" / "inbox.md").write_text("", encoding="utf-8")
         doc = self.doc("inbox")
         self.assertEqual((doc["entries"], doc["actions"]), ([], []))
 

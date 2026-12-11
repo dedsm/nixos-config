@@ -11,14 +11,16 @@ v_flex :id[Str("brain-capture")] :track_focus[Number(0.0)] :on_key_down(fn) .siz
     div .flex_1
     div .text_size[Number(11.0)] .text_color[Str("<color>")]
       text "tab: switch"
+  div .text_size[Number(11.5)] .text_color[Str("<color>")]
+    text "Saved as a capture through the home-maintenance template."
   Textarea #1 .px[Number(8.0)] .py[Number(4.0)] .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .text_size[Number(13.0)]
   div .text_size[Number(11.5)] .text_color[Str("<color>")]
-    text "inbox ← gutters cleared, check again in spring (re: [[example-area]])"
+    text "as filed: gutters cleared, check again in spring (re: [[example-area]])"
   h_flex .gap[Number(8.0)] .items_center
     h_flex :id[Str("cc-save")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
       text "Save (⌘/ctrl-enter)"
-    h_flex :id[Str("cc-process")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
-      text "Save & process (⌘/ctrl-shift-enter)"
+    h_flex :id[Str("cc-send")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "Save & send to the session (⌘/ctrl-shift-enter)"
     div .flex_1
     h_flex :id[Str("cc-cancel")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
       text "Cancel (esc)"

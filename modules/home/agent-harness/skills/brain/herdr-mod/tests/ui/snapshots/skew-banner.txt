@@ -33,7 +33,7 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
                 h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start .opacity[Number(1.0)]
                   v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
                     div .text_size[Number(12.5)] .truncate
-                      text "re: [[project-x]] — ask when the first review is"
+                      text "ask when the first review is"
                     div .text_size[Number(11.0)] .text_color[Str("<color>")]
                       text "2026-12-01 10:15"
       v_flex .h_full .min_h[Number(0.0)] .border_l_1 .border_color[Str("<color>")] .w[Number(600.0)]

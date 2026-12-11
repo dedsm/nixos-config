@@ -8,7 +8,7 @@ import { props, checking, nextCommand, watchFolder, window, openOverlay } from "
 import {
   MAJORS, SCRATCH_STORE, guard, parseSchema, readBrain, relevant, skewOf, skewText, storeSkew,
 } from "./data.js";
-import { getFocus, getTabs, putFocus, getSpace } from "./state.js";
+import { getFocus, getTabs, putFocus, putFocusItem, getSpace } from "./state.js";
 import { planTabs } from "./plan.js";
 import { addMissing, isShown, liveTabIds, selectTab } from "./tabs.js";
 import { kit, narrow, words } from "./ui.js";
@@ -239,19 +239,28 @@ export class BrainView extends View {
     this.history = [];
     this.linkAt = 0;
     this.showSpec(this.reg.open(r), cx);
-    this.focusStem(r.stem);
+    this.syncFocus();
   }
 
-  focusStem(stem) {
-    const s = stem ?? null;
-    if (s !== getFocus()) putFocus(s);
+  // What the capture dialog opened from a key or the palette is about: the stem, the item id and the
+  // view of what `c` would capture on. Only the shown copy publishes it (a tab in the background
+  // would overwrite the one in front), and only when it changed. `lastFocus` is a local memo.
+  syncFocus() {
+    if (checking() || !isShown(this.viewId)) return;
+    const c = this.captureTarget();
+    const view = this.entry?.id ?? null;
+    const memo = JSON.stringify([c.stem, c.item, view]);
+    if (memo === this.lastFocus) return;
+    this.lastFocus = memo;
+    if (c.stem !== getFocus()) putFocus(c.stem);
+    putFocusItem({ item: c.item, view });
   }
 
   openPage(stem, cx) {
     if (this.detail) this.history.push(this.detail);
     this.linkAt = 0;
     this.showSpec(pageSpec(stem), cx);
-    this.focusStem(stem);
+    this.syncFocus();
   }
 
   back(cx) {
@@ -260,6 +269,7 @@ export class BrainView extends View {
     this.seq += 1;
     this.detail = d;
     this.linkAt = 0;
+    this.syncFocus();
     cx.notify();
   }
 
@@ -286,6 +296,7 @@ export class BrainView extends View {
       const r = await this.readSpec(spec);
       if (seq !== this.seq) return;
       this.detail = { spec, docs: r.docs, loading: false, error: r.error };
+      this.syncFocus();
       cx.notify();
     });
   }
@@ -359,6 +370,7 @@ export class BrainView extends View {
     while (i >= 0 && i < rows.length && rows[i].static) i += delta;
     if (i >= 0 && i < rows.length) this.at = i;
     if (this.reg?.reveal !== false) this.listScroll.scroll_to_item(this.at);
+    this.syncFocus();
   }
 
   jump(n) {
@@ -501,14 +513,23 @@ export class BrainView extends View {
     cx.spawn(async (cx) => { this.say((await openEdit(this.ui, stem, cx)).message, cx); });
   }
 
+  // What `c` captures on: the target's page (its stem), the item the target is (its id) and that
+  // item's title as it is on screen (for the dialog's chip; never stored). {stem, item, title}.
+  captureTarget() {
+    const t = this.target();
+    return { stem: t.stem, item: t.ident?.id ?? null, title: t.ident?.title ?? null };
+  }
+
   // `c` captures about the selected item (or into the store module whose tab this is), `C` into the
-  // inbox; the dialog shows the target before anything is typed.
+  // inbox; the dialog shows the target before anything is typed. Both say which view they came from.
   capture(about, _cx) {
     const module = this.doc?.capture ? this.entry?.name ?? null : null;
     const template = module ? this.doc.capture.template ?? null : null;
+    const c = about ? this.captureTarget() : { stem: null, item: null, title: null };
     openOverlay({
       mod: "brain-capture", kind: "dialog", width: 540, height: 300,
-      props: { about: about ? this.target().stem : null, module: about ? module : null, template: about ? template : null },
+      props: { about: c.stem, item: c.item, title: c.title, from: this.entry?.id ?? null,
+        module: about ? module : null, template: about ? template : null },
     });
   }
 

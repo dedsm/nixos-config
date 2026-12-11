@@ -61,7 +61,7 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
    is tracked by a page, undecided, or to be left alone; a harness without the hook runs
    `brain where` itself once — see `.agents/rules/workspaces.md`.)
 2. **Act** per the matching workflow in `AGENTS.md`, using the `brain` CLI for all frontmatter:
-   - **Capture/ingest** new info → process `raw/inbox.md` first if it has entries, then
+   - **Capture/ingest** new info → process `raw/inbox/` first if it has files, then
      `brain new <kind> <slug> --summary "…" [--status …]` (or `brain set` on an existing page)
      files it in the right bucket with schema-perfect frontmatter **and a body skeleton for its
      kind** (a slug may carry subdirectories: `new resource scripts/deploy`); hand-edit the page
@@ -148,9 +148,9 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
      module <name>` print (`--json`, versioned contracts), and its buttons run one command that
      commits for itself: `brain do --json <verb> …`, `brain capture "<text>" [--about <page> |
      --module <name>] --commit`. A message that says it comes from the space is a **hand-off**
-     (process the inbox; file the entry whose id it names, read with `brain inbox --json`; update
-     a page): follow it as `app.md` says, ask before writing where it says so. An inbox line
-     `re: [[stem]] — …` belongs to that page. A store's own views are `modules/<name>.toml`
+     (process the inbox; file the capture file it names, read with `brain inbox --json`; update
+     a page): follow it as `app.md` says, ask before writing where it says so. An inbox capture
+     whose `about` names a page belongs to that page. A store's own views are `modules/<name>.toml`
      (`brain module --list`); the tabs shown are `brain.toml`'s `[ui]`.
    - **File a session** ("put this session in the brain") → a conversation, not a template
      (`.agents/rules/file-a-session.md`): find where it belongs (`brain where`, then the pages the

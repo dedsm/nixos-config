@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from fixture import SandboxCase, budget, require_tools, tclock
+from fixture import SandboxCase, budget, load_brain, require_tools, tclock
 from workload import DAY, fm
 
 
@@ -43,12 +43,15 @@ class RealGit(SandboxCase):
         self.assertFalse(any(p["dirty"] for p in doc["pages"]))
 
     @budget(3, "a commit over git-crypt (about 1 s) and an `inbox` read through the decrypting reader")
-    def test_committed_is_the_line_in_head(self):
-        first = "- 2026-12-01 09:30 — look into the backup schedule"
-        self.put("raw/inbox.md", f"# Inbox\n\nUnprocessed captures.\n\n{first}\n")
-        self.b("commit", "raw/inbox.md")
-        second = "- 2026-12-02 08:00 — a later thought"
-        self.put("raw/inbox.md", f"# Inbox\n\nUnprocessed captures.\n\n{first}\n{second}\n")
+    def test_committed_is_the_file_in_head(self):
+        import datetime  # noqa: PLC0415
+        render = load_brain()._inbox_render
+        for n, (stamp, text) in enumerate((("2026-12-01 09:30", "look into the backup schedule"),
+                                           ("2026-12-02 08:00", "a later thought"))):
+            cap = render(datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M"), text)
+            self.put(cap["path"], cap["content"])
+            if n == 0:
+                self.b("commit", cap["path"])
         entries = json.loads(self.b("inbox", "--json").stdout)["entries"]
         self.assertEqual([(e["text"], e["committed"]) for e in entries],
                          [("look into the backup schedule", True), ("a later thought", False)])

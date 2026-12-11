@@ -603,20 +603,23 @@ class Documents(ModuleCase):
 
 
 class Capture(ModuleCase):
-    """`capture --module`: the text through the module's template (the legacy,
+    """`capture --module`: the text through the module's template (the plain,
     uncommitted path; `--commit` is covered by the slow tier)."""
 
-    def inbox(self):
-        return self.read("raw/inbox.md").splitlines()[-1]
+    def files(self):
+        d = self.store / "raw" / "inbox"
+        mine = [f.read_text(encoding="utf-8") for f in d.glob("*.md")]
+        return sorted(t for t in mine if "captured: 2026-12-09" in t)     # the seed's are of 12-01
 
     def test_the_text_goes_through_the_template(self):
         self.examples("home-maintenance")
         code, out, err = self.inproc("capture", "--module", "home-maintenance",
                                      "  call the   roofer ")
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.inbox(), "- 2026-12-09 12:00 — call the roofer "
-                                       "(re: [[example-area]])")
-        self.assertIn("raw/inbox.md ← 1 entry", out)
+        # the text is as typed (its inner spacing too), the module is a key of the file
+        self.assertEqual(self.files(), ["---\ncaptured: 2026-12-09 12:00\nmodule: home-maintenance\n"
+                                       "---\ncall the   roofer (re: [[example-area]])\n"])
+        self.assertRegex(out, r"^raw/inbox/2026-12-09-1200-e-[0-9a-f]{8}\.md ← entry e-")
 
     def test_a_template_line_names_the_page_it_is_about_in_the_inbox(self):
         self.examples("home-maintenance")
@@ -626,20 +629,20 @@ class Capture(ModuleCase):
         self.assertEqual(code, 0, err)
         about = {e["text"]: [a["stem"] for a in e["about"]] for e in json.loads(out)["entries"]}
         self.assertEqual(about["call the roofer (re: [[example-area]])"], ["example-area"])
-        self.assertEqual(about["re: [[project-x]] — see [[example-area]] and [[no-such-page]]"],
+        self.assertEqual(about["see [[example-area]] and [[no-such-page]]"],
                          ["project-x", "example-area"])
 
     def test_a_placeholder_in_the_text_is_text(self):
         self.examples("home-maintenance")
         self.inproc("capture", "--module", "home-maintenance", "fix {text} and {other}")
-        self.assertIn("fix {text} and {other} (re: [[example-area]])", self.inbox())
+        self.assertIn("fix {text} and {other} (re: [[example-area]])", self.files()[0])
 
     def refused(self, *argv, says):
-        before = self.read("raw/inbox.md")
+        before = self.files()
         code, out, err = self.inproc("capture", *argv)
         self.assertEqual((code, out), (1, ""))
         self.assertIn(says, err)
-        self.assertEqual(self.read("raw/inbox.md"), before)
+        self.assertEqual(self.files(), before)
 
     def test_an_unknown_module_is_refused(self):
         self.refused("--module", "nothing", "x",
@@ -656,14 +659,14 @@ class Capture(ModuleCase):
         self.refused("--module", "broken", "x", says="module 'broken' does not validate: "
                                                      'modules/broken.toml:2: view: "pie"')
 
-    def test_about_and_module_do_not_combine_and_neither_does_a_raw_capture(self):
+    def test_about_and_module_do_not_combine_and_neither_does_a_named_raw_file(self):
         self.examples("home-maintenance")
         self.refused("--module", "home-maintenance", "--about", "project-x", "x",
                      says="give --about or --module, not both")
         code, _, err = self.inproc("capture", "--module", "home-maintenance", "--title", "note",
                                    "x")
         self.assertEqual(code, 1)
-        self.assertIn("--about and --module go with an inbox line", err)
+        self.assertIn("go with an inbox capture, not a named raw file", err)
 
 
 class Rename(ModuleCase):

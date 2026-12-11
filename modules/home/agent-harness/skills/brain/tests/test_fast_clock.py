@@ -85,8 +85,9 @@ class ClockOverride(SandboxCase):
                           extra={"BRAIN_DIR": str(store), "BRAIN_TEST": "1",
                                  "BRAIN_NOW": "2030-01-02T08:05"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        inbox = (store / "raw" / "inbox.md").read_text(encoding="utf-8")
-        self.assertIn("- 2030-01-02 08:05 — an example capture", inbox)
+        (written,) = (store / "raw" / "inbox").glob("*.md")
+        self.assertTrue(written.name.startswith("2030-01-02-0805-e-"), written.name)
+        self.assertIn("captured: 2030-01-02 08:05\n", written.read_text(encoding="utf-8"))
 
     def test_snooze_counts_from_today(self):
         store = self.sb.root / "s"

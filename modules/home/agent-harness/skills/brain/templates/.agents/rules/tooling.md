@@ -24,7 +24,7 @@ The command list is in `AGENTS.md`; this is what the commands guarantee.
   no reason left to hand-maintain a copy of it anywhere.
 - **`capture` is the zero-friction path in.** One line from any terminal, no session, no schema —
   which matters because second brains die at capture, not at retrieval. Substantial material
-  (`- --title <slug>`) lands as its own immutable `raw/` file instead of an inbox line.
+  (`- --title <slug>`) lands as its own immutable `raw/` file instead of an inbox capture.
 - **`reindex`** makes `index.md` — and the directories' "Where they appear" columns — a
   projection of the pages. You rarely call it by hand: the pre-commit hook regenerates and stages
   them on every commit, from the *staged* tree (`reindex --staged`). Run it explicitly only to preview the catalog, or use

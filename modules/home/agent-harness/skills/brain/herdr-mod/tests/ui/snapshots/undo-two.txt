@@ -2,16 +2,16 @@ v_flex :id[Str("brain-undo")] :track_focus[Number(0.0)] :on_key_down(fn) .size_f
   div .text_size[Number(15.0)] .font_semibold
     text "Undo a capture"
   div .text_size[Number(11.5)] .text_color[Str("<color>")]
-    text "enter removes the selected line from the inbox (a second commit; nothing else changes)"
+    text "enter deletes the selected capture from the inbox (a second commit; nothing else changes)"
   v_flex .gap[Number(2.0)]
     v_flex :id[Str("ud-0")] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .gap[Number(1.0)] .cursor_pointer .bg[Str("<color>")] :hover(.bg[Str("<color>")]) :on_click(fn)
-      div .text_size[Number(12.5)]
+      div .text_size[Number(12.5)] .truncate
         text "look into the backup schedule"
       div .text_size[Number(11.0)] .text_color[Str("<color>")]
         text "2026-12-01 09:30"
     v_flex :id[Str("ud-1")] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .gap[Number(1.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
-      div .text_size[Number(12.5)]
-        text "re: [[project-x]] — ask when the first review is"
+      div .text_size[Number(12.5)] .truncate
+        text "ask when the first review is"
       div .text_size[Number(11.0)] .text_color[Str("<color>")]
         text "2026-12-01 10:15"
   h_flex .gap[Number(8.0)] .items_center

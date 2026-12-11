@@ -136,7 +136,8 @@ class Edit(EditCase):
         r = self.sb.brain("edit", "no-such-page", extra=self.env)
         self.assertEqual(r.returncode, 1)
         self.assertIn("no page matching", r.stderr)
-        r = self.sb.brain("edit", "raw/inbox.md", extra=self.env)
+        capture = next((self.store / "raw" / "inbox").glob("*.md")).relative_to(self.store)
+        r = self.sb.brain("edit", str(capture), extra=self.env)
         self.assertEqual(r.returncode, 1)
         self.assertIn("immutable", r.stderr)
 

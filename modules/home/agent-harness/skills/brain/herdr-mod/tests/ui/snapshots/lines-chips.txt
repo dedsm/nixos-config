@@ -2,8 +2,10 @@ v_flex .size_full
   div :id[Str("ln-0")]
     text "focused item: [\"About: Project X\",\"Inbox\"]"
   div :id[Str("ln-1")]
-    text "from anywhere: [\"Inbox\"]"
+    text "a task of no page: [\"About: Ask for the quote\",\"Inbox\"]"
   div :id[Str("ln-2")]
-    text "module tab: [\"home-maintenance\",\"Inbox\"]"
+    text "from anywhere: [\"Inbox\"]"
   div :id[Str("ln-3")]
+    text "module tab: [\"home-maintenance\",\"Inbox\"]"
+  div :id[Str("ln-4")]
     text "module tab, item focused: [\"About: Project X\",\"reading-list\",\"Inbox\"]"
