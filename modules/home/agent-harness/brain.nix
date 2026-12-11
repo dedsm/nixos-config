@@ -72,6 +72,69 @@ let
     HOME=$TMPDIR $out/bin/brain --help >/dev/null
   '';
 
+  # The brain space's herdr mods (skills/brain/herdr-mod; docs/brain-space.md): the view mod,
+  # the opener and the capture dialogs, each folder assembled by tools/assemble.py with the shared
+  # `common/` files and a `config.js` naming this build's CLI and editor by store path. Never
+  # PATH: herdr's `exec` uses the person's environment, which may hold an older `brain` during
+  # a rebuild. No STORE is baked in, so the mods work in the CLI's own store (BRAIN_DIR, else
+  # ~/brain). The tests and render snapshots stay in the source tree: they change none of this.
+  herdrModSrc = builtins.path {
+    name = "brain-herdr-mod-src";
+    path = ./skills/brain/herdr-mod;
+    filter =
+      path: type:
+      !(builtins.elem (baseNameOf path) [
+        "tests"
+        "__pycache__"
+      ]);
+  };
+  herdrMod = pkgs.runCommandLocal "brain-herdr-mods" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    python3 ${herdrModSrc}/tools/assemble.py --all \
+      --brain ${cli}/bin/brain --nvim ${nvim}/bin/nvim --out $out
+  '';
+
+  # What `herdrMod` must be, whatever assemble.py does: every config.js has its tokens
+  # replaced and names store paths, every folder holds the shared files and its own, and
+  # no folder can be mistaken for a store-shipped mod (`brain-store-*`, which the herdr
+  # module never installs or removes). Part of `tests`.
+  herdrModTests =
+    pkgs.runCommandLocal "brain-herdr-mod-tests"
+      {
+        nativeBuildInputs = [ pkgs.gnugrep ];
+      }
+      ''
+        src=${herdrModSrc}
+        fail() { echo "herdr mods: $*" >&2; exit 1; }
+        mods=0
+        for dir in ${herdrMod}/*/; do
+          name=$(basename "$dir"); mods=$((mods + 1))
+          [ -d "$src/$name" ] || fail "$name is not a mod of the source tree"
+          case "$name" in brain-store-*) fail "$name looks like a store-shipped mod" ;; esac
+          [ -f "$dir/main.js" ] && [ -f "$dir/mod.json" ] || fail "$name lacks main.js or mod.json"
+          for f in "$src"/common/*; do
+            case "$f" in */config.js.in) continue ;; esac
+            [ -f "$dir/$(basename "$f")" ] || fail "$name lacks the shared $(basename "$f")"
+          done
+          cfg=$dir/config.js
+          [ -f "$cfg" ] || fail "$name has no config.js"
+          ! grep -q '@' "$cfg" || fail "$name/config.js keeps a @token@"
+          grep -q '^export const BRAIN = \["/nix/store/[^"]*/bin/brain"\];$' "$cfg"             || fail "$name/config.js does not name the nix-store brain"
+          grep -q '^export const STORE = null;$' "$cfg" || fail "$name/config.js bakes in a store"
+          grep -q '^export const NVIM = "/nix/store/[^"]*/bin/nvim";$' "$cfg"             || fail "$name/config.js does not name the nix-store nvim"
+        done
+        # every mod of the source tree is built, and the four the design lists are there
+        for d in "$src"/*/; do
+          name=$(basename "$d")
+          [ -f "$d/main.js" ] || continue
+          [ -d ${herdrMod}/$name ] || fail "$name was not built"
+        done
+        for want in brain brain-open brain-capture brain-undo; do
+          [ -d ${herdrMod}/$want ] || fail "mod $want is missing"
+        done
+        [ "$mods" -ge 4 ] || fail "only $mods mods built"
+        touch $out
+      '';
+
   # What the agent should do about `brain health --hook`'s output. Shared by
   # both harnesses' SessionStart hooks; only the skill's invocation differs. The
   # CLI owns every token, its class and its remedy (see `brain health --json`):
@@ -286,11 +349,13 @@ let
         cp -R ${skillDir} src
         chmod -R u+w src
         # The docs tests (the doc names every config key; the placeholder scan)
-        # read docs/brain-skill.md and docs/brain-space.md (the mod's rule
-        # scan covers it too), which live outside the skill directory.
+        # read docs/brain-skill.md, docs/brain-space.md (the mod's rule scan
+        # covers it too) and docs/herdr.md, which live outside the skill
+        # directory.
         mkdir docs
         cp ${../../../docs/brain-skill.md} docs/brain-skill.md
         cp ${../../../docs/brain-space.md} docs/brain-space.md
+        cp ${../../../docs/herdr.md} docs/herdr.md
         export BRAIN_DOCS_DIR=$PWD/docs
         cd src
         python3 tests/prun.py -j "''${NIX_BUILD_CORES:-1}" --times none ${runnerArgs}
@@ -298,6 +363,7 @@ let
         # a failure fails this check).
         test -e ${hookTests}
         test -e ${notifyTests}
+        test -e ${herdrModTests}
         touch $out
       '';
   tests = mkTests "brain-tests" "";
@@ -312,6 +378,8 @@ in
     fastTests
     hookTests
     notifyTests
+    herdrMod
+    herdrModTests
     ;
 
   # Claude Code SessionStart hook: surface `brain health --hook` — deterministic

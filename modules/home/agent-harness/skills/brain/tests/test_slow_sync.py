@@ -7,7 +7,7 @@ import re
 import unittest
 from pathlib import Path
 
-from fixture import SandboxCase, budget, git_dates, load_brain, require_tools, tclock
+from fixture import SandboxCase, TEMPLATES, budget, git_dates, load_brain, require_tools, tclock
 
 CLI = load_brain().TEMPLATE_VERSION
 DAY = "2026-12-09"
@@ -288,37 +288,58 @@ class SyncMigrations(StoreCase):
         self.assertEqual(self.status(), "")
 
 
-class V20Bump(StoreCase):
-    """v19 -> v20 is mechanical for a store the branch's CLI made (encrypted,
-    unlocked): the three v20 scaffolds come back, the fixed files are rewritten,
-    the stamp follows; a never-encrypted store is refused and pointed at the
-    shipped manual."""
+class V21Bump(StoreCase):
+    """v20 -> v21 is mechanical for a store the branch's CLI made (encrypted, unlocked): the
+    manual files come back (the v21 manual adds `.agents/rules/app.md` and a pointer in
+    AGENTS.md), the stamp follows, and nothing else in the store changes: no page, no `raw/`
+    file, no `modules/` folder. A never-encrypted store is refused and pointed at the shipped
+    manual."""
 
-    def drop_scaffolds(self):
-        for relp in ("brain.toml", "PERSONAL.md", "mocs/meetings.md"):
-            (self.store / relp).unlink()
-        (self.store / ".brain-version").write_text("19\n", encoding="utf-8")
-        self.ok("commit", "brain.toml", "PERSONAL.md", "mocs/meetings.md", ".brain-version")
+    def v20_manual(self):
+        """The store as a v20 CLI left it: no app.md, an older AGENTS.md, stamped 20."""
+        (self.store / ".agents/rules/app.md").unlink()
+        agents = self.store / "AGENTS.md"
+        agents.write_text(agents.read_text(encoding="utf-8").replace(
+            "brain-template v21", "brain-template v20"), encoding="utf-8")
+        (self.store / ".brain-version").write_text("20\n", encoding="utf-8")
+        self.ok("commit", ".agents/rules/app.md", "AGENTS.md", ".brain-version")
 
-    def test_a_store_stamped_19_syncs_mechanically_to_20(self):
+    @budget(11, "two commits to set the store up, a sync (two commits) and a second no-op sync, all through the real gate over git-crypt")
+    def test_a_store_stamped_20_syncs_mechanically_to_21(self):
         b = load_brain()
-        self.assertEqual(CLI, 20)
-        self.drop_scaffolds()
+        self.assertEqual(CLI, 21)
+        self.ok("new", "project", "kept")
+        self.ok("commit", "projects/kept.md")
+        self.v20_manual()
         n = self.count()
         r = self.ok("sync")
-        self.assertIn("stamped v20", r.stdout)
-        for relp in ("brain.toml", "PERSONAL.md", "mocs/meetings.md"):
-            self.assertTrue((self.store / relp).is_file(), relp)
-        self.assertEqual((self.store / ".brain-version").read_text(encoding="utf-8"), "20\n")
-        self.assertEqual((self.store / ".gitattributes").read_text(encoding="utf-8"), b.GITATTRIBUTES)
+        self.assertIn("stamped v21", r.stdout)
+        self.assertEqual((self.store / ".brain-version").read_text(encoding="utf-8"), "21\n")
+        # a rules file sync creates is the template's bytes (it is not a page to normalize)
+        self.assertEqual((self.store / ".agents/rules/app.md").read_bytes(),
+                         (TEMPLATES / ".agents/rules/app.md").read_bytes())
+        self.assertIn("brain-template v21", (self.store / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertEqual(self.status(), "")
         self.assertEqual(self.count(), n + 2)
+        subjects = self.git("log", "-2", "--format=%s").stdout.splitlines()
+        self.assertEqual(subjects, ["brain sync: stamp v21",
+                                    "brain sync: mechanical refresh (v20 \u2192 v21)"])
         for m in self.git("log", "-2", "--format=%B%x00").stdout.split("\0"):
             if m.strip():
                 self.assertTrue(b.is_generated_message(m.strip()), m)
                 self.assertTrue(m.strip().endswith("\n\nBrain-Mechanical: true"), m)
+        changed = self.git("show", "--name-only", "--format=", "HEAD~1", "HEAD").stdout.split()
+        content = [p for p in changed if re.match(
+            r"(areas|goals|projects|resources|archive|raw|modules)/", p)]
+        self.assertEqual(content, [], "a sync changes the manual, the stamp and generated files only")
+        self.assertIn("AGENTS.md", changed)
+        self.assertIn(".agents/rules/app.md", changed)
+        self.assertFalse((self.store / "modules").exists(), "a sync creates no modules/ folder")
         r = self.ok("sync")
-        self.assertEqual(self.count(), n + 2)         # a second run changes nothing
+        self.assertEqual(self.count(), n + 2, r.stdout + self.git("log", "-1", "--stat").stdout)
+
+    def test_init_creates_no_modules_folder_either(self):
+        self.assertFalse((self.store / "modules").exists())
 
     def test_a_plain_store_is_refused_and_the_message_names_a_file_that_exists(self):
         plain = self.sb.mkstore("v19", plain=True)

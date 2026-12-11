@@ -8,7 +8,7 @@ description: "How the store is encrypted (git-crypt, every file but three), the 
 Every file in the store is committed **encrypted with git-crypt**, except three that git and
 git-crypt must read first: `.gitattributes`, `.gitignore` and `.git-crypt/`. Their bytes are fixed
 (the CLI writes them; `brain sync` restores them), so **never edit them**. A pattern of your own
-for something to ignore goes in `$(git -C ~/brain rev-parse --git-path info/exclude)`. The
+for something to ignore goes in `$(git -C <store> rev-parse --git-path info/exclude)`. The
 encrypted text is readable only on a machine holding the GPG key. **Paths are not hidden** (names
 of pages, folders and `raw/` files are public on the remote), so a file name must say nothing
 confidential; a sensitive page has a neutral ID (`meetings-and-reviews.md`).
@@ -26,37 +26,38 @@ confidential; a sensitive page has a neutral ID (`meetings-and-reviews.md`).
 A `locked` message that starts with `brain hooks --install` means the clone has no hooks (a plain
 `git clone`): install them first. Never `git clone` a store.
 
-**A new machine**, in this order: rebuild it to v20 first (an older CLI with an unlocked v20
-clone stages plaintext and pushes it); move any old clone aside and remove its origin
-(`mv ~/brain ~/brain-v19`, `git -C ~/brain-v19 remote remove origin`); then
-`brain clone <url> ~/brain` and `brain encrypt --unlock`.
+**A new machine**, in this order: rebuild it to the current version first (an older CLI with an
+unlocked clone stages plaintext and pushes it); move any old clone aside and remove its origin
+(`mv <store> <store>-old`, `git -C <store>-old remote remove origin`); then
+`brain clone <url> <store>` and `brain encrypt --unlock`.
 
 ## Commits: generated messages only
 
 A commit message is plaintext on the remote forever, so only generated ones are accepted
-(`projects: 2 files, log`, `brain sync: stamp v20`). `brain commit <paths…>` with **no `-m`**
+(`projects: 2 files, log`, `brain sync: stamp v21`). `brain commit <paths…>` with **no `-m`**
 writes it; the narrative goes in `--log "<entry>"`, which lands in the encrypted `log.md`. A
 `-m` with free text, a merge commit and git's own messages (a plain `git revert`'s) are refused:
 rebase, never merge. **Never `--no-verify`** on a commit or a push, and never name a page
 in a dstask summary or anywhere outside the store.
 
-**Undoing a commit** is a new commit, never a force-push: `git -C ~/brain revert --no-commit
-<sha>`, then `brain commit <the paths it changed>` (`git -C ~/brain diff --cached --name-only`
+**Undoing a commit** is a new commit, never a force-push: `git -C <store> revert --no-commit
+<sha>`, then `brain commit <the paths it changed>` (`git -C <store> diff --cached --name-only`
 lists them). A plain `git revert` commits without the gate and with git's own message, so the
 push refuses it (`brain-gate: …: commit message is not generated`). To recover when that commit
-is the last one: `git -C ~/brain reset --soft HEAD~1`, then `brain commit <the paths it
+is the last one: `git -C <store> reset --soft HEAD~1`, then `brain commit <the paths it
 staged>`. **Never cherry-pick**: the copy keeps a generated message, so nothing refuses it,
-though the gate never ran. Replay a change with `git -C ~/brain cherry-pick --no-commit <sha>`,
+though the gate never ran. Replay a change with `git -C <store> cherry-pick --no-commit <sha>`,
 then `brain commit <the paths it changed>`.
 
-**The first commit of a new store** (`brain init` never commits):
+**The first commit of a new store** (`brain init` never commits). In every block of this file
+`$STORE` is the store's path (`<store>`: set it first, `STORE=<path>`):
 
 ```sh
 # first
-git -C ~/brain ls-files -z --cached --others --exclude-standard | brain commit --paths-from-stdin
+git -C "$STORE" ls-files -z --cached --others --exclude-standard | brain commit --paths-from-stdin
 ```
 
-It is one commit whatever the file count, so `git -C ~/brain rev-list --count HEAD` prints 1.
+It is one commit whatever the file count, so `git -C <store> rev-list --count HEAD` prints 1.
 
 ## Two machines changed the same file
 
@@ -69,7 +70,7 @@ hook named, and steps 2 and 3 repeat for each.
 
 ```sh
 # rebase
-cd ~/brain && git pull --rebase origin "$(git symbolic-ref --short HEAD)"
+cd "$STORE" && git pull --rebase origin "$(git symbolic-ref --short HEAD)"
 ```
 
 2. Write the three sides of a path as plaintext into `tmp/merge/` (ignored, never committed).
@@ -78,7 +79,7 @@ cd ~/brain && git pull --rebase origin "$(git symbolic-ref --short HEAD)"
 
 ```sh
 # sides
-cd ~/brain && mkdir -p tmp/merge && p='<path>'
+cd "$STORE" && mkdir -p tmp/merge && p='<path>'
 git cat-file --filters ":1:$p" > tmp/merge/1 || : > tmp/merge/1
 git cat-file --filters ":2:$p" > tmp/merge/2
 git cat-file --filters ":3:$p" > tmp/merge/3
@@ -90,12 +91,12 @@ git cat-file --filters ":3:$p" > tmp/merge/3
 
 ```sh
 # log
-cd ~/brain && p='<path>' && git merge-file --union -p tmp/merge/2 tmp/merge/1 tmp/merge/3 > "$p"
+cd "$STORE" && p='<path>' && git merge-file --union -p tmp/merge/2 tmp/merge/1 tmp/merge/3 > "$p"
 ```
 
 ```sh
 # lost
-cd ~/brain && p='<path>'
+cd "$STORE" && p='<path>'
 for s in 2 3; do diff tmp/merge/1 tmp/merge/$s | sed -n -e '/^> $/d' -e 's/^> //p'; done \
   | grep -vxF -f "$p" || true
 ```
@@ -105,7 +106,7 @@ for s in 2 3; do diff tmp/merge/1 tmp/merge/$s | sed -n -e '/^> $/d' -e 's/^> //
 
 ```sh
 # generated
-cd ~/brain && p='<path>' && cp tmp/merge/2 "$p"
+cd "$STORE" && p='<path>' && cp tmp/merge/2 "$p"
 ```
 
    Any other text file (a page, a MOC with hand-written rows): merge it. Overlapping edits leave
@@ -115,7 +116,7 @@ cd ~/brain && p='<path>' && cp tmp/merge/2 "$p"
 
 ```sh
 # text
-cd ~/brain && p='<path>' && git merge-file -p tmp/merge/2 tmp/merge/1 tmp/merge/3 > "$p"
+cd "$STORE" && p='<path>' && git merge-file -p tmp/merge/2 tmp/merge/1 tmp/merge/3 > "$p"
 ```
 
    A binary `raw/` file: keep one side with `cp`, save the other under a new name
@@ -125,14 +126,14 @@ cd ~/brain && p='<path>' && git merge-file -p tmp/merge/2 tmp/merge/1 tmp/merge/
 
 ```sh
 # stage
-cd ~/brain && git add '<path>'
+cd "$STORE" && git add '<path>'
 ```
 
 3. Remove the scratch:
 
 ```sh
 # clean
-cd ~/brain && rm -r tmp/merge
+cd "$STORE" && rm -r tmp/merge
 ```
 
 4. Commit with the gate and the replayed commit's own generated message and date. Not `git rebase
@@ -141,14 +142,14 @@ cd ~/brain && rm -r tmp/merge
 
 ```sh
 # commit
-cd ~/brain && git commit -C REBASE_HEAD
+cd "$STORE" && git commit -C REBASE_HEAD
 ```
 
 5. Continue the rebase; if it stops again, repeat from step 2:
 
 ```sh
 # continue
-cd ~/brain && GIT_EDITOR=true git rebase --continue
+cd "$STORE" && GIT_EDITOR=true git rebase --continue
 ```
 
 6. Check and push. The pre-push check refuses plaintext and free-text messages; the lost-lines
@@ -156,7 +157,7 @@ cd ~/brain && GIT_EDITOR=true git rebase --continue
 
 ```sh
 # push
-cd ~/brain && brain check && git push
+cd "$STORE" && brain check && git push
 ```
 
 Never force-push, and never take one side wholesale for a file you did not read.

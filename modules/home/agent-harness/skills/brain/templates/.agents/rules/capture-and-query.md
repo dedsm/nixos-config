@@ -44,7 +44,7 @@ current status. Never invent — if a field is stale, say so and offer to refres
 **Time-range queries** ("what did I work on in the past 3 months", "what shipped in Q1", "what's
 overdue") — start with `brain q --overdue` / `--stale`, then the dated `log.md` (+ `log-archive/`)
 and the `created`/`started`/`finished`/`due` frontmatter filtered to the window, with
-`git -C ~/brain log --since=…` and dstask's resolved-task dates as backstops.
+`git -C <store> log --since=…` and dstask's resolved-task dates as backstops.
 
 **File the answer back when it earned it.** If producing an answer required synthesizing across
 3+ pages or external systems (code, trackers, dstask) and the result is durable knowledge recorded

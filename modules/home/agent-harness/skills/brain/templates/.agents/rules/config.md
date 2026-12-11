@@ -31,16 +31,20 @@ reply** ("at most N goals"): say "the configured limits" and run `brain config`.
 | `[meetings]`, `[reviews]` | a series' `grace_days` and the `lead_days` of upcoming meetings and reviews; your own review's `cycle` and `anchor` |
 | `[schema]` | `extra_fields`: frontmatter keys this store adds (otherwise an unknown key warns) |
 | `[day]` | `pick_max` and `focus_reserve` of the pick list |
+| `[ui]` | the brain space's views (`app.md`): `ui.order` (these first), `ui.show` (on without content), `ui.hide` (off even when detected; Today, Inbox and Browse cannot be hidden). Ids: `today`, `meetings`, `reviews`, `people`, `inbox`, `browse`, `module:<name>` |
 
 A zero usually means "off" or "never": read the line `brain config` prints for the key.
 
 ## `local.toml`: this machine only
 
 `$XDG_CONFIG_HOME/brain/local.toml` (`~/.config/brain/` by default) holds one
-`[stores."<absolute store path>"]` table per store with **only** `tasks.enabled` and the
-`notify.*` keys (a machine may be quiet, or have no dstask, while the store's schedule stays). It
-is not in the store. Any other key is an error; a bad value is a warning in `brain check` and an
-error in `brain config --check`.
+`[stores."<absolute store path>"]` table per store with **only** `tasks.enabled`, the
+`notify.*` keys (a machine may be quiet, or have no dstask, while the store's schedule stays) and
+`session.agent`, in a `[stores."<path>".session]` table: the command the brain space starts as
+the store's session, a list of words (default `["claude"]`). `session.agent` is `local.toml`'s
+alone (`brain.toml` refuses it), because the agent is a property of the machine. It is not in
+the store. Any other key is an error; a bad value is a warning in `brain check` and an error in
+`brain config --check`.
 
 ## Page fields that override a setting
 

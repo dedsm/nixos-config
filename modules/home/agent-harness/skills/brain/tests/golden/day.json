@@ -4,8 +4,8 @@
   "generated_at": "<generated_at>",
   "store": {
     "path": "<store>",
-    "version": 20,
-    "cli_version": 20
+    "version": 21,
+    "cli_version": 21
   },
   "config": {
     "ok": true,

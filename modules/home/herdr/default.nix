@@ -10,6 +10,7 @@
 }:
 let
   cfg = config.dedsm.herdr;
+  brainCfg = cfg.brain;
 
   # How long herdr-core waits after a person's last keystroke in a terminal
   # before it types anything into it (`hc send`, `hc keys`); upstream's default
@@ -49,64 +50,8 @@ let
   # terminal that speaks the protocol. See docs/herdr.md.
   claudeHookCommand = "~/.local/bin/claude-herdr-session.sh";
 
-  # Claude Code hook: `start` (SessionStart) or `end` (SessionEnd), with the
-  # hook's JSON on stdin. Fail-open and silent: it never blocks a session.
-  # `core` is coreutils, for base64 and sha256sum on both platforms.
-  claudeHook = ''
-    #!/bin/sh
-    # No token, no resume support in this terminal: nothing to report to.
-    [ -n "''${OSC7577_TOKEN:-}" ] || exit 0
-    input=$(cat) || exit 0
-    session=$(printf '%s' "$input" | ${jq} -r '.session_id // empty' 2>/dev/null)
-    [ -n "$session" ] || exit 0
-    # Interactive sessions only (`claude -p` and the SDK set another).
-    [ "''${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] || exit 0
-
-    # The owner of the report is Claude itself. A Claude that another one
-    # started from its Bash tool reports too: herdr-core prefers the ancestor.
-    claude=''${CLAUDE_PID:-}
-    if [ -z "$claude" ]; then
-      pid=$PPID
-      for _ in 1 2 3 4; do
-        case "$(ps -o comm= -p "$pid" 2>/dev/null)" in *claude*) claude=$pid; break ;; esac
-        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-        [ -n "$pid" ] || break
-      done
-    fi
-    [ -n "$claude" ] || exit 0
-
-    # A hook has no controlling terminal, so write to Claude's own: what goes
-    # there reaches herdr-core's pty as output of the program.
-    tty=$(ps -o tty= -p "$claude" 2>/dev/null | tr -d ' ')
-    case "$tty" in pts/* | tty*) tty=/dev/$tty ;; *) exit 0 ;; esac
-    [ -w "$tty" ] || exit 0
-
-    b64() { printf '%s' "$1" | ${core}/bin/base64 -w0; }
-
-    body="pid=$claude:time=$(${core}/bin/date +%s)"
-    case "''${1:-}" in
-      start)
-        body="$body:argv=$(b64 claude),$(b64 --resume),$(b64 "$session")"
-        cwd=$(printf '%s' "$input" | ${jq} -r '.cwd // empty' 2>/dev/null)
-        [ -z "$cwd" ] || body="$body:cwd=$(b64 "$cwd")"
-        ;;
-      end)
-        # A kill (SIGHUP or SIGTERM as the session or the holder ends) ends a
-        # session with reason "other": keep the report, it is what brings the
-        # session back. Any other reason is a quit (/exit, ctrl-d, logout) or a
-        # switch (/clear, /resume, which report the next session themselves).
-        [ "$(printf '%s' "$input" | ${jq} -r '.reason // empty')" = other ] && exit 0
-        body="$body:clear=1"
-        ;;
-      *) exit 0 ;;
-    esac
-
-    # SHA-256 of the body, ":" and the token, token on stdin of a builtin
-    # printf so it never shows in a process list.
-    mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | ${core}/bin/sha256sum | cut -c1-64)
-    printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac" > "$tty" 2>/dev/null
-    exit 0
-  '';
+  # The hook itself: ./claude-session-hook.nix (tested by ./tests.nix).
+  claudeHook = import ./claude-session-hook.nix { inherit jq core; };
 
   # The records and the zsh `precmd` that the hook used to feed before herdr-core
   # could resume a program itself.
@@ -161,10 +106,19 @@ let
   # Nix strings have no \f escape; JSON's decoder supplies it.
   formFeed = builtins.fromJSON ''"\u000c"'';
 
+  # The brain space's two global keys (docs/brain-space.md): they run `mod.open` on the two
+  # overlay mods, because `<mod>.<command>` reaches only a shown copy. ctrl-shift-b, the
+  # sidebar, is taken; both of these are free in herdr's shipped keys.json, which
+  # `brainKeysCheck` verifies at build time.
+  brainKeys = {
+    "ctrl-shift-a" = "mod.open:brain-open";
+    "ctrl-shift-i" = "mod.open:brain-capture";
+  };
+
   # Bindings asserted on every switch. Everything else in keys.json is the
   # app's or the user's.
   managedKeys = {
-    global = {
+    global = lib.optionalAttrs brainCfg.enable brainKeys // {
       # Pane movement through edge-nav, whose Neovim half maps whichever
       # chords keys.json binds to it: the chords vim-tmux-navigator uses under
       # tmux, so muscle memory carries over. herdr-app's own alt-h/j/k/l stay
@@ -180,6 +134,22 @@ let
       "ctrl-f ctrl-l" = "send:${formFeed}";
     };
   };
+
+  # A collision of a brain key with a binding of herdr's shipped keys.json fails the build,
+  # naming the key (the person's own keys.json is merged at activation, where a binding of
+  # theirs on these keys is replaced with a warning, see `warnBrainKeys`). Built only when the
+  # mods are on; `mergeFiles` names it, so it is a dependency of the activation.
+  brainKeysCheck = pkgs.runCommand "brain-herdr-keys-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    for key in ${lib.concatStringsSep " " (lib.attrNames brainKeys)}; do
+      owner=$(jq -r --arg k "$key" \
+        '[.global[$k], .terminal[$k]] | map(select(. != null)) | first // empty' ${keysBase})
+      if [ -n "$owner" ]; then
+        echo "herdr brain: the key $key is bound to $owner in herdr's shipped keys.json" >&2
+        exit 1
+      fi
+    done
+    touch $out
+  '';
 
   # The base keys.json, from the source of the exact version installed. The
   # app compiles its defaults in and writes them out only when keys.json is
@@ -311,12 +281,78 @@ let
     fi
   '';
 
+  # The brain space's keys, when it is off or on. Off: drop exactly the bindings this module
+  # made (a key whose value is still `mod.open:brain-open`/`brain-capture`), which would
+  # otherwise outlive the mods. On: warn about a binding of the person's own that the merge
+  # is about to replace.
+  retireBrainKeys = ''
+    file=${lib.escapeShellArg appDir}/keys.json
+    if [ -e "$file" ] && ${jq} empty "$file" 2>/dev/null; then
+      ${jq} '
+        .global |= (. // {} | with_entries(select(.value != "mod.open:brain-open" and .value != "mod.open:brain-capture")))
+      ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+    fi
+  '';
+  warnBrainKeys = ''
+    # keys checked against herdr's own at build: ${brainKeysCheck}
+    file=${lib.escapeShellArg appDir}/keys.json
+    for key in ${lib.concatStringsSep " " (lib.attrNames brainKeys)}; do
+      have=$(${jq} -r --arg k "$key" '.global[$k] // empty' "$file" 2>/dev/null || true)
+      case "$have" in
+        "" | mod.open:brain-*) ;;
+        *) echo "warning: $file binds $key to $have; the brain space takes the key over" >&2 ;;
+      esac
+    done
+  '';
+
   mergeFiles = pkgs.writeShellScript "merge-herdr-app-files" ''
     mkdir -p ${lib.escapeShellArg appDir}
     ${pruneKeys}
+    ${if brainCfg.enable then warnBrainKeys else retireBrainKeys}
     ${mergeJson "keys.json" keysBase managedKeys}
     ${recordKeysBase}
     ${mergeJson "settings.json" emptyJson managedSettings}
+  '';
+
+  # ---- The brain space's mods ---------------------------------------------
+  #
+  # One folder per mod of ../agent-harness/skills/brain/herdr-mod, assembled with this
+  # build's brain CLI (docs/brain-space.md, "Packaging"). Installed like edge-nav below:
+  # copied, replaced whole when its store path changed, with a stamp per folder. Switched off,
+  # the folders this module installed (stamp present) are removed; a folder without a stamp,
+  # and every `brain-store-*` folder, is never touched.
+  brainMods =
+    if brainCfg.enable then brainCfg.modsPackage else pkgs.runCommand "no-brain-mods" { } "mkdir $out";
+
+  installBrainMods = ''
+    mods=${brainMods}
+    for src in "$mods"/*/; do
+      [ -d "$src" ] || continue
+      name=$(basename "$src")
+      case "$name" in brain-store-*) continue ;; esac
+      from="$mods/$name"
+      stamp=${lib.escapeShellArg stateDir}/brain-mod-$name.source
+      if [ "$(cat "$stamp" 2>/dev/null)" != "$from" ] || [ ! -d "$app/mods/$name" ]; then
+        mkdir -p "$app/mods" "$(dirname "$stamp")"
+        rm -rf "$app/mods/$name.new"
+        cp -r "$from" "$app/mods/$name.new"
+        chmod -R u+w "$app/mods/$name.new"
+        rm -rf "$app/mods/$name"
+        mv "$app/mods/$name.new" "$app/mods/$name"
+        echo "$from" > "$stamp"
+      fi
+    done
+    # A folder this module installed that the package no longer holds (the option went off,
+    # or a mod was dropped): the stamp says it is ours.
+    for stamp in ${lib.escapeShellArg stateDir}/brain-mod-*.source; do
+      [ -e "$stamp" ] || continue
+      name=$(basename "$stamp" .source)
+      name=''${name#brain-mod-}
+      case "$name" in brain-store-*) continue ;; esac
+      [ -d "$mods/$name" ] && continue
+      rm -rf "$app/mods/$name"
+      rm -f "$stamp"
+    done
   '';
 
   # Copied, not linked: the app does not hot-reload a symlinked mod folder,
@@ -337,6 +373,8 @@ let
       echo ${edgeNavMod} > "$stamp"
     fi
 
+    ${installBrainMods}
+
     mkdir -p "$app/themes"
     for theme in ${themes}/*.json; do
       dest="$app/themes/$(basename "$theme")"
@@ -349,97 +387,135 @@ let
   '';
 in
 {
-  options.dedsm.herdr.enable = lib.mkEnableOption "Herdr (the herdr-desktop app and herdr-core)";
+  options.dedsm.herdr = {
+    enable = lib.mkEnableOption "Herdr (the herdr-desktop app and herdr-core)";
 
-  config = lib.mkIf cfg.enable {
-    # Straight from nixpkgs-unstable, which builds both from source and has
-    # them in the binary cache. The app already finds this herdr-core through
-    # a path nixpkgs patches in; installing it too puts `hc` on PATH for
-    # shells, agents and edge-nav's Neovim half, at the same version.
-    home.packages = [
-      herdrApp
-      pkgs.unstable.herdr-core
-    ];
-
-    home.sessionVariables.HC_QUIET_MS = quietMs;
-
-    # On macOS, Herdr.app opened from the Dock or Spotlight runs the bundle's
-    # own executable, not the bin/ wrapper, and gets launchd's environment,
-    # never a shell's. `launchctl setenv` puts the variable into the GUI
-    # session's launchd domain, so the app and every core it starts see it.
-    # Run at login and on every activation that changes the agent.
-    launchd.agents.herdr-env = {
-      enable = pkgs.stdenv.hostPlatform.isDarwin;
-      config = {
-        ProgramArguments = [
-          "/bin/launchctl"
-          "setenv"
-          "HC_QUIET_MS"
-          quietMs
-        ];
-        RunAtLoad = true;
+    brain = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = cfg.enable && config.dedsm.agent-harness.brainActive;
+        defaultText = lib.literalMD "`dedsm.herdr.enable` and the brain plugin is active for some harness";
+        description = ''
+          The brain space: the brain store's UI as a herdr space (the mods of
+          modules/home/agent-harness/skills/brain/herdr-mod, installed into the app folder) and
+          its two global keys, ctrl-shift-a (the space) and ctrl-shift-i (capture). On by default
+          where herdr and the brain plugin are, since the mods are useless without the CLI;
+          turning it on without either is an assertion failure. docs/brain-space.md.
+        '';
+      };
+      modsPackage = lib.mkOption {
+        type = lib.types.package;
+        readOnly = true;
+        default = config.dedsm.agent-harness.brainHerdrMods;
+        defaultText = lib.literalMD "`dedsm.agent-harness.brainHerdrMods`";
+        description = "The folder holding one subfolder per brain mod, as installed.";
       };
     };
-
-    # edge-nav's Neovim half. It does nothing outside a terminal herdr-desktop
-    # shows ($HC_TERMINAL_ID unset), leaving the keys to vim-tmux-navigator.
-    programs.neovim.plugins = lib.mkIf config.dedsm.nvim.enable [ edgeNav ];
-
-    # Inside one, both plugins map <C-h/j/k/l> from plugin/, and
-    # vim-tmux-navigator loads after edge-nav, so its mappings would win.
-    # after/plugin runs once every plugin/ has, so re-running edge-nav's
-    # setup() here makes it the last mapping. The nvim module links
-    # `config/` recursively and has no `after/`, so this is the only file
-    # there.
-    xdg.configFile."nvim/after/plugin/herdr-edge-nav.lua" = lib.mkIf config.dedsm.nvim.enable {
-      text = ''
-        if vim.env.HC_TERMINAL_ID and vim.env.HC_TERMINAL_ID ~= "" then
-          local ok, edge_nav = pcall(require, "herdr-app-edge-nav")
-          if ok then
-            edge_nav.setup()
-          end
-        end
-      '';
-    };
-
-    # Resuming Claude Code in a terminal herdr-core restarted (see the let
-    # block). The hook is linked under ~/.local/bin/claude-*, which the
-    # claude-code merge recognises as its own, so a rebuild replaces its
-    # SessionStart entry instead of adding a second one.
-    home.file.".local/bin/claude-herdr-session.sh" = lib.mkIf config.dedsm.claude-code.enable {
-      executable = true;
-      text = claudeHook;
-    };
-    dedsm.claude-code.extraHooks = lib.mkIf config.dedsm.claude-code.enable {
-      SessionStart = [
-        {
-          hooks = [
-            {
-              type = "command";
-              command = "${claudeHookCommand} start";
-            }
-          ];
-        }
-      ];
-      SessionEnd = [
-        {
-          hooks = [
-            {
-              type = "command";
-              command = "${claudeHookCommand} end";
-            }
-          ];
-        }
-      ];
-    };
-    # The mod and themes first: keys.json binds edge-nav, and settings.json
-    # names the themes, so both should exist when the app reloads those.
-    home.activation.herdrDesktop = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      $DRY_RUN_CMD ${installFiles}
-      $DRY_RUN_CMD ${mergeFiles}
-      # Session records the hook kept before herdr-core could resume a program
-      # itself; nothing reads them now.
-      $DRY_RUN_CMD rm -rf ${lib.escapeShellArg oldClaudeRecords}
-    '';
   };
+
+  config = lib.mkMerge [
+    {
+      assertions = [
+        {
+          assertion = !brainCfg.enable || cfg.enable;
+          message = "dedsm.herdr.brain.enable needs dedsm.herdr.enable: the brain space is a herdr space.";
+        }
+        {
+          assertion = !brainCfg.enable || config.dedsm.agent-harness.brainActive;
+          message = "dedsm.herdr.brain.enable needs the brain plugin active for some harness (dedsm.agent-harness.brain.<harness> with that harness enabled): the mods run the brain CLI it installs.";
+        }
+      ];
+    }
+    (lib.mkIf cfg.enable {
+      # Straight from nixpkgs-unstable, which builds both from source and has
+      # them in the binary cache. The app already finds this herdr-core through
+      # a path nixpkgs patches in; installing it too puts `hc` on PATH for
+      # shells, agents and edge-nav's Neovim half, at the same version.
+      home.packages = [
+        herdrApp
+        pkgs.unstable.herdr-core
+      ];
+
+      home.sessionVariables.HC_QUIET_MS = quietMs;
+
+      # On macOS, Herdr.app opened from the Dock or Spotlight runs the bundle's
+      # own executable, not the bin/ wrapper, and gets launchd's environment,
+      # never a shell's. `launchctl setenv` puts the variable into the GUI
+      # session's launchd domain, so the app and every core it starts see it.
+      # Run at login and on every activation that changes the agent.
+      launchd.agents.herdr-env = {
+        enable = pkgs.stdenv.hostPlatform.isDarwin;
+        config = {
+          ProgramArguments = [
+            "/bin/launchctl"
+            "setenv"
+            "HC_QUIET_MS"
+            quietMs
+          ];
+          RunAtLoad = true;
+        };
+      };
+
+      # edge-nav's Neovim half. It does nothing outside a terminal herdr-desktop
+      # shows ($HC_TERMINAL_ID unset), leaving the keys to vim-tmux-navigator.
+      programs.neovim.plugins = lib.mkIf config.dedsm.nvim.enable [ edgeNav ];
+
+      # Inside one, both plugins map <C-h/j/k/l> from plugin/, and
+      # vim-tmux-navigator loads after edge-nav, so its mappings would win.
+      # after/plugin runs once every plugin/ has, so re-running edge-nav's
+      # setup() here makes it the last mapping. The nvim module links
+      # `config/` recursively and has no `after/`, so this is the only file
+      # there.
+      xdg.configFile."nvim/after/plugin/herdr-edge-nav.lua" = lib.mkIf config.dedsm.nvim.enable {
+        text = ''
+          if vim.env.HC_TERMINAL_ID and vim.env.HC_TERMINAL_ID ~= "" then
+            local ok, edge_nav = pcall(require, "herdr-app-edge-nav")
+            if ok then
+              edge_nav.setup()
+            end
+          end
+        '';
+      };
+
+      # Resuming Claude Code in a terminal herdr-core restarted (see the let
+      # block). The hook is linked under ~/.local/bin/claude-*, which the
+      # claude-code merge recognises as its own, so a rebuild replaces its
+      # SessionStart entry instead of adding a second one.
+      home.file.".local/bin/claude-herdr-session.sh" = lib.mkIf config.dedsm.claude-code.enable {
+        executable = true;
+        text = claudeHook;
+      };
+      dedsm.claude-code.extraHooks = lib.mkIf config.dedsm.claude-code.enable {
+        SessionStart = [
+          {
+            hooks = [
+              {
+                type = "command";
+                command = "${claudeHookCommand} start";
+              }
+            ];
+          }
+        ];
+        SessionEnd = [
+          {
+            hooks = [
+              {
+                type = "command";
+                command = "${claudeHookCommand} end";
+              }
+            ];
+          }
+        ];
+      };
+      # The mod and themes first: keys.json binds edge-nav, and settings.json
+      # names the themes, so both should exist when the app reloads those.
+      home.activation.herdrDesktop = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        $DRY_RUN_CMD ${installFiles}
+        $DRY_RUN_CMD ${mergeFiles}
+        # Session records the hook kept before herdr-core could resume a program
+        # itself; nothing reads them now.
+        $DRY_RUN_CMD rm -rf ${lib.escapeShellArg oldClaudeRecords}
+      '';
+    })
+  ];
 }

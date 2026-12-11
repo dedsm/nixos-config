@@ -5,7 +5,7 @@
   "store": {
     "path": "<store>",
     "version": 19,
-    "cli_version": 20
+    "cli_version": 21
   },
   "config": {
     "ok": true,

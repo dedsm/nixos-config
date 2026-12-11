@@ -123,7 +123,7 @@ from typing import Callable, NamedTuple
 # Nix skill only. See the governance note there.
 # --------------------------------------------------------------------------
 
-TEMPLATE_VERSION = 20     # bump with templates/AGENTS.md; `.brain-version` mirrors it
+TEMPLATE_VERSION = 21     # bump with templates/AGENTS.md; `.brain-version` mirrors it
 VERSION_FILE = ".brain-version"
 
 # The contract registry: every JSON document this CLI emits, by name and major
@@ -13736,8 +13736,11 @@ def cmd_sync(args) -> int:
         die(f"cannot read the git index: {e}")
     # The files sync itself just created are normalized too (their scaffold
     # dates become the clock's), so a second sync finds nothing to do.
+    # The manual's own files are not pages: a rules file's frontmatter (`trigger`,
+    # `description`) is not a page's, and normalizing it would rewrite the file.
     created = [store / relp for action, relp in plan
-               if action == "create" and relp not in tracked]
+               if action == "create" and relp not in tracked
+               and not relp.startswith(".agents/")]
     changed += _normalize_paths([store / x for x in tracked] + created)
     changed += _fill_gitkeeps([store / x for x in tracked if x.endswith(".gitkeep")])
     # Untrack anything the (possibly just-created) .gitignore now covers.

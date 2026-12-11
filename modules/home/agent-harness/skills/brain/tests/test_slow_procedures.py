@@ -15,6 +15,7 @@ apart: a rewritten block that no longer works fails here.
 from __future__ import annotations
 
 import re
+import shlex
 import unittest
 
 from fixture import (SandboxCase, TEMPLATES, budget, git_dates, require_tools, tclock)
@@ -286,7 +287,8 @@ class TwoMachinesCase(SandboxCase):
         return r.stderr
 
     def run_block(self, tag, path=None):
-        script = TWO[tag].replace("~/brain", str(self.b))
+        # the blocks name the store as $STORE, never a fixed path (the file says to set it first)
+        script = f"STORE={shlex.quote(str(self.b))}\n" + TWO[tag]
         if path is not None:
             script = script.replace("<path>", path)
         return self.sb.shell(script, extra=self.env(self.b))

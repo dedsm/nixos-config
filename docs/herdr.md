@@ -22,9 +22,9 @@ Workspaces are called *spaces*, and plugins are JavaScript *mods*. The app's gui
 own files is `~/.config/herdr-app/AGENTS.md`, rewritten on every start; `herdr-app --skill`
 is the short version for agents.
 
-The brain store gets a space of its own in herdr-desktop (brain v21, being built): see
+The brain store gets a space of its own in herdr-desktop (brain v21): see
 [`brain-space.md`](./brain-space.md) for what the CLI computes for it (`brain ui` and the read models), the mods
-that draw it (`skills/brain/herdr-mod/`, not installed by the herdr module yet) and how its tabs follow the store, how its buttons run `brain do`, how it captures into the inbox and hands work to the store's Claude session.
+that draw it (`skills/brain/herdr-mod/`, installed by this module, see below) and how its tabs follow the store, how its buttons run `brain do`, how it captures into the inbox and hands work to the store's Claude session.
 
 It coexists with tmux (`dedsm.tmux`): separate programs, separate servers.
 
@@ -108,6 +108,33 @@ watches these files and rewrites some of them.
   rewrite still makes the app reload them). The mod folder is replaced whole, keyed on its
   store path in `~/.local/state/herdr-desktop/edge-nav.source`; the app does not hot-reload
   a symlinked mod folder.
+- **The brain space's mods are copied the same way** (`dedsm.herdr.brain`, below): one folder per
+  mod in `mods/` (`brain`, `brain-open`, `brain-capture`, `brain-undo`), each replaced whole when its
+  store path changed, keyed on a stamp per folder, `~/.local/state/herdr-desktop/brain-mod-<name>.source`.
+  With the option off, the folders that have a stamp are removed (and their stamps); a folder
+  without a stamp, and every `brain-store-*` folder, is never touched.
+
+## The brain space
+
+`dedsm.herdr.brain.enable` installs the brain store's UI ([`brain-space.md`](./brain-space.md)):
+the mods of `modules/home/agent-harness/skills/brain/herdr-mod/`, assembled at build time into one folder
+per mod, each with `config.js` naming this build's `brain` and `nvim` by store path (never `PATH`,
+and no store: the mods work in the CLI's own, `BRAIN_DIR` or `~/brain`). It is **on by default** when
+`dedsm.herdr.enable` is set and the `brain` plugin is active for at least one harness
+(`dedsm.agent-harness.brainActive`, read-only), and off otherwise; setting it on without either is an
+assertion failure. `users/david/shared.nix` has no line for it. `dedsm.herdr.brain.modsPackage` is the
+read-only folder it installs from.
+
+- **Keys**, merged into `keys.json` like the others: **`ctrl-shift-a`** opens the brain space
+  (`mod.open:brain-open`) and **`ctrl-shift-i`** opens the capture dialog (`mod.open:brain-capture`),
+  on both hosts (they run `mod.open` on the two overlay mods, because `<mod>.<command>` reaches only a
+  shown copy). Both are free in herdr's shipped `keys.json`; the build checks that and fails, naming the
+  key, if a herdr release binds one. A binding of your own on either key is replaced at the next
+  switch, with a warning. Turning the option off removes exactly these two bindings (a key whose value
+  is still `mod.open:brain-open` or `brain-capture`). To rebind: change the `brainKeys` set in the
+  module, or bind the mods' `mod.open:…` commands to other keys in `keys.json` (the module only
+  reasserts its own two).
+- **Resume carries the store**: see "Resuming Claude Code".
 
 ## Keys
 
@@ -204,6 +231,12 @@ binary; it does know OSC 7501), so the module reports for it, from Claude's own 
   reason `other`, and the report stays: that is what brings the session back. A quit
   (`/exit`, ctrl-d, logout) or a switch (`/clear`, `/resume`, whose next session reports
   itself) withdraws it. The protocol says the same: never clear on SIGHUP or SIGTERM.
+
+A session started by the brain space has `BRAIN_DIR` in its environment (its argv is `env
+BRAIN_DIR=<store> <agent>`), and the hook reports **`env BRAIN_DIR=<value> claude --resume <id>`** when
+`BRAIN_DIR` is set and `claude --resume <id>` otherwise: after a reboot or logout the session comes back
+working in the same store, not in the default one. (`CLAUDE_HERDR_TTY`, a file to write the report to,
+is the hook's test seam; `nix build .#checks.<system>.herdr-hook` runs the hook against one.)
 
 A session killed with its terminal comes back as the same conversation, in every pane at
 once after a reboot, without anyone at the keyboard; leaving Claude afterwards drops you at

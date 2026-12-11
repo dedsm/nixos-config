@@ -117,6 +117,21 @@
         {
           brain = brain.tests;
           brain-fast = brain.fastTests;
+          # The herdr module's resume hook (modules/home/herdr/tests.nix).
+          herdr-hook = (import ./modules/home/herdr/tests.nix { pkgs = mkPkgs system; }).claudeHook;
+          # How the brain space is wired into the host's Home Manager user (the toggle's default
+          # and assertions, evaluated with extendModules on this system's own host).
+          brain-herdr = import ./modules/home/herdr/packaging-checks.nix {
+            inherit lib;
+            pkgs = mkPkgs system;
+            host =
+              {
+                x86_64-linux = self.nixosConfigurations.manwe;
+                aarch64-darwin = self.darwinConfigurations.morgoth;
+              }
+              .${system};
+            user = "david";
+          };
         }
       );
 

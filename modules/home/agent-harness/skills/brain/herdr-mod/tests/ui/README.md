@@ -12,6 +12,10 @@ beside each mod's own files by `tools/assemble.py` (a mod cannot import another 
   decisions of the actions package as text), `tests/ui/snapshots/` and
   `scratch-space.md` (the manual run). `../tests/test_fast_mod_rules.py` is the source scan the Nix check runs.
 
+The folder is installed by the herdr module (`dedsm.herdr.brain`): `brain.nix`'s `herdrMod` runs
+`tools/assemble.py --all` with the build's `brain` and `nvim`, and `modules/home/herdr` copies each mod
+into `~/.config/herdr-app/mods/` (docs/brain-space.md, "Packaging"); `tests/` stays out of it.
+
 The mod renders what brain computes; read the rules at the top of `tests/test_fast_mod_rules.py`
 before adding code. Snapshots use the golden documents of `../tests/golden/`: the detail panel
 beside a list shows a golden page, not the selected row's own page.

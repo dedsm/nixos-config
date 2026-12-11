@@ -67,17 +67,35 @@ in
   # One flag per supported plugin/harness pair, all on by default; a plugin only
   # takes effect where that harness's own module is enabled. Unknown plugins and
   # unsupported pairs are rejected by the module system as undefined options.
-  options.dedsm.agent-harness = lib.mapAttrs (
-    plugin: harnesses:
-    lib.genAttrs harnesses (
-      h:
-      lib.mkOption {
+  options.dedsm.agent-harness =
+    lib.mapAttrs (
+      plugin: harnesses:
+      lib.genAttrs harnesses (
+        h:
+        lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Install the ${plugin} plugin into ${h}.";
+        }
+      )
+    ) (import ./supported.nix)
+    // {
+      # Read by modules/home/herdr, which installs the brain space's mods only where
+      # the CLI they run is installed (docs/brain-space.md, "Packaging").
+      brainActive = lib.mkOption {
         type = lib.types.bool;
-        default = true;
-        description = "Install the ${plugin} plugin into ${h}.";
-      }
-    )
-  ) (import ./supported.nix);
+        readOnly = true;
+        default = brainAnywhere;
+        description = "Whether the brain plugin is active for at least one harness.";
+      };
+      brainHerdrMods = lib.mkOption {
+        type = lib.types.package;
+        readOnly = true;
+        default = brain.herdrMod;
+        defaultText = lib.literalMD "the herdr mods of the brain space, built with this CLI";
+        description = "The brain space's herdr mod folders (one subfolder per mod), config.js naming this build's CLI.";
+      };
+    };
 
   config = lib.mkMerge [
     (lib.mkIf (lib.any lib.id (lib.attrValues active.rtk)) {

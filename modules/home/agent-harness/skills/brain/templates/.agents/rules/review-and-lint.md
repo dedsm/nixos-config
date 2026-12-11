@@ -87,9 +87,9 @@ still needs, and they often make the split unnecessary. The goal is a **hub** th
 reference material behind it. Propose the split before doing it; this deletes from a page you cannot
 reconstruct from memory.
 
-1. **Pin a restore point.** `git -C ~/brain rev-parse --short HEAD` *before* touching anything. It
+1. **Pin a restore point.** `git -C <store> rev-parse --short HEAD` *before* touching anything. It
    goes in the hub, with the command to read the old page:
-   `git -C ~/brain show <sha>:projects/<page>.md`. Nothing summarised is ever actually lost.
+   `git -C <store> show <sha>:projects/<page>.md`. Nothing summarised is ever actually lost.
 2. **Classify sections by nature, not by date.** Three buckets: *live* (status, open, decisions —
    stays on the hub), *reference* (the worked-out design, invariants, runbooks — moves to a child),
    *event narrative* (meetings, reviews, one-off passes — gets summarised).

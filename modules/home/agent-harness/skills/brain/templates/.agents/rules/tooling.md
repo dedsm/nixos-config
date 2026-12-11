@@ -73,5 +73,5 @@ The command list is in `AGENTS.md`; this is what the commands guarantee.
   its remedy, silent with exit 0 when all is well. Each harness's SessionStart hook injects them,
   and a timer raises a notification when no session happens. React: oversized log →
   `brain rotate-log` and commit (mechanical, no approval needed); behind the remote →
-  `git -C ~/brain pull --rebase` **before** writing anything; a store token → its remedy;
+  `git -C <store> pull --rebase` **before** writing anything; a store token → its remedy;
   the rest → the REVIEW pass.

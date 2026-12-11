@@ -84,9 +84,9 @@ comm -23 tmp/old.paths tmp/new.paths | diff - tmp/renamed.list
    with an unlocked v20 clone stages plaintext and pushes it, and nothing in v20 can stop that,
    so the rebuild comes first:
    1. Rebuild that machine to v20 (its CLI then refuses to write to the old clone).
-   2. Move the old clone aside and cut it off: `mv ~/brain ~/brain-v19`, then
-      `git -C ~/brain-v19 remote remove origin`.
-   3. `brain clone <url> ~/brain`, then `brain encrypt --unlock` (your GPG key).
+   2. Move the old clone aside and cut it off: `mv <store> <store>-old`, then
+      `git -C <store>-old remote remove origin`.
+   3. `brain clone <url> <store>`, then `brain encrypt --unlock` (your GPG key).
 
 Activity dates restart at the move (every page's first commit is the root commit). The old store
 and any backup of it still hold plaintext: delete them when nothing reads them. Never commit to

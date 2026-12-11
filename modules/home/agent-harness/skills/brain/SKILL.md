@@ -1,7 +1,7 @@
 ---
 name: brain
 description: >
-  Personal tracking store ("second brain") at ~/brain — a local, git-backed markdown knowledge
+  Personal tracking store ("second brain"), by default at ~/brain — a local, git-backed markdown knowledge
   base tracking the status and narrative of goals, projects, initiatives, and other
   ongoing work, usable from any session in any repo or none. Use whenever the user wants to
   CAPTURE info ("track this", "remember", "note that", "log this"), QUERY state ("what's the state
@@ -16,13 +16,15 @@ description: >
 
 # brain — personal tracking store
 
-The store lives at `~/brain` (plain markdown + git). It is global: this skill works from **any**
-session — inside a repo, another repo, or none. Always operate on the absolute `~/brain` path, not
-the current working directory.
+The store lives at `~/brain` by default (plain markdown + git); `BRAIN_DIR` or `brain --store PATH`
+names another one, and the brain space's session always sets it. `<store>` below is the resolved
+store: the folder the CLI works in (`brain ui` prints it). The skill is global: it works from
+**any** session — inside a repo, another repo, or none. Always operate on the absolute store path,
+not the current working directory, and never run `git` in `~/brain` when `<store>` is another.
 
-Store conventions — bucket structure, page schema, workflows — live in `~/brain/AGENTS.md`, the
+Store conventions — bucket structure, page schema, workflows — live in `<store>/AGENTS.md`, the
 working manual to follow for day-to-day operations. Since v18 it is a short always-loaded core
-plus topic files in `~/brain/.agents/rules/` (Antigravity's rules convention); the core's
+plus topic files in `<store>/.agents/rules/` (Antigravity's rules convention); the core's
 **Topic rules** table says which file to read before which kind of work — read it, whatever the
 harness. Frontmatter is written and validated by the
 Nix-managed **`brain` CLI** (on `PATH`), which owns the schema; prefer it over hand-editing YAML.
@@ -38,23 +40,23 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
      locked"): run **`brain encrypt --unlock`**, which needs your GPG key, before anything else.
      Do not edit a file or `git add` in a locked store: it would be committed in plaintext.
    - **Plain** (never encrypted, a v19 store: reading works, every writer refuses): the content
-     moves into a new store by `~/brain/.agents/rules/moving-a-store.md` (or the file named by
+     moves into a new store by `<store>/.agents/rules/moving-a-store.md` (or the file named by
      the refusal's absolute path; an older store holds an older manual). Do that, with the
      user's go-ahead, and write nothing into the old one.
-   - **A new machine**: rebuild it to v20 **first** (an older CLI with an unlocked v20 clone
-     stages and pushes plaintext); move any old clone aside and remove its origin; then
-     **`brain clone <url> ~/brain`** and `brain encrypt --unlock`, never plain `git clone` (no
+   - **A new machine**: rebuild it to the current version **first** (an older CLI with an unlocked
+     clone stages and pushes plaintext); move any old clone aside and remove its origin; then
+     **`brain clone <url> <store>`** and `brain encrypt --unlock`, never plain `git clone` (no
      hooks, no filter).
-1. **Read** `~/brain/AGENTS.md` (the core of the operating manual: structure, page schema, the
+1. **Read** `<store>/AGENTS.md` (the core of the operating manual: structure, page schema, the
    `brain` CLI, committing, guardrails, and the index of topic rules — the source of truth), then
-   `~/brain/PERSONAL.md` (the owner's own standing instructions; they may tighten the manual,
-   never relax its guardrails), plus the `~/brain/.agents/rules/` file the manual's index names
+   `<store>/PERSONAL.md` (the owner's own standing instructions; they may tighten the manual,
+   never relax its guardrails), plus the `<store>/.agents/rules/` file the manual's index names
    for the work at hand. Then **`brain day`** for "what now" (the pick list: overdue, owed, due,
    focus, quiet), or **`brain review`** for the long briefing (focus, what's live, blocked,
    overdue, gone quiet, open tasks, pending inbox). Read `index.md`
    when you need the full catalog. (A SessionStart hook already injects **`brain health`**'s
    one-line vitals into every session — if it flagged something, `review` is the detail behind it;
-   if it said the store is behind the remote, `git -C ~/brain pull --rebase` **before** writing.
+   if it said the store is behind the remote, `git -C <store> pull --rebase` **before** writing.
    The same hook runs **`brain where`** for the session's directory and says whether its project
    is tracked by a page, undecided, or to be left alone; a harness without the hook runs
    `brain where` itself once — see `.agents/rules/workspaces.md`.)
@@ -141,6 +143,15 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
      pages where they appear (a bare name-mention is invisible to the projection). Backlinks on
      demand: `brain links --to <page>`. Person pages are excluded from `index.md` by design —
      they are not orphans.
+   - **The brain space** (herdr-desktop, `.agents/rules/app.md`) is the store's UI: it draws
+     what `brain ui`, `brain pages`, `brain page <ref>`, `brain inbox`, `brain day` and `brain
+     module <name>` print (`--json`, versioned contracts), and its buttons run one command that
+     commits for itself: `brain do --json <verb> …`, `brain capture "<text>" [--about <page> |
+     --module <name>] --commit`. A message that says it comes from the space is a **hand-off**
+     (process the inbox; file the entry whose id it names, read with `brain inbox --json`; update
+     a page): follow it as `app.md` says, ask before writing where it says so. An inbox line
+     `re: [[stem]] — …` belongs to that page. A store's own views are `modules/<name>.toml`
+     (`brain module --list`); the tabs shown are `brain.toml`'s `[ui]`.
    - **File a session** ("put this session in the brain") → a conversation, not a template
      (`.agents/rules/file-a-session.md`): find where it belongs (`brain where`, then the pages the
      session actually touched), sort what it produced into the store's homes (decisions, state,
@@ -164,7 +175,7 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
      other verb above is fine headlessly.
    - Cross-link: put `dstask:<id>` in the page's `links`; reference the page in the task note.
    - **Routing rule:** discrete personal next-action → dstask. Overall initiative state/narrative →
-     a `~/brain` page (frontmatter + body). Work that belongs in an external/team tracker → that
+     a `<store>` page (frontmatter + body). Work that belongs in an external/team tracker → that
      tracker, per the active workspace's own rules (e.g. its `AGENTS.md` / `.claude/` rules); link
      to it, don't duplicate.
 4. **Commit** after any change — **only the files this session wrote**, because other sessions
@@ -182,11 +193,11 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
    a moved remote — unless other uncommitted changes are present, in which case it leaves the
    commit unpushed rather than touch them. It never forces. When it says **two machines changed
    the same file**, follow "Two machines changed the same file" in
-   `~/brain/.agents/rules/encryption.md` (it has the commands); never `--no-verify`.
+   `<store>/.agents/rules/encryption.md` (it has the commands); never `--no-verify`.
 
 ## Governance — the CLI, schema, and hook are Nix-managed
 
-`brain.py`, the schema it enforces, and the `~/brain` pre-commit hook are **canonical artifacts
+`brain.py`, the schema it enforces, and the store's pre-commit hook are **canonical artifacts
 shipped from nixos-config** (`~/Develop/personal/nixos-config`, under
 `modules/home/agent-harness/skills/brain/`); the on-machine copies are read-only Nix
 deployments. **If a check, the schema, or a hook needs to change** — a new `status`/`kind` value, a
@@ -204,11 +215,11 @@ report exactly what you observed (command, input, expected vs actual), and propo
 
 ## Sync / migration (`/brain --sync`)
 
-Run when invoked with `--sync` (or `sync`) — brings this machine's existing `~/brain` up to the
+Run when invoked with `--sync` (or `sync`) — brings this machine's existing store up to the
 latest conventions after a rebuild shipped a new template/CLI.
 
 1. **Run the verb.** `brain sync --dry-run` to show the plan, then **`brain sync`**. The CLI owns
-   the whole mechanical phase — replace `~/brain/AGENTS.md` (and its `CLAUDE.md` import stub) and
+   the whole mechanical phase — replace `<store>/AGENTS.md` (and its `CLAUDE.md` import stub) and
    the topic rules in `.agents/rules/` with the canonical manual (deleting rule files the template
    dropped), create missing bucket dirs / scaffold files (**never overwriting an existing one**:
    `brain.toml`, `PERSONAL.md`, `mocs/meetings.md` among them; `.gitattributes` and `.gitignore`
@@ -218,7 +229,7 @@ latest conventions after a rebuild shipped a new template/CLI.
    table (it refuses on a dirty tree; commit or stash first). If it stamped: check the hooks with
    `brain hooks --check` (the rebuild, `brain init`, `brain clone` and `brain encrypt --unlock`
    install them), report, log — done. The store auto-pushes, so rollback of a bad step undoes one
-   tight commit, never a force-push: `git -C ~/brain revert --no-commit <sha>`, then `brain commit
+   tight commit, never a force-push: `git -C <store> revert --no-commit <sha>`, then `brain commit
    <the paths it changed>`. A plain `git revert` skips the gate and the push refuses it; the way
    out is in `.agents/rules/encryption.md` ("Undoing a commit"). Never cherry-pick (it skips the
    gate and nothing catches it): `git cherry-pick --no-commit`, then `brain commit`.
@@ -226,7 +237,7 @@ latest conventions after a rebuild shipped a new template/CLI.
    ask before applying):
    - Migrate page frontmatter to the current schema (add/rename/drop fields). Backfill `created`
      (and `finished` for done pages) from git where possible —
-     `git -C ~/brain log --diff-filter=A --format=%ad --date=short -- <file>` for the first-commit
+     `git -C <store> log --diff-filter=A --format=%ad --date=short -- <file>` for the first-commit
      date — and each page's `summary` from its existing `index.md` description line.
    - **v8 specifically:** backfill `verified` from verification stamps already written in bodies
      ("verified against the code 2026-06-24"); set `attention` where a page encodes it as prose
@@ -234,12 +245,15 @@ latest conventions after a rebuild shipped a new template/CLI.
      over-long `summary` fields into `next`/`progress` plus body; re-file `kind: adr` pages whose
      decision actually lives in a repo doc to `kind: project` (see the routing rule in the manual);
      tag person pages `person`.
+   - **v21 specifically:** nothing to backfill: the manual gains `.agents/rules/app.md` and `brain
+     sync` brings it. No store file changes (a `modules/` folder appears only when a module is
+     added), so the stamp is unattended.
    - **v20 specifically:** nothing to backfill: v20 is mechanical for an encrypted, unlocked
      store, so `brain sync` stamps it unattended. A store that was never encrypted (`plain`)
      is refused: it moves into a new store by `moving-a-store.md`, which is the one rollout.
    - **v11 specifically:** the people directory's "Where they appear" column is now **generated
      from the link graph** by `reindex` (which the mechanical sync commit already ran). Diff the
-     regenerated column against the pre-sync cells (`git -C ~/brain show HEAD~1:mocs/people.md`,
+     regenerated column against the pre-sync cells (`git -C <store> show HEAD~1:mocs/people.md`,
      or further back) — any appearance that vanished was a bare name-mention, not a `[[link]]`.
      Where the appearance matters, add a `[[person-page]]` link to the page in question (show the
      list and ask); where it doesn't, let it go. Then run **`brain links`** and fix pre-existing
@@ -258,7 +272,7 @@ latest conventions after a rebuild shipped a new template/CLI.
    - **v14 specifically:** *pages hold the design, the tracker holds the standings.* Two backfills,
      and only the first gates the stamp.
      **(a) `progress` — required before stamping.** It is now an error on any page whose `links:`
-     name a tracker. `brain q --json` (or `rtk bypass grep -rn '^progress:' ~/brain`) lists them;
+     name a tracker. `brain q --json` (or `rtk bypass grep -rn '^progress:' <store>`) lists them;
      for each, **show the owner the value and ask**. Most are pure readings and simply go; a few carry
      one sentence of judgment ("none started", "blocked on the Ruby ruling") that belongs in the
      body or in `next` — lift it first, then `brain unset <page> progress`. A page with no tracker

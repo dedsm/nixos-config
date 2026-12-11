@@ -10,6 +10,7 @@ import io
 import re
 import sys
 import unittest
+from pathlib import Path
 
 from fixture import docs_dir, load_brain
 
@@ -90,6 +91,52 @@ class BrainSkillDoc(unittest.TestCase):
         threshold, and the goal stall is a key."""
         self.assertNotRegex(self.text, r"GOAL_STALL_DAYS")
         self.assertNotRegex(self.text, r"--stale DAYS\W[^.]{0,40}default 21")
+
+
+class BrainSpaceDocs(unittest.TestCase):
+    """docs/brain-space.md says how the space is packaged and installed; brain-skill.md says
+    what v21's bump and manual are. (The literals of the plan's last grep are built from pieces
+    so this file does not hold them itself.)"""
+
+    @classmethod
+    def setUpClass(cls):
+        docs = docs_dir()
+        if docs is None:
+            raise AssertionError("docs not found (set BRAIN_DOCS_DIR)")
+        cls.docs = docs
+        cls.space = (docs / "brain-space.md").read_text(encoding="utf-8")
+        cls.skill = (docs / "brain-skill.md").read_text(encoding="utf-8")
+
+    def test_the_packaging_is_described(self):
+        for name in ("## Packaging", "`dedsm.herdr.brain.enable`", "modsPackage", "`herdrMod`",
+                     "ctrl-shift-a", "ctrl-shift-i", "mod.open:brain-open",
+                     "mod.open:brain-capture", "env BRAIN_DIR=", "brain-mod-<name>.source",
+                     "`brain-store-*`", "brainActive", "checks.<system>.brain-herdr",
+                     "herdr-hook", "herdrModTests", "`brainKeys`"):
+            self.assertIn(name, self.space, name)
+        self.assertNotIn("being built", self.space)
+
+    def test_the_v21_bump_and_the_manual_are_described(self):
+        for name in ("### v21 is a mechanical bump too", "`app.md`", "`modules/`", "(v20 → v21)",
+                     "`V21Bump`", "`$STORE`", "hand-off", "`re: [[stem]] —"):
+            self.assertIn(name, self.skill, name)
+
+    def test_the_herdr_doc_covers_the_install_the_keys_and_the_resume(self):
+        text = (self.docs / "herdr.md").read_text(encoding="utf-8")
+        for name in ("## The brain space", "ctrl-shift-a", "ctrl-shift-i", "brain-mod-<name>.source",
+                     "env BRAIN_DIR=<value> claude --resume", "CLAUDE_HERDR_TTY"):
+            self.assertIn(name, text, name)
+
+    def test_no_doc_or_source_names_the_retired_prototype(self):
+        literals = ["brain" + "-proto", "raw/" + "imports", "brain " + "import",
+                    "Capture & " + "process", "herdr" + "-brain"]
+        here = Path(__file__).resolve().parent.parent
+        files = [*self.docs.glob("*.md"), *(p for p in here.rglob("*")
+                 if p.is_file() and p.suffix in {".py", ".md", ".js", ".json", ".toml", ".nix"}
+                 and "snapshots" not in p.parts and p != Path(__file__).resolve())]
+        hits = [f"{f}: {lit}" for f in files for lit in literals
+                if lit in f.read_text(encoding="utf-8", errors="replace")]
+        self.assertEqual(hits, [])
 
 
 if __name__ == "__main__":

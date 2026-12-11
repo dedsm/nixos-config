@@ -1,9 +1,6 @@
 # Brain — Personal Tracking Store
 
-<!-- brain-template v20 — bump when conventions change, then rebuild + run `/brain --sync` per machine -->
-<!-- The store's own copy of this version lives in `.brain-version`, written by
-     `brain version --stamp` as the LAST step of a migration. -->
-
+<!-- brain-template v21 — bump when conventions change, then rebuild + run `/brain --sync` per machine -->
 
 Operating manual for this store. **Read this before any operation here**, then `PERSONAL.md`:
 the owner's own standing instructions for any agent in this store (it may tighten this manual
@@ -18,10 +15,14 @@ and narrative** of your goals, projects, initiatives, and other ongoing work —
 every session, from any repo or none. Plain markdown: durable, diffable, hand-editable, and
 openable directly in Obsidian with zero changes.
 
-Pattern: agent-compiled knowledge base (Karpathy "LLM-wiki"): raw inputs → compiled pages → a
-**generated** `index.md`, plus an append-only `log.md` and a periodic reorganization (`lint`)
-pass. A small Nix-managed CLI (`brain`) owns the schema, so frontmatter is deterministic
-instead of hand-typed — see **Tooling** below and `.agents/rules/tooling.md`.
+Pattern: raw inputs → compiled pages → a **generated** `index.md`, plus an append-only `log.md`
+and a periodic reorganization (`lint`) pass. A Nix-managed CLI (`brain`) owns the schema, so
+frontmatter is deterministic — see **Tooling** and `.agents/rules/tooling.md`.
+
+**The store** is the folder this manual lives in (`<store>` below): `BRAIN_DIR` or `brain
+--store PATH`, else `~/brain`. Commands and `git -C <store>` always name that one. A person also
+has the **brain space**, the store's UI in herdr-desktop, which draws what the CLI computes and
+sends you **hand-off messages**; `.agents/rules/app.md` covers it.
 
 ## Systems of record (do not duplicate)
 
@@ -153,13 +154,10 @@ brain unset <page> <field>         # remove one optional field (never a required
 brain done <page>                  # status=done + finished=today + updated=today
 brain reindex                      # regenerate index.md's generated region from frontmatter,
                                    # + people.md's generated "Where they appear" column
-brain links [--strict] [--json]    # lint internal links — broken/ambiguous [[wikilinks]] are
-                                   # errors (the gate runs this); relative markdown paths warn
-brain links --to <page>            # backlinks: list the pages that link to <page>
+brain links [--strict] [--json]    # lint internal links (the gate runs this); --to <page>: backlinks
 brain mv <page> <bucket>/<slug>    # move/rename a page, rewriting [[references]] store-wide
                                    # (the archive lifecycle: brain mv <page> archive/<slug>)
-brain mv raw/<file> resources/<slug> --event [--parent P]
-                                   # adopt a note for yourself, mis-filed in raw/, as an event page
+brain mv raw/<file> resources/<slug> --event [--parent P]   # adopt a mis-filed raw/ note
 brain mv <page> --neutral          # give a sensitive page a neutral n- ID (a series: its meetings)
 brain tag <page> +tag -tag         # add or remove tags (the shape tags pick the page's shape)
 brain meet <person|id> [--date D | --prep | --list]   # a 1:1 or group meeting page, topics carried
@@ -167,22 +165,21 @@ brain evidence [<person>] "<text>" # prepend a dated line to an evidence page (p
 brain perf <review> [--write] | --new [<person>]      # assemble a review's evidence / create it
 brain config [--page P | --check]  # every setting and where it came from
 brain day [--full] [--json]        # READ-ONLY: what to pick up now, owed, due, over a limit
-brain review [--since DAYS] [--stale DAYS] [--log N] [--json]
-                                   # READ-ONLY briefing; --since gives the window ("what moved")
+brain review [--since DAYS] [--stale DAYS] [--log N] [--json]   # READ-ONLY briefing
 brain q [--status S | --kind K | --tag T | --attention A | --overdue | --due-before D
          | --due-within DAYS | --stale DAYS [--all] | --unverified [DAYS] | --under PAGE] [--json]
                                    # --under: everything whose parent chain reaches PAGE
 brain check [--staged] [--strict]  # validate frontmatter + links + state readings (the gate);
-                                   # --staged judges state readings only on the lines a commit
-                                   # ADDS; --strict promotes the whole-store backlog to errors
+                                   # --staged: only lines a commit ADDS; --strict: whole store
 brain normalize [paths…]           # repair-on-drift: lowercase status/kind, map synonyms, sort tags
-brain capture "<text>" | - [--title SLUG]   # append to raw/inbox.md, or write a raw file from stdin
+brain capture "<text>" | - [--title SLUG] [--about P | --module M] [--commit]
+                                   # append to raw/inbox.md (--about: `re: [[stem]] — text`), or
+                                   # write a raw file from stdin; --commit commits only that line
 brain log "<what changed> — [[page]]"  # prepend a dated log.md entry (date from the clock)
 brain log --for <page>             # read that page's log entries (don't re-narrate them in the body)
-brain rotate-log [--keep N]        # move log.md's older tail into log-archive/YYYY.md, verbatim
-brain health [--json] [--no-fetch] # one-line vitals; SILENT + exit 0 when clean (surfaced ambiently)
-brain sync [--dry-run]             # mechanical template refresh + stamp; stops before stamping
-                                   # when the version gap needs a judgment backfill (/brain --sync)
+brain rotate-log [--keep N]        # move log.md's older tail into log-archive/, verbatim
+brain health [--json] [--no-fetch] # one-line vitals; SILENT + exit 0 when clean
+brain sync [--dry-run]             # mechanical template refresh + stamp (/brain --sync if judgment)
 brain version [--stamp]            # CLI vs store template version; --stamp writes .brain-version
 brain today                        # today's date from the system clock — never infer it
 brain commit [--log "<entry>"] <paths…>
@@ -195,6 +192,10 @@ brain where [--dir D] [--json | --all]   # which page this directory's project b
 brain track <page> [--dir D] [--subdir]  # claim this repo (or its subfolder) for <page>
 brain ignore [--dir D] | brain snooze [--dir D] [--days N]
                                    # never ask about this workspace / ask again in N days (30)
+brain edit <page>                  # edit in $EDITOR, then gate and commit; brain tick <id>
+brain ui | pages | page <ref> | inbox | module [<name>] [--json]
+                                   # what the brain space draws (read-only); app.md
+brain do --json <verb> …           # one write and its commit, refused when dirty (app.md)
 ```
 
 Tokens (`brain health`, the `Workload:` line) have a class: a *store* token names a command to
@@ -213,7 +214,7 @@ after a pull — may be editing this store right now. So:
   deletion. Then: `brain commit --log "<what changed> — [[page]]" <paths…>`. **No `-m`**: the
   message is generated from the staged paths (`projects: 2 files, log`), because a commit message
   is plaintext on the remote forever; the narrative goes in `--log`, which is encrypted. A new
-  store's first commit is `git -C ~/brain ls-files -z --cached --others --exclude-standard |
+  store's first commit is `git -C <store> ls-files -z --cached --others --exclude-standard |
   brain commit --paths-from-stdin` (one commit).
 - **Never `git add -A`, `git add .` or `git commit -a`** — they commit other sessions' half-done
   work, and the auto-push publishes it.
@@ -231,7 +232,7 @@ after a pull — may be editing this store right now. So:
 This file is the always-loaded core; the rest of the manual is topic files in `.agents/rules/`
 (each has a `trigger` and a `description`, and Antigravity loads its body when the task matches).
 **Whatever the harness: before doing one of the things below, read that file** —
-`~/brain/.agents/rules/<file>`.
+`<store>/.agents/rules/<file>`.
 
 | Before you… | Read |
 |---|---|
@@ -249,6 +250,7 @@ This file is the always-loaded core; the rest of the manual is topic files in `.
 | create or edit a 1:1 series, a meeting, evidence or a review; rename a page about a person | `meetings-and-reviews.md` |
 | a command says the store is locked or not encrypted; a push or commit is refused; the hook says "not pushed" | `encryption.md` |
 | a store is not encrypted (`plain`), or its content must move into a new one | `moving-a-store.md` |
+| a message says it comes from the brain space; use a view, module, `brain ui` or `brain do` | `app.md` |
 | need to know why a command, the gate or a health flag behaves as it does | `tooling.md` |
 | want a rule, the schema or a hook changed — or the CLI misbehaves | `maintaining.md` |
 
@@ -294,6 +296,4 @@ locally or `--no-verify` past the gate. If the CLI itself misbehaves, report it 
   splitting an oversized page, or resolving a contradiction is a supervised edit you propose and
   the user approves — never a side effect of a read.
 - Never fabricate status. Mark gaps with `<!-- TODO: fill -->`.
-- Commit after every change set — **only your own files, with `brain commit`**, never
-  `git add -A` (other sessions may be mid-edit; see **Committing** above).
 - Never store secrets, credentials, or PII you don't need.
