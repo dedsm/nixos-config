@@ -79,7 +79,7 @@ assert lib.assertMsg (wrong == [ ]) (
 );
 pkgs.runCommandLocal "brain-herdr-packaging-checks" { } ''
   # the package the activation installs holds the mods, and the mods carry no store of their own
-  for mod in brain brain-open brain-capture brain-undo; do
+  for mod in brain brain-open brain-capture brain-undo brain-session; do
     test -f ${base.dedsm.herdr.brain.modsPackage}/$mod/main.js
   done
   touch $out

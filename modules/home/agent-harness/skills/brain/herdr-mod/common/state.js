@@ -116,3 +116,14 @@ export function putPending(p) {
   if (p !== null && !(isId(p.store) && Number.isFinite(p.since))) throw new Error("brain.session.pending holds a store path and epoch ms");
   setShared("brain.session.pending", p);
 }
+
+// {overlay, terminal}: the session strip ctrl-shift-s opened (an overlay id and the terminal it shows),
+// so the next press can tell the strip is up and close it (session.js, stripPlan).
+export function getStrip() {
+  const v = shared("brain.strip");
+  return v && typeof v === "object" && isId(v.overlay) && isId(v.terminal) ? { overlay: v.overlay, terminal: v.terminal } : null;
+}
+export function putStrip(s) {
+  if (s !== null && !(isId(s.overlay) && isId(s.terminal))) throw new Error("brain.strip holds an overlay id and a terminal id");
+  setShared("brain.strip", s);
+}

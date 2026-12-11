@@ -109,7 +109,7 @@ class BrainSpaceDocs(unittest.TestCase):
 
     def test_the_packaging_is_described(self):
         for name in ("## Packaging", "`dedsm.herdr.brain.enable`", "modsPackage", "`herdrMod`",
-                     "ctrl-shift-a", "ctrl-shift-i", "mod.open:brain-open",
+                     "ctrl-shift-a", "ctrl-shift-i", "ctrl-shift-s", "mod.open:brain-open", "mod.open:brain-session",
                      "mod.open:brain-capture", "env BRAIN_DIR=", "brain-mod-<name>.source",
                      "`brain-store-*`", "brainActive", "checks.<system>.brain-herdr",
                      "herdr-hook", "herdrModTests", "`brainKeys`"):

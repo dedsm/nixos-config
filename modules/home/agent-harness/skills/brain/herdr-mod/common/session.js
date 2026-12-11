@@ -5,11 +5,11 @@
 // (`hc send --if idle`, never forced). Judgment is the session's; this file only moves text.
 // The decisions are pure functions over what herdr reports, so they are snapshot-tested
 // (tests/ui, "session" and "close").
-import { terminals, panes, spaces } from "herdr";
+import { closeOverlay, focused, openOverlay, terminals, panes, spaces } from "herdr";
 import { labelTerminal, sendToTerminal, terminalArgv } from "./data.js";
 import { fillHandoff, OPEN_KEY } from "./handoffs.js";
-import { addWatch, clock, dropWatch, getPending, getSpace, getWatch, putPending } from "./state.js";
-import { closeTab, newTab, selectTab, tabTerminal, waitFor } from "./tabs.js";
+import { addWatch, clock, dropWatch, getPending, getSpace, getStrip, getWatch, putPending, putSpace, putStrip } from "./state.js";
+import { closeTab, findSpace, newTab, selectTab, tabTerminal, waitFor } from "./tabs.js";
 
 // Another copy that is making the session has this long before we stop waiting for its label.
 const PENDING_MS = 10000;
@@ -109,7 +109,7 @@ export async function startSession(ui, task, show, cx) {
     if (!terminal) return { ok: false, message: "the session started, but its terminal was not found to label", tab };
     const r = await labelTerminal(terminal, ui.session.label);
     if (!r.ok) return { ok: false, message: `the session started but could not be labelled: ${r.error}`, tab };
-    return { ok: true, message: task ? `started a session with this hand-off (${terminal})` : `started a session (${terminal})`, tab };
+    return { ok: true, message: task ? `started a session with this hand-off (${terminal})` : `started a session (${terminal})`, tab, terminal };
   } finally {
     putPending(null);
   }
@@ -157,6 +157,69 @@ export async function openSession(ui, cx) {
   if (plan.dropLabel) await labelTerminal(plan.dropLabel, `${labelKey(label)}=`);
   const first = fillHandoff(ui, OPEN_KEY, {});
   return startSession(ui, first.text, true, cx);
+}
+
+// ---- the session strip (ctrl-shift-s) --------------------------------------------------------
+// The session shown over whatever tab is in front, in a full-width dialog that takes the keyboard: the
+// same terminal as the session tab, which stays where it is (herdr shows one terminal in a pane and an
+// overlay at once, never in two panes). A second press closes it. Pure: `focus` is herdr's focused(),
+// `strip` the {overlay, terminal} the last press opened.
+//   {do: "close", overlay}   the strip is up and has the keyboard
+//   {do: "show"}             anything else (a strip closed by a click beside it leaves a stale id)
+export function stripPlan(focus, strip) {
+  if (strip && focus && focus.pane === null && focus.terminal === strip.terminal) return { do: "close", overlay: strip.overlay };
+  return { do: "show" };
+}
+
+// The space brain-open makes (its tabs hold the views).
+const SPACE_NAME = "brain";
+// The share of the window the strip takes.
+const STRIP = { width: 1, height: 0.45 };
+
+// The session's terminal, made (in the brain space, unfocused) when there is none or its agent exited.
+// A session that is busy, finished a turn or waits for the person is still the one to show. {ok,
+// terminal, message}.
+async function sessionTerminal(ui, cx) {
+  const label = ui.session?.label;
+  if (!label) return { ok: false, message: "this brain.ui names no session" };
+  const store = labelValue(label);
+  const plan = sessionPlan(store, labelledTerminals(label));
+  if (plan.do === "send") return { ok: true, terminal: plan.terminal };
+  if (plan.do === "refuse") {
+    const mine = [];
+    for (const t of labelledTerminals(label)) if (t.value === store) mine.push(t);
+    if (mine.length > 0) return { ok: true, terminal: mine[mine.length - 1].address };
+    return { ok: false, message: plan.message };
+  }
+  if (plan.dropLabel) await labelTerminal(plan.dropLabel, `${labelKey(label)}=`);
+  // made in the brain space when there is one (else in the space in front, like any new tab)
+  const space = findSpace(ui, SPACE_NAME);
+  if (space) putSpace(space);
+  const first = fillHandoff(ui, OPEN_KEY, {});
+  const r = await startSession(ui, first.text, false, cx);
+  return r.ok ? { ok: true, terminal: r.terminal } : { ok: false, message: r.message };
+}
+
+// ctrl-shift-s, first half, run at the press before anything is awaited (a dialog that opens or closes
+// moves the keyboard, so the focus is read while it still says where the person is): closes the strip
+// when it is up. True when it closed it.
+export function closeStripIfUp() {
+  const plan = stripPlan(focused(), getStrip());
+  if (plan.do !== "close") return false;
+  closeOverlay(plan.overlay);
+  putStrip(null);
+  return true;
+}
+
+// Second half: the session's terminal (made when there is none). {ok, terminal, message}.
+export const findSessionTerminal = (ui, cx) => sessionTerminal(ui, cx);
+
+// Shows `terminal` in the strip. Call it after the calling overlay has closed itself, in the same
+// synchronous step: the overlay opened last has the keyboard.
+export function showStrip(terminal) {
+  const overlay = openOverlay({ kind: "dialog", width: STRIP.width, height: STRIP.height,
+    layout: { type: "column", children: [{ type: "block", content: { terminal } }] } });
+  putStrip({ overlay, terminal });
 }
 
 // ---- edit and unlock tabs --------------------------------------------------------------------

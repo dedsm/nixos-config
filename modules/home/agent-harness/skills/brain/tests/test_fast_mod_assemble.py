@@ -100,7 +100,7 @@ class Assemble(unittest.TestCase):
         out = self.tmp / "all"
         code = self.tool.main(["--all", "--brain", INSTALLED, "--nvim", "/n", "--out", str(out)])
         self.assertEqual(code, 0)
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["brain", "brain-capture", "brain-open", "brain-undo"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["brain", "brain-capture", "brain-open", "brain-session", "brain-undo"])
         self.assertTrue((out / "brain" / "config.js").is_file())
 
     def test_no_placeholder_is_left_in_the_config(self):

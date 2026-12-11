@@ -109,7 +109,7 @@ watches these files and rewrites some of them.
   store path in `~/.local/state/herdr-desktop/edge-nav.source`; the app does not hot-reload
   a symlinked mod folder.
 - **The brain space's mods are copied the same way** (`dedsm.herdr.brain`, below): one folder per
-  mod in `mods/` (`brain`, `brain-open`, `brain-capture`, `brain-undo`), each replaced whole when its
+  mod in `mods/` (`brain`, `brain-open`, `brain-capture`, `brain-undo`, `brain-session`), each replaced whole when its
   store path changed, keyed on a stamp per folder, `~/.local/state/herdr-desktop/brain-mod-<name>.source`.
   With the option off, the folders that have a stamp are removed (and their stamps); a folder
   without a stamp, and every `brain-store-*` folder, is never touched.
@@ -126,14 +126,16 @@ assertion failure. `users/david/shared.nix` has no line for it. `dedsm.herdr.bra
 read-only folder it installs from.
 
 - **Keys**, merged into `keys.json` like the others: **`ctrl-shift-a`** opens the brain space
-  (`mod.open:brain-open`) and **`ctrl-shift-i`** opens the capture dialog (`mod.open:brain-capture`),
-  on both hosts (they run `mod.open` on the two overlay mods, because `<mod>.<command>` reaches only a
-  shown copy). Both are free in herdr's shipped `keys.json`; the build checks that and fails, naming the
-  key, if a herdr release binds one. A binding of your own on either key is replaced at the next
-  switch, with a warning. Turning the option off removes exactly these two bindings (a key whose value
-  is still `mod.open:brain-open` or `brain-capture`). To rebind: change the `brainKeys` set in the
+  (`mod.open:brain-open`), **`ctrl-shift-i`** opens the capture dialog (`mod.open:brain-capture`) and
+  **`ctrl-shift-s`** shows the brain session over the tab in front, or closes it
+  (`mod.open:brain-session`), on both hosts (they run `mod.open` on the overlay mods, because
+  `<mod>.<command>` reaches only a shown copy). All three are free in herdr's shipped `keys.json`; the
+  build checks that and fails, naming the key, if a herdr release binds one. A binding of your own on
+  one of them is replaced at the next switch, with a warning. Turning the option off removes exactly
+  these three bindings (a key whose value is still `mod.open:brain-open`, `brain-capture` or
+  `brain-session`). To rebind: change the `brainKeys` set in the
   module, or bind the mods' `mod.open:…` commands to other keys in `keys.json` (the module only
-  reasserts its own two).
+  reasserts its own three).
 - **Resume carries the store**: see "Resuming Claude Code".
 
 ## Keys

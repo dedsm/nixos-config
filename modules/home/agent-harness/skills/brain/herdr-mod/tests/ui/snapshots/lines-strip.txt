@@ -1,0 +1,13 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "never opened: {\"do\":\"show\"}"
+  div :id[Str("ln-1")]
+    text "up, with the keyboard: {\"do\":\"close\",\"overlay\":\"o4\"}"
+  div :id[Str("ln-2")]
+    text "closed by a click beside it (the focus is back on a pane): {\"do\":\"show\"}"
+  div :id[Str("ln-3")]
+    text "another overlay's terminal has the keyboard: {\"do\":\"show\"}"
+  div :id[Str("ln-4")]
+    text "the session tab itself in front: {\"do\":\"show\"}"
+  div :id[Str("ln-5")]
+    text "herdr reports no focus: {\"do\":\"show\"}"

@@ -128,10 +128,10 @@ let
           [ -f "$d/main.js" ] || continue
           [ -d ${herdrMod}/$name ] || fail "$name was not built"
         done
-        for want in brain brain-open brain-capture brain-undo; do
+        for want in brain brain-open brain-capture brain-undo brain-session; do
           [ -d ${herdrMod}/$want ] || fail "mod $want is missing"
         done
-        [ "$mods" -ge 4 ] || fail "only $mods mods built"
+        [ "$mods" -ge 5 ] || fail "only $mods mods built"
         touch $out
       '';
 

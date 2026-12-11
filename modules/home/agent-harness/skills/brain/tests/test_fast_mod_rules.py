@@ -37,8 +37,8 @@ import unittest
 from fixture import HERE, SKILL, docs_dir, load_brain
 
 MOD = SKILL / "herdr-mod"
-FOLDERS = ("common", "brain", "brain-open", "brain-capture", "brain-undo")
-MODS = ("brain", "brain-open", "brain-capture", "brain-undo")
+FOLDERS = ("common", "brain", "brain-open", "brain-capture", "brain-undo", "brain-session")
+MODS = ("brain", "brain-open", "brain-capture", "brain-undo", "brain-session")
 
 # (file name, marker id) -> why this part of the source may break a rule.
 ALLOW = {
@@ -88,7 +88,7 @@ LITERALS = STATUSES | KINDS | BUCKETS | TAGS | DAY_WORDS | STATES
 STORE_PATH_PARTS = ("raw/", "projects/", "areas/", "goals/", "resources/", "mocs/", "archive/",
                     "brain.toml", "local.toml", ".brain-version", "modules/", "/Users/", "~/")
 SHARED_KEYS = {"brain.space", "brain.tabs", "brain.focus", "brain.recent", "brain.opened",
-               "brain.session.pending", "brain.watch"}
+               "brain.session.pending", "brain.watch", "brain.strip"}
 # `<mod>.<command>` names the mod runs on itself (herdr delivers the command to a copy's nextCommand())
 MOD_COMMANDS = {"brain.show"}
 HERDR_IO = {"exec", "hc", "readTextFile", "writeTextFile"}
@@ -390,16 +390,18 @@ class ModSource(unittest.TestCase):
         brain = json.loads((MOD / "brain" / "mod.json").read_text(encoding="utf-8"))
         self.assertTrue(brain["focusable"])
 
-    def test_the_palette_has_exactly_open_and_capture(self):
+    def test_the_palette_has_exactly_open_capture_and_session(self):
         """mod.json cannot be conditional, so no feature-specific entry (design §2.7); the lean build
-        has two: open and capture. Each runs mod.open on its own overlay mod, and nothing else has one."""
+        has three: open, capture and the session strip. Each runs mod.open on its own overlay mod, and
+        nothing else has one."""
         entries = {}
         for d in MODS:
             meta = json.loads((MOD / d / "mod.json").read_text(encoding="utf-8"))
             for e in meta.get("palette", []):
                 entries[d] = (e["command"], e["args"])
         self.assertEqual(entries, {"brain-open": ("mod.open", {"name": "brain-open"}),
-                                   "brain-capture": ("mod.open", {"name": "brain-capture"})})
+                                   "brain-capture": ("mod.open", {"name": "brain-capture"}),
+                                   "brain-session": ("mod.open", {"name": "brain-session"})})
 
     def test_the_mod_folders_are_the_ones_the_scan_covers(self):
         """A mod folder added without joining the scan would escape every rule above."""

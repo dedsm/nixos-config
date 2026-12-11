@@ -106,13 +106,14 @@ let
   # Nix strings have no \f escape; JSON's decoder supplies it.
   formFeed = builtins.fromJSON ''"\u000c"'';
 
-  # The brain space's two global keys (docs/brain-space.md): they run `mod.open` on the two
+  # The brain space's three global keys (docs/brain-space.md): they run `mod.open` on the
   # overlay mods, because `<mod>.<command>` reaches only a shown copy. ctrl-shift-b, the
-  # sidebar, is taken; both of these are free in herdr's shipped keys.json, which
+  # sidebar, is taken; all three are free in herdr's shipped keys.json, which
   # `brainKeysCheck` verifies at build time.
   brainKeys = {
     "ctrl-shift-a" = "mod.open:brain-open";
     "ctrl-shift-i" = "mod.open:brain-capture";
+    "ctrl-shift-s" = "mod.open:brain-session";
   };
 
   # Bindings asserted on every switch. Everything else in keys.json is the
@@ -282,14 +283,14 @@ let
   '';
 
   # The brain space's keys, when it is off or on. Off: drop exactly the bindings this module
-  # made (a key whose value is still `mod.open:brain-open`/`brain-capture`), which would
+  # made (a key whose value is still `mod.open:brain-open`/`brain-capture`/`brain-session`), which would
   # otherwise outlive the mods. On: warn about a binding of the person's own that the merge
   # is about to replace.
   retireBrainKeys = ''
     file=${lib.escapeShellArg appDir}/keys.json
     if [ -e "$file" ] && ${jq} empty "$file" 2>/dev/null; then
       ${jq} '
-        .global |= (. // {} | with_entries(select(.value != "mod.open:brain-open" and .value != "mod.open:brain-capture")))
+        .global |= (. // {} | with_entries(select(.value != "mod.open:brain-open" and .value != "mod.open:brain-capture" and .value != "mod.open:brain-session")))
       ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
     fi
   '';
@@ -398,7 +399,8 @@ in
         description = ''
           The brain space: the brain store's UI as a herdr space (the mods of
           modules/home/agent-harness/skills/brain/herdr-mod, installed into the app folder) and
-          its two global keys, ctrl-shift-a (the space) and ctrl-shift-i (capture). On by default
+          its three global keys, ctrl-shift-a (the space), ctrl-shift-i (capture) and ctrl-shift-s
+          (the session over the tab in front). On by default
           where herdr and the brain plugin are, since the mods are useless without the CLI;
           turning it on without either is an assertion failure. docs/brain-space.md.
         '';

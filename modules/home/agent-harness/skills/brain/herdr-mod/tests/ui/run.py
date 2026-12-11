@@ -122,6 +122,16 @@ def lines_cases(ui: dict) -> dict:
     task_row = {"stem": None, "actions": picks["task"]["actions"]}
     return {
         "session": {"kind": "session", "cases": session_cases()},
+        "strip": {"kind": "strip", "cases": [
+            {"name": "never opened", "focus": {"pane": "p1", "terminal": "t1"}, "strip": None},
+            {"name": "up, with the keyboard", "focus": {"pane": None, "terminal": "t9"}, "strip": {"overlay": "o4", "terminal": "t9"}},
+            {"name": "closed by a click beside it (the focus is back on a pane)", "focus": {"pane": "p1", "terminal": "t1"},
+             "strip": {"overlay": "o4", "terminal": "t9"}},
+            {"name": "another overlay's terminal has the keyboard", "focus": {"pane": None, "terminal": "t3"},
+             "strip": {"overlay": "o4", "terminal": "t9"}},
+            {"name": "the session tab itself in front", "focus": {"pane": "p7", "terminal": "t9"}, "strip": {"overlay": "o4", "terminal": "t9"}},
+            {"name": "herdr reports no focus", "focus": None, "strip": {"overlay": "o4", "terminal": "t9"}},
+        ]},
         "close": {"kind": "close", "cases": [
             {"name": "not started yet", "seen": False, "term": {"shell": True}},
             {"name": "editor running", "seen": False, "term": {"shell": False}},
