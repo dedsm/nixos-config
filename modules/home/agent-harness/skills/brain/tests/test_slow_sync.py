@@ -353,6 +353,25 @@ class LinkGate(StoreCase):
         p.write_text(p.read_text(encoding="utf-8") + f"\nsee {link}\n", encoding="utf-8")
         return f"projects/{slug}.md"
 
+    def test_ignored_markdown_is_not_a_page(self):
+        """In a git store the universe is what git sees: a file ignored through
+        info/exclude (a store's own ignore lines live there since v20) reserves
+        no slug and satisfies no link, like tmp/."""
+        exclude = self.store / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text("drafts/\n", encoding="utf-8")
+        for rel in ("drafts/how.md", "drafts/old/how.md"):
+            (self.store / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.store / rel).write_text("---\ntitle: How\n---\n", encoding="utf-8")
+        rel = self.linking("l3", "[[how]]")
+        r = self.b("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"error: {rel}: broken link [[how]] — no such page", r.stderr)
+        self.assertNotIn("drafts/", r.stderr)
+        self.ok("new", "resource", "how")
+        r = self.b("check")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_an_ambiguous_bare_link_fails_and_the_path_form_passes(self):
         rel = self.linking("l1", "[[dup]]")
         n = self.count()

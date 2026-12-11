@@ -73,6 +73,26 @@ class LinkLint(WorkloadCase):
         self.assertEqual(self.b("check").returncode, 0, self.b("check").stderr)
         self.assertEqual(self.b("links").returncode, 0)
 
+    def test_scratch_under_tmp_is_not_a_page(self):
+        """tmp/ is git-ignored scratch: its markdown reserves no slug, satisfies
+        no link, makes none ambiguous, and its content is not checked."""
+        self.put("tmp/a/how.md", fm("How"))
+        self.put("tmp/b/how.md", fm("How"))
+        self.put("tmp/lab/log.md", "<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n")
+        self.put("projects/l.md", fm("L") + "\nsee [[how]]\n")
+        r = self.b("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("error: projects/l.md: broken link [[how]] — no such page", r.stderr)
+        self.assertNotIn("ambiguous", r.stderr)
+        self.assertNotIn("tmp/", r.stderr)
+        self.put("projects/l.md", fm("L"))
+        r = self.b("new", "resource", "how")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.store / "resources/how.md").exists())
+        self.put("projects/l.md", fm("L") + "\nsee [[how]]\n")
+        r = self.b("check")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_a_broken_path_form_link_fails(self):
         self.put("projects/l.md", fm("L") + "\nsee [[goals/dup]]\n")
         r = self.b("check")

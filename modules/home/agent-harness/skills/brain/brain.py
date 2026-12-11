@@ -1723,15 +1723,34 @@ def _page_wiki_targets(page: Page) -> set:
     return targets
 
 
+def _not_a_page_dir(parts) -> bool:
+    """Directories whose markdown is not part of the store: hidden ones (.git,
+    .obsidian, Obsidian's .trash: a deleted page must not keep satisfying the
+    linter from the trash) and the git-ignored scratch folder tmp/, which
+    reserves no slug, satisfies no link and is not checked."""
+    return parts[:1] == ("tmp",) or any(part.startswith(".") for part in parts)
+
+
 def _store_md_files() -> list:
     """Every markdown file in the store — the wikilink resolution universe.
-    Hidden directories are out: .git, .obsidian, and Obsidian's .trash (a
-    deleted page must not keep satisfying the linter from the trash)."""
+    In a git store that is what git sees: tracked files plus untracked ones
+    that are not ignored (.gitignore, info/exclude, the global excludes), so
+    an ignored draft reserves no slug, satisfies no link and is not checked.
+    Without git (a folder before `brain init`, or git failing) it is a walk
+    of the folder. Either way hidden directories and tmp/ are out."""
     root = brain_dir()
-    return [p for p in root.rglob("*.md")
-            if p.is_file()
-            and not any(part.startswith(".")
-                        for part in p.relative_to(root).parts[:-1])]
+    names = None
+    if (root / ".git").exists():
+        r = _git_store("ls-files", "--cached", "--others", "--exclude-standard", "-z",
+                       "--", "*.md")
+        if r.state == "ok":
+            names = sorted(set(_nul_names(r.stdout)))
+    if names is None:
+        paths = sorted(p for p in root.rglob("*.md"))
+    else:
+        paths = [root / n for n in names]
+    return [p for p in paths
+            if p.is_file() and not _not_a_page_dir(p.relative_to(root).parts[:-1])]
 
 
 def _lint_sources(source: str = "worktree") -> list:
@@ -1773,7 +1792,7 @@ def _staged_universe() -> list | None:
     # this, .agents/rules/goals.md made every [[goals]] ambiguous at commit
     # time while the working-tree check stayed clean.
     return [ln for ln in _nul_names(r.stdout)
-            if not any(part.startswith(".") for part in ln.split("/")[:-1])]
+            if not _not_a_page_dir(tuple(ln.split("/")[:-1]))]
 
 
 def _has_tracker_link(fields: dict) -> bool:
