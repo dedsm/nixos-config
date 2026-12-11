@@ -88,5 +88,5 @@ with a generated message and says whether the push worked; on any refusal it cha
 answer is `brain.write/1`: `ok`, `paths`, `commit` or a `refusal {code, message, remedy}`.
 Use it the same way when one command should be one commit: for a larger change, write the files
 and `brain commit <paths…> --log …` as the manual says. A refusal's remedy is the next step:
-`locked` → `brain encrypt --unlock`, `dirty` → wait or ask, `staged` → another session is
-mid-commit. Never work around one with `git`.
+`locked` → `brain encrypt --unlock` (`do` never unlocks by itself), `dirty` → wait or ask,
+`staged` → another session is mid-commit. Never work around one with `git`.

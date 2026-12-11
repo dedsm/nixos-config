@@ -7,12 +7,14 @@ end to end; these pin each piece."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import unittest
+from subprocess import PIPE
 
-from fixture import (TEMPLATES, SandboxCase, budget, git_dates, quiet, require_tools, tclock,
-                     tree_bytes)
+from fixture import (PYTHON, TEMPLATES, SandboxCase, budget, git_dates, quiet, require_tools,
+                     tclock, tree_bytes)
 
 DAY = "2026-12-09"
 HEADER = b"\0GITCRYPT\0"
@@ -661,6 +663,161 @@ class LockedAndPlain(StoreCase):
                           doc["sources"]["dstask"]["state"], doc["summary"]["line"]),
                          ("locked", None, "skipped", "store locked — brain encrypt --unlock"))
         self.assertIn("store is locked", self.b("health", "--hook", store=clone).stdout)
+
+
+# gpg as git's `gpg.program`: it logs each run, fails as a cancelled pinentry
+# does with BRAIN_FAKE_GPG_FAIL, waits for a line on its stdin (the CLI's) with
+# BRAIN_FAKE_GPG_WAIT, and prints the store's key file as the decrypted key.
+FAKE_GPG = ('#!/bin/sh\necho run >> "$BRAIN_FAKE_GPG_LOG"\n'
+            '[ -z "$BRAIN_FAKE_GPG_FAIL" ] || { echo "gpg: decryption failed: Operation '
+            'cancelled" >&2; exit 2; }\n'
+            '[ -z "$BRAIN_FAKE_GPG_WAIT" ] || read _\n'
+            'exec cat "$BRAIN_FAKE_GPG_KEY"\n')
+LOCKED = "brain: store is locked (git-crypt): run `brain encrypt --unlock` (needs your GPG key)"
+# Holds an exclusive flock on argv[1], says "held", and lets go at a line on stdin.
+HOLD_LOCK = ("import fcntl, sys\nf = open(sys.argv[1], 'a')\nfcntl.flock(f, fcntl.LOCK_EX)\n"
+             "print('held', flush=True)\nsys.stdin.readline()\n")
+
+
+class AutoUnlock(StoreCase):
+    """A writer or page reader that finds the store locked for want of the
+    key runs the unlock itself when a pinentry can ask (BRAIN_TEST_PINENTRY
+    stands for a terminal or a display), and otherwise refuses as before. The
+    recipient's gpg is FAKE_GPG, so no test reaches a real gpg or pinentry."""
+
+    def setUp(self):
+        super().setUp()
+        self.clone = self.locked_clone()
+        recipients = self.clone / ".git-crypt" / "keys" / "default" / "0"
+        recipients.mkdir(parents=True, exist_ok=True)
+        (recipients / "0000.gpg").write_bytes(b"read by the fake gpg's caller only\n")
+        gpg = self.sb.root / "fake-gpg"
+        gpg.write_text(FAKE_GPG, encoding="utf-8")
+        gpg.chmod(0o755)
+        self.git("config", "gpg.program", str(gpg), store=self.clone)
+        self.gpg_log = self.sb.root / "gpg.log"
+        self.cenv = {**self.env, "BRAIN_DIR": str(self.clone), "BRAIN_TEST_PINENTRY": "1",
+                     "BRAIN_FAKE_GPG_LOG": str(self.gpg_log),
+                     "BRAIN_FAKE_GPG_KEY": str(self.key)}
+
+    def gpg_runs(self) -> int:
+        return len(self.gpg_log.read_text(encoding="utf-8").splitlines()) \
+            if self.gpg_log.exists() else 0
+
+    def until(self, stream, needle):
+        seen = []
+        for line in iter(stream.readline, ""):
+            seen.append(line)
+            if needle in line:
+                return
+        self.fail(f"no {needle!r} in: {''.join(seen)}")
+
+    @budget(4, "two CLI processes on one clone, one of them unlocking it (a git-crypt process "
+               "per decrypted file)")
+    def test_two_commands_at_once_unlock_once_and_both_carry_on(self):
+        want = self.ok("q", "--status", "active").stdout      # the unlocked store's answer
+        argv = self.sb.brain_argv("q", "--status", "active")
+        a = self.sb.popen(argv, extra={**self.cenv, "BRAIN_FAKE_GPG_WAIT": "1"}, stdin=PIPE,
+                          stdout=PIPE, stderr=PIPE, text=True)
+        procs = [a]
+        try:
+            self.until(a.stderr, "unlocking it first")    # a holds the lock; its gpg waits
+            b = self.sb.popen(argv, extra=self.cenv, stdout=PIPE, stderr=PIPE, text=True)
+            procs.append(b)
+            self.until(b.stderr, "another command is unlocking the store: waiting for it")
+            a.stdin.write("\n")
+            a.stdin.close()
+            (out_a, err_a), (out_b, err_b) = a.communicate(timeout=60), b.communicate(timeout=60)
+        finally:
+            for p in procs:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+        self.assertEqual((a.returncode, b.returncode), (0, 0), err_a + err_b)
+        self.assertEqual((out_a, out_b), (want, want))
+        self.assertIn("carrying on", err_a)
+        self.assertEqual(self.gpg_runs(), 1)                 # one prompt for both
+        self.assertEqual(self.state(self.clone), "unlocked")
+        self.assertEqual(self.git("status", "--porcelain", "-uno", store=self.clone).stdout, "")
+
+    @budget(4, "a clone with its key in but every file ciphertext, a CLI process waiting on "
+               "the unlock lock, and that clone's decryption (a git-crypt process per file)")
+    def test_a_command_waits_while_an_unlock_is_still_decrypting(self):
+        """Past the PIN step the state already says `unlocked` while the files
+        are being decrypted: a command started then waits for the unlock to
+        finish instead of reading ciphertext."""
+        want = self.ok("q", "--status", "active").stdout
+        key = self.clone / ".git" / "git-crypt" / "keys" / "default"
+        key.parent.mkdir(parents=True)
+        key.write_bytes(self.key.read_bytes())
+        self.ok("encrypt", "--repoint", store=self.clone)          # key and filter: "unlocked"
+        self.assertTrue((self.clone / "AGENTS.md").read_bytes().startswith(HEADER))
+        lock = self.clone / ".git" / "brain" / "unlock.lock"
+        lock.parent.mkdir(exist_ok=True)
+        # the unlocking command's lock, held by a process of its own until told
+        holder = self.sb.popen([PYTHON, "-c", HOLD_LOCK, str(lock)], stdin=PIPE, stdout=PIPE,
+                               text=True)
+        procs = [holder]
+        try:
+            self.assertEqual(holder.stdout.readline(), "held\n")
+            b = self.sb.popen(self.sb.brain_argv("q", "--status", "active"), extra=self.cenv,
+                              stdout=PIPE, stderr=PIPE, text=True)
+            procs.append(b)
+            self.until(b.stderr, "waiting for it to finish")
+
+            def holds_the_lock(mod):        # this run is the unlock the holder's lock covers
+                mod._unlock_lock = lambda: contextlib.nullcontext(False)
+                mod._await_unlock_in_progress = lambda: None
+            r = self.sb.brain("encrypt", "--unlock", extra=self.cenv, setup=holds_the_lock)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            holder.stdin.write("\n")
+            holder.stdin.close()
+            out_b, err_b = b.communicate(timeout=60)
+        finally:
+            for p in procs:
+                if p.poll() is None:
+                    p.kill()
+                p.wait()
+            holder.stdout.close()
+        self.assertEqual((b.returncode, out_b), (0, want), err_b)
+        self.assertEqual(self.gpg_runs(), 0)
+
+    @budget(3, "a locked clone, then a dozen in-process CLI runs on it")
+    def test_it_refuses_as_before_where_it_must_not_ask_or_cannot(self):
+        key = self.clone / ".git" / "git-crypt" / "keys" / "default"
+        before = (tree_bytes(self.clone), (self.clone / ".git" / "index").read_bytes())
+        cases = (
+            ("no terminal or display", ("q", "--status", "active"), {"BRAIN_TEST_PINENTRY": "0"}),
+            ("a --json read", ("perf", "q", "--json"), {}),
+            ("the session hook", ("where", "--hook", "--dir", str(self.sb.root)), {}),
+            ("the mod's write path", ("do", "--json", "set", "q", "status", "done"), {}),
+            ("the commit gate", ("check",), {}),
+            ("run by git", ("q", "--status", "active"), {"GIT_EXEC_PATH": "/x"}),
+        )
+        for why, args, extra in cases:
+            with self.subTest(why):
+                r = self.sb.brain(*args, extra={**self.cenv, **extra}, spawn=False)
+                self.assertNotIn("unlocking it first", r.stderr)
+                if args[0] == "q":
+                    self.assertEqual((r.returncode, r.stderr.splitlines()[-1]), (1, LOCKED))
+        self.assertEqual(self.gpg_runs(), 0)
+        with self.subTest("a cancelled pinentry"):
+            r = self.sb.brain("new", "project", "q", spawn=False,
+                              extra={**self.cenv, "BRAIN_FAKE_GPG_FAIL": "1"})
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("Operation cancelled", r.stderr)
+            self.assertEqual(r.stderr.splitlines()[-1], LOCKED)
+            self.assertEqual(self.gpg_runs(), 1)
+        self.assertFalse(key.exists())
+        self.assertEqual((tree_bytes(self.clone), (self.clone / ".git" / "index").read_bytes()),
+                         before)
+        with self.subTest("the key here, the filter broken: --repoint's case"):
+            key.parent.mkdir(parents=True)
+            key.write_bytes(self.key.read_bytes())
+            r = self.sb.brain("q", "--status", "active", extra=self.cenv, spawn=False)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("run `brain encrypt --repoint`", r.stderr)
+            self.assertEqual(self.gpg_runs(), 1)
 
 
 # Every page reader of §D7's table, with arguments the parser accepts: in a

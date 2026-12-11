@@ -103,6 +103,31 @@ class EncryptModes(SandboxCase):
         self.assertEqual(r.returncode, 2)
 
 
+class PinentryCanAsk(unittest.TestCase):
+    """A locked store unlocks by itself only where gpg's pinentry can reach the
+    person; under BRAIN_TEST only BRAIN_TEST_PINENTRY says so."""
+
+    def test_a_terminal_or_a_display(self):
+        b = load_brain()
+        cases = (({}, False, "linux", False),
+                 ({"WAYLAND_DISPLAY": "wayland-1"}, False, "linux", True),
+                 ({"DISPLAY": ":0"}, False, "linux", True), ({}, True, "linux", True),
+                 ({}, False, "darwin", True),
+                 ({"SSH_CONNECTION": "a b c d"}, False, "darwin", False),
+                 ({"SSH_TTY": "/dev/pts/1", "DISPLAY": ":10"}, False, "linux", False),
+                 ({"SSH_CONNECTION": "a b c d"}, True, "linux", True),
+                 ({"BRAIN_TEST": "1", "DISPLAY": ":0"}, True, "linux", False),
+                 ({"BRAIN_TEST": "1", "BRAIN_TEST_PINENTRY": "1"}, False, "linux", True))
+        for env, tty, platform, want in cases:
+            with self.subTest(env=env, tty=tty, platform=platform):
+                stdin = mock.Mock()
+                stdin.isatty.return_value = tty
+                with mock.patch.dict("os.environ", env, clear=True), \
+                        mock.patch.object(b.sys, "stdin", stdin), \
+                        mock.patch.object(b.sys, "platform", platform):
+                    self.assertIs(b._pinentry_can_ask(), want)
+
+
 # Functions of brain.py that may read a file directly (not through
 # `_read_store`), and why: none of them reads a page.
 DIRECT_READS = {
@@ -123,6 +148,7 @@ DIRECT_READS = {
     "cmd_init": "the template's .gitignore",
     "_resmudge": "a ciphertext working file, decrypted, never parsed",
     "_encrypt_unlock": "key files",
+    "_open_unlock_lock": "the unlock lock file, in the git directory",
     "_encrypt_verify_key": "the local key file",
     "cmd_sync": "the fixed files, the manual's bytes, the template, info/exclude",
     "_gen_snapshot": "the generated files' working bytes, kept to put them back (never parsed)",

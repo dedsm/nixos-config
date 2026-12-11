@@ -420,7 +420,8 @@ def _clock() -> dict:
         return _CLOCK
     clock = {"today": None, "now": None}
     if os.environ.get("BRAIN_TEST") != "1":
-        for var in ("BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED", "BRAIN_TEST_CLOCK_BUDGET"):
+        for var in ("BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED", "BRAIN_TEST_CLOCK_BUDGET",
+                    "BRAIN_TEST_PINENTRY"):
             if os.environ.get(var):
                 print(f"brain: {var} ignored (set BRAIN_TEST=1)", file=sys.stderr)
         _CLOCK = clock
@@ -7445,6 +7446,7 @@ class CryptState(NamedTuple):
     detail: str | None      # what the state rests on
     remedy: str | None      # the command that fixes it (locked and plain)
     hooks: bool = True      # the hooks check passes (only judged when locked)
+    needs_key: bool = False  # locked for want of the key, not a broken filter: unlockable
 
 
 def _crypt_config() -> dict:
@@ -7574,7 +7576,7 @@ def _crypt_state(hooks: bool = True) -> CryptState:
         detail, remedy = "no key on this checkout", "brain encrypt --unlock (needs your GPG key)"
     if not hooks_ok:
         remedy = f"brain hooks --install first, then {remedy}"
-    return CryptState("locked", detail, remedy, hooks_ok)
+    return CryptState("locked", detail, remedy, hooks_ok, not has_key)
 
 
 def _plain_remedy() -> str:
@@ -13052,6 +13054,111 @@ def _recipient_key() -> bytes:
         f"available?")
 
 
+# How long a command waits on another command's unlock (its PIN prompt, or
+# the decryption after it) before it refuses.
+UNLOCK_WAIT_SECONDS = 120.0
+
+
+def _open_unlock_lock(create: bool):
+    """`<git dir>/brain/unlock.lock`, open for flock; None when there is no
+    git directory, or (`create` false) no lock file yet: no unlock ever ran
+    under it, so none is running. The git directory is `.git` itself when it
+    is one (no git call: every command asks), else what git says."""
+    dotgit = brain_dir() / ".git"
+    gitdir = dotgit if dotgit.is_dir() else (_git_dir() if dotgit.exists() else None)
+    if gitdir is None:
+        return None
+    path = gitdir / "brain" / "unlock.lock"
+    try:
+        if create:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        elif not path.is_file():
+            return None
+        return open(path, "a", encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _flock_within(lock, mode: int, seconds: float) -> bool:
+    """Take `mode` (LOCK_EX or LOCK_SH) on `lock`, waiting at most `seconds`."""
+    import fcntl  # noqa: PLC0415 — POSIX only, and only an unlock needs it
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            fcntl.flock(lock, mode | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+
+@contextlib.contextmanager
+def _unlock_lock():
+    """An exclusive flock on `<git dir>/brain/unlock.lock` around an unlock, so
+    two commands never unlock one checkout at once (they would race on the
+    index, and each would ask for the PIN). Yields True when it had to wait
+    for another command's unlock, whose outcome the caller reads from the
+    state, False when it took the lock at once. The wait is bounded
+    (UNLOCK_WAIT_SECONDS): past it the command refuses, since the other one
+    is most likely waiting on a PIN prompt nobody answers. With no git
+    directory, or no lock file to be had, it yields False without a lock:
+    `_encrypt_unlock` then refuses on its own terms."""
+    import fcntl  # noqa: PLC0415 — POSIX only, and only an unlock needs it
+    lock = _open_unlock_lock(create=True)
+    if lock is None:
+        yield False
+        return
+    with lock:
+        waited = False
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("brain: another command is unlocking the store: waiting for it",
+                  file=sys.stderr, flush=True)
+            if not _flock_within(lock, fcntl.LOCK_EX, UNLOCK_WAIT_SECONDS):
+                die(f"another command's PIN prompt for this store is open (waited "
+                    f"{UNLOCK_WAIT_SECONDS:.0f} s): answer or cancel it, then run "
+                    f"`brain encrypt --unlock`")
+            waited = True
+        try:
+            yield waited
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _await_unlock_in_progress() -> None:
+    """Before any command reads the store: while another command's unlock
+    holds the lock past its PIN step (the key installed, so the state may
+    already say `unlocked` while working files are still being decrypted),
+    wait for it to finish rather than read ciphertext. Free when nobody holds
+    the lock (one non-blocking flock); the state is read only when someone
+    does. While that unlock is still at its PIN step (locked for want of the
+    key) nothing waits here: the auto-unlock waits on its own terms, and the
+    commands that never unlock answer `locked` at once. Never under git
+    (GIT_EXEC_PATH: a hook or an alias), so nothing git runs for the unlock
+    can wait on it. Bounded like the unlock's own wait."""
+    import fcntl  # noqa: PLC0415 — POSIX only, and only an unlock needs it
+    if os.environ.get("GIT_EXEC_PATH"):
+        return
+    lock = _open_unlock_lock(create=False)
+    if lock is None:
+        return
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            st = _crypt_state(hooks=False)
+            if st.state == "locked" and st.needs_key:
+                return
+            print("brain: another command is unlocking the store: waiting for it to finish",
+                  file=sys.stderr, flush=True)
+            if not _flock_within(lock, fcntl.LOCK_SH, UNLOCK_WAIT_SECONDS):
+                die(f"another command is still unlocking this store (waited "
+                    f"{UNLOCK_WAIT_SECONDS:.0f} s): let it finish, then run this again")
+        fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def _encrypt_unlock(key_file: str | None) -> int:
     """Install the key (from --key-file, the main checkout of a linked
     worktree, or GPG), point the filter at git-crypt by absolute path, and
@@ -13222,7 +13329,8 @@ def _encrypt_repoint() -> int:
 
 def cmd_encrypt(args) -> int:
     if args.unlock:
-        return _encrypt_unlock(args.key_file)
+        with _unlock_lock():        # after another command's unlock, never during it
+            return _encrypt_unlock(args.key_file)
     if args.key_file:
         die("--key-file goes with --unlock")
     if (args.deep or args.json) and not args.status:
@@ -14097,11 +14205,96 @@ def _contract_read(args) -> bool:
                 or (args.cmd in ("perf", "evidence") and args.list))
 
 
+def _pinentry_can_ask() -> bool:
+    """Whether gpg's pinentry can reach the person: a terminal on stdin (gpg
+    hands its name to the agent), or a graphical session that is not over SSH
+    (SSH_CONNECTION, SSH_CLIENT or SSH_TTY set means the person is elsewhere):
+    DISPLAY or WAYLAND_DISPLAY on Linux, any session on macOS. Under
+    BRAIN_TEST=1 only BRAIN_TEST_PINENTRY decides ("1": it can), so no test
+    ever reaches a real pinentry, whatever the machine running it has."""
+    if os.environ.get("BRAIN_TEST") == "1":
+        return os.environ.get("BRAIN_TEST_PINENTRY") == "1"
+    try:
+        if sys.stdin is not None and sys.stdin.isatty():
+            return True
+    except (AttributeError, ValueError):     # a closed or replaced stdin
+        pass
+    if any(os.environ.get(v) for v in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
+        return False
+    if sys.platform == "darwin":
+        return True
+    return bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
+
+
+def _auto_unlock_wanted(args, st: CryptState) -> bool:
+    """A writer or page reader in a store locked for want of the key unlocks
+    it first, when someone can answer the PIN prompt. `_state_refusal` has
+    already let through, unlocking nothing, the commands that must never ask:
+    `check` (the pre-commit hook), the `hook` shims, `do` and `capture
+    --commit/--drop` (the herdr mod's writes, whose refusals promise an
+    unchanged store), the contract reads, `day`, `health`, `notify`, `ui`,
+    `version` and `encrypt --status`. Left out here: any `--json` read (the mod
+    polls them; a prompt per poll is a storm), `where --hook` (the session-start
+    hook), `activity --warm` (the post-commit hook's background warm), anything
+    git runs (a hook or an alias: git sets GIT_EXEC_PATH for both), and a store
+    whose key is here but whose filter cannot run (`--repoint`'s case: no PIN
+    fixes it, and a half-finished unlock looks the same, so a person looks)."""
+    if st.state != "locked" or not st.needs_key:
+        return False
+    if getattr(args, "json", False):
+        return False
+    if (args.cmd == "where" and args.hook) or (args.cmd == "activity" and args.warm):
+        return False
+    if os.environ.get("GIT_EXEC_PATH"):
+        return False
+    return _pinentry_can_ask()
+
+
+def _auto_unlock() -> CryptState:
+    """Run `brain encrypt --unlock` (`_encrypt_unlock`, unchanged: gpg's
+    pinentry asks for the PIN) under the unlock lock, and return the state
+    after it. The state is read again once the lock is held: another command
+    may have unlocked meanwhile (carry on, no prompt) or tried and failed (a
+    refusal, no second prompt: the person is asked once). The unlock's stdout
+    (a line per decrypted file) is counted on stderr instead, so a reader's
+    output stays its own. On a refusal that leaves the store locked (a
+    cancelled prompt, no key, no card) the caller refuses as it always has;
+    one that leaves it otherwise (a file that would not decrypt, past the key
+    install) stands with its own message and remedy."""
+    with _unlock_lock() as waited:
+        st = _crypt_state()
+        if st.state != "locked" or not st.needs_key:
+            return st
+        if waited:
+            print("brain: the other command's unlock did not finish", file=sys.stderr)
+            return st
+        print("brain: store is locked: unlocking it first (`brain encrypt --unlock`; gpg asks "
+              "for your PIN)", file=sys.stderr, flush=True)
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                _encrypt_unlock(None)
+        except BrainExit:
+            after = _crypt_state()
+            if after.state == "locked":
+                return after
+            raise
+        n = sum(ln.startswith("decrypted ") for ln in out.getvalue().splitlines())
+        print(f"brain: unlocked ({n} file{'s' if n != 1 else ''} decrypted); carrying on",
+              file=sys.stderr)
+        return _crypt_state()
+
+
 def _state_refusal(args) -> int | None:
     """§D7's command table, before the command runs: in a locked or plain store
     every writer refuses with the state's message; in a locked one the page
     readers have nothing to read (day and health give the locked document,
-    `where --hook` the locked line). None: run the command."""
+    `where --hook` the locked line). A writer or page reader in a store locked
+    for want of the key first unlocks it when it may (`_auto_unlock_wanted`),
+    and refuses as before when that does not happen or does not work. Every
+    command first waits for an unlock another command is finishing
+    (`_await_unlock_in_progress`). None: run the command."""
+    _await_unlock_in_progress()
     if args.cmd == "do" or (args.cmd == "capture" and (args.commit or args.drop)):
         return None             # these answer a locked or plain store with a refusal document
     if args.cmd in ("init", "clone", "encrypt", "hooks", "hook", "version", "today", "check",
@@ -14117,6 +14310,10 @@ def _state_refusal(args) -> int | None:
     st = _crypt_state()
     if st.state not in ("locked", "plain"):
         return None
+    if (writer or args.cmd in _PAGE_READERS) and _auto_unlock_wanted(args, st):
+        st = _auto_unlock()
+        if st.state not in ("locked", "plain"):
+            return None             # unlocked: the command carries on
     if writer:
         die(_state_message(st))
     if st.state != "locked" or args.cmd not in _PAGE_READERS:

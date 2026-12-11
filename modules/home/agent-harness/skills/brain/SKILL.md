@@ -37,8 +37,13 @@ repo's `AGENTS.md` / `.claude/` rules), not here. This skill is the generic mech
 
 0. **Is the store usable?** The store is encrypted (git-crypt), and the CLI says when it is not.
    - **Locked** (every file is ciphertext, the manual too, or a command says "store is
-     locked"): run **`brain encrypt --unlock`**, which needs your GPG key, before anything else.
-     Do not edit a file or `git add` in a locked store: it would be committed in plaintext.
+     locked"): **`brain encrypt --unlock`**, which needs the user's GPG key, comes before anything
+     else. A writer or page read you run (`q`, `review`, `new`, `commit`...) runs it first by
+     itself when the PIN prompt can reach the user (a terminal or their display): gpg asks them,
+     and the command carries on. If it still refuses (no prompt could appear, or they cancelled),
+     ask the user to run `brain encrypt --unlock`; do not retry. `day`, `health`, `--json` reads
+     and `brain do` never unlock. Do not edit a file or `git add` in a locked store: it would be
+     committed in plaintext.
    - **Plain** (never encrypted: reading works, every writer refuses): create an encrypted store
      with `brain init` and copy the content in, with the user's go-ahead; write nothing into the
      plain one.
@@ -336,7 +341,8 @@ reversible edits, and run the smaller store first.
   (`pull --rebase` + retry). Never force-push, disable the hooks or `--no-verify`.
 - **The store is encrypted**: commit with `brain commit` and no `-m`; never name a page in a
   dstask summary or anywhere outside the store; paths are not hidden, so a file name says nothing
-  confidential; a locked store is read-only until `brain encrypt --unlock`.
+  confidential; a locked store is read-only until `brain encrypt --unlock` (which a writer or
+  page read runs first by itself when the user's PIN prompt can appear).
 - **Dates come from the system clock, never inferred from the corpus.** The writers and
   `brain log` stamp dates automatically; use `brain today` (or `date +%F`) for any date you must
   supply by hand. A date seen in `log.md`/a page is a recorded fact, not today.

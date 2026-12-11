@@ -51,7 +51,7 @@ every text that leaves the machine (`day` itself, run by the user, shows titles 
 those items `sensitive`).
 
 A **locked** store has nothing to read: `day` and `health` print one line (`brain encrypt
---unlock`), see `encryption.md`.
+--unlock`) and never unlock it; the first writer or page read does, see `encryption.md`.
 
 ## Contracts
 

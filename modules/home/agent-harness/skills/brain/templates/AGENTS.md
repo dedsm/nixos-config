@@ -279,11 +279,11 @@ locally or `--no-verify` past the gate. If the CLI itself misbehaves, report it 
   `.git-crypt/`, which hold fixed bytes: never edit them). Commit with `brain commit` and no
   `-m` (only generated messages are accepted; the narrative goes in `--log`); never
   `--no-verify`; never name a page in a dstask summary or anything outside the store; a locked
-  store is read-only until `brain encrypt --unlock`; a new machine gets the store with
-  `brain clone`, never plain `git clone` (which has no hooks and no filter); when the
-  post-commit hook says two machines changed the same file, follow
+  store is read-only until `brain encrypt --unlock` (writes and page reads run it); a
+  new machine gets the store with `brain clone`, never plain `git clone` (no hooks,
+  no filter); when the post-commit hook says two machines changed the same file, follow
   `.agents/rules/encryption.md`; a store that is not encrypted is refused (create one with
-  `brain init`, with the owner's go-ahead). Never copy, move or back up the store before or after
+  `brain init`, if the owner agrees). Never copy, move or back up the store before or after
   a sync or upgrade: git history and the auto-push are the backup. Paths are not hidden: a file name says nothing confidential.
 - **The store auto-pushes** to its remote (post-commit hook) when one exists, auto-reconciling a
   moved remote (`pull --rebase` + retry, never force). Never force-push, never disable the hooks.

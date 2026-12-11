@@ -26,6 +26,18 @@ confidential; a sensitive page has a neutral ID (`meetings-and-reviews.md`).
 A `locked` message that starts with `brain hooks --install` means the clone has no hooks (a plain
 `git clone`): install them first. Never `git clone` a store.
 
+**Unlocking by itself.** A writer or page read (`q`, `review`, `new`, `log`, `commit`, `sync`...)
+that finds the store locked for want of the key runs `brain encrypt --unlock` first, when the PIN
+prompt can reach the user (a terminal, or their display): gpg asks them for the PIN, the CLI says
+"unlocked (N files decrypted); carrying on" and the command runs. Two commands at once: one asks,
+the other waits for it and never asks again; after two minutes it refuses, saying another
+command's PIN prompt is open (ask the user to answer or cancel it). A command started while an
+unlock is still decrypting waits for it to finish. It never happens for `day`, `health`, `check`,
+`brain do`, `capture --commit/--drop`, a `--json` read or anything a hook runs, nor when the key
+is here but the filter is not (that is `--repoint`). When no prompt can appear, or the user
+cancels it, the command refuses as before: ask the user to run `brain encrypt --unlock`, and do
+not retry it yourself.
+
 **A new machine**, in this order: rebuild it to the current version first (an older CLI with an
 unlocked clone stages plaintext and pushes it); then
 `brain clone <url> <store>` and `brain encrypt --unlock`.

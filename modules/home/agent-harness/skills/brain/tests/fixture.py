@@ -72,6 +72,10 @@ INHERITED_DROP = CLOCK_VARS + (
     "GIT_COMMITTER_DATE", "GNUPGHOME", "DSTASK_GIT_REPO", "DSTASK_CONTEXT",
     "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
     "PYTHONPATH",
+    # What would let a locked store's command unlock it by itself (a display
+    # for pinentry, a terminal for gpg) or forbid it (run by git): a test
+    # decides that with BRAIN_TEST_PINENTRY, never the machine running it.
+    "DISPLAY", "WAYLAND_DISPLAY", "GPG_TTY", "GIT_EXEC_PATH", "BRAIN_TEST_PINENTRY",
 )
 
 
