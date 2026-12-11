@@ -13,6 +13,7 @@ import unittest
 
 import schemacheck
 from fixture import HERE, SKILL, budget
+from test_fast_actions import committed
 from workload import WorkloadCase, write_profile
 
 GOLDEN = HERE / "golden"
@@ -82,6 +83,15 @@ class Contracts(WorkloadCase):
                 with self.subTest(name=name, profile=profile):
                     self.golden(f"{name}{'-minimal' if profile == 'minimal' else ''}.json",
                                 self.doc(argv, extra={"BRAIN_DIR": str(store)}), store)
+
+    def test_the_inbox_of_a_writable_store_golden_holds_brains_own_actions(self):
+        # the render snapshot of File this and Drop takes this document, so a change to those
+        # actions (label, mnemonic, confirm, argv) shows up there
+        self.seed("full")
+        doc = self.doc(["inbox"], setup=committed)
+        self.assertEqual(schemacheck.check(doc, schema("brain.inbox")), [])
+        self.assertTrue(all(len(e["actions"]) == 2 for e in doc["entries"]))
+        self.golden("inbox-committed.json", doc, self.store)
 
     def golden(self, name, doc, store):
         text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"

@@ -2,6 +2,7 @@
 // series brain.prep/1 (topics, promises, last decisions) with brain.meetings/1 (its meeting pages).
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+import { actionBar } from "./actions.js";
 import { nameOf, plain, rel } from "./ui.js";
 
 export function rows(doc) {
@@ -57,7 +58,8 @@ function drawPrep(host, u, docs) {
         // scan-allow-begin:tone_key
         .child(u.pill(`next ${s.next_label ?? s.next ?? "—"}`, s.overdue ? u.tone("overdue") : null)))
         // scan-allow-end:tone_key
-      .child(div().text_size(11.5).text_color(t.dim).child(`series page: `).child(u.link("pw-series", nameOf(s), s.stem))))
+      .child(div().text_size(11.5).text_color(t.dim).child(`series page: `).child(u.link("pw-series", nameOf(s), s.stem)))
+      .when(p.actions.length > 0, (el) => el.child(actionBar(host, u, "ms", p.actions))))
     .child(sec("topics", p.topics.length === 0 ? u.note("none open")
       : v_flex().gap(2).children(p.topics.map((x, i) => h_flex().id(`pt-${i}`).gap(8).text_size(12)
         .child(div().flex_1().min_w(0).child(x.text))

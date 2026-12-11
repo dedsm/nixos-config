@@ -375,6 +375,9 @@ class Pushes(DoCase):
         self.git("push", "-q", "origin", "main")
         other = self.sb.root / "other"
         self.sb.git(self.sb.root, "clone", "-q", str(remote), str(other), extra=self.env)
+        # a clone has no identity, and git cannot make one up on a host with no domain name
+        self.sb.git(other, "config", "user.email", "t@example.invalid")
+        self.sb.git(other, "config", "user.name", "t")
         self.put("goals/moved-on.md", "x\n", store=other)
         self.sb.git(other, "add", "-A", extra=self.env)
         self.sb.git(other, "commit", "-q", "--no-verify", "-m", "goals: 1 file", extra=self.env)

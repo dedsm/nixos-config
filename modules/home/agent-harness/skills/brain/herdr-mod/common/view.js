@@ -12,8 +12,12 @@ import { getFocus, getTabs, putFocus, getSpace } from "./state.js";
 import { planTabs } from "./plan.js";
 import { addMissing, isShown, liveTabIds, selectTab } from "./tabs.js";
 import { kit, narrow, words } from "./ui.js";
-import { rendererFor } from "./registry.js";
+import { peopleCommand, rendererFor } from "./registry.js";
 import { pageSpec } from "./page.js";
+import { flowDialog, flowMenu, Flow } from "./flow.js";
+import { flowUi, handoffsOf, itemActions, mnemonicHint, targetOf } from "./actions.js";
+import { fillHandoff } from "./handoffs.js";
+import { closeWatched, handOff, openEdit, openSession, openUnlock } from "./session.js";
 
 // A view with no timer of its own still re-reads this often, so a day that turned over shows (the
 // next document's `date` differs from the last one's, design §2.5).
@@ -29,7 +33,10 @@ const KEY_HELP = [
   ["/", "filter the list (esc leaves the field)"],
   ["r", "refresh now"],
   ["1-9", "jump to the n-th view"],
-  ["a", "the selected item's actions (read-only for now)"],
+  ["a", "the selected item's actions (a mnemonic runs one directly)"],
+  ["c C", "capture about the selected item (c) or to the inbox (C)"],
+  ["e", "edit the selected page in your editor"],
+  ["s S", "show the session (s) or hand the selected item to it (S)"],
   ["?", "this list"],
 ];
 
@@ -43,7 +50,7 @@ function schemaProblem(doc) {
 export class BrainView extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.popup = p.popup ?? null;
+    this.flow = null;
     this.viewId = p.view ?? null;
     this.ui = null;
     this.entry = null;
@@ -72,11 +79,17 @@ export class BrainView extends View {
     this.lastDate = null;
     this.width = 1200;
     this.handle = cx.focus_handle();
+    if (p.flow) {
+      // An overlay copy (the actions popup, or the dialog that runs one write): it loads nothing.
+      this.flow = new Flow(p.flow, this, cx);
+      // a dialog with a text field leaves the keyboard on that field (the flow focused it)
+      if (!this.flow.field) this.handle.focus();
+      return;
+    }
     this.listScroll = ScrollHandle.new();
     this.filter = InputState.new({ value: "", placeholder: "Filter  ( / )" });
     this.filter.on("change", (_e, cx) => { this.at = this.firstSelectable(); cx.notify(); });
     this.filter.on("submit", (_e, cx) => { this.leaveFilter(); this.openAt(cx); });
-    if (this.popup) return;
     this.begin(cx);
   }
 
@@ -86,10 +99,19 @@ export class BrainView extends View {
     if (checking()) { this.loaded = true; return; }
     cx.spawn(async (cx) => { await this.reload(cx); });
     // scan-allow-begin:command
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "focus") { this.typing = false; this.handle.focus(); } cx.notify(); } });
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "focus") { this.typing = false; this.handle.focus(); }
+        else if (c === "show") { const stem = getFocus(); if (stem) this.openPage(stem, cx); }
+        cx.notify();
+      }
+    });
     // scan-allow-end:command
     cx.spawn(async (cx) => this.timerLoop(cx));
     cx.spawn(async (cx) => this.watchLoop(cx));
+    // the edit and unlock tabs any copy started are closed from here (an overlay cannot outlive them)
+    cx.spawn(async (cx) => closeWatched(cx));
   }
 
   // ---- the refresh loops (§2.5) -----------------------------------------------------------
@@ -300,7 +322,8 @@ export class BrainView extends View {
   }
 
   // ---- harness entry: show a document without loading it -------------------------------------
-  seed(f) {
+  seed(f, cx) {
+    if (f.flow) { this.flow = new Flow(f.flow, this, cx); return; }
     this.ui = f.ui ?? null;
     this.viewId = f.view ?? this.viewId;
     this.err = f.err ?? null;
@@ -344,7 +367,11 @@ export class BrainView extends View {
   }
 
   key(e, cx) {
-    const k = e.key;
+    // The character the key types where it types one ("C", "?"), else its name ("enter", "tab"). A
+    // chord with ctrl, cmd or alt belongs to herdr and its keys.json, not to this view.
+    const m = e.modifiers ?? {};
+    if (m.control || m.platform || m.alt) return;
+    const k = e.key.length === 1 && e.key_char?.length === 1 ? e.key_char : e.key;
     if (this.typing) {
       if (k === "escape") { this.leaveFilter(); cx.stop_propagation(); cx.notify(); }
       return;
@@ -374,41 +401,116 @@ export class BrainView extends View {
     } else if (k === "?") {
       this.help = true;
     } else if (k === "a") {
-      this.actionsPopup(this.shown()[this.at]);
+      this.actionsPopup();
+    } else if (k === "S") {
+      this.handoffsPopup();
+    } else if (k === "c" || k === "C") {
+      this.capture(k === "c", cx);
+    } else if (k === "e") {
+      this.edit(cx);
+    } else if (k === "s") {
+      this.showSession(cx);
     } else if (/^[1-9]$/.test(k)) {
       this.jump(Number(k));
     } else {
       const nav = this.reg?.navigation?.(this.doc) ?? [];
       let hit = null;
       for (const n of nav) if (n.mnemonic === k) hit = n;
-      if (!hit) return;
-      this.navigate(hit.argv, cx);
+      if (hit) { this.navigate(hit.argv, cx); cx.stop_propagation(); cx.notify(); return; }
+      // An action's mnemonic runs it on the selected item (brain made them unique per item and never
+      // one of the keys above).
+      let item = null;
+      for (const a of this.target().items) if (a.mnemonic && a.mnemonic === k) item = a;
+      if (!item) return;
+      this.runItem(item, false, cx);
     }
     cx.stop_propagation();
     cx.notify();
   }
 
-  // Read-only for now: the labels brain lists for the item, in a popup. The actions themselves come
-  // with the mod's actions package; nothing here runs them.
-  actionsPopup(row) {
-    if (!row || row.static) return;
-    const items = [];
-    for (const a of row.actions ?? []) items.push({ label: a.label, mnemonic: a.mnemonic });
-    openOverlay({ mod: "brain", props: { popup: { items } }, kind: "popup", at: "pointer" });
+  // ---- actions, hand-offs, capture, edit and the session (design v21 §3, §4) ------------------
+  // The one target of every key, button, popup and dialog that acts on an item: what the detail panel
+  // shows when it shows a page other than the selected row's (a followed link, or a j/k since the
+  // last open), else the selected row. `items` are exactly the buttons the panel draws for that
+  // page (itemsFor), so a mnemonic, the footer hint, `a`, `S`, `e`, `c` and a dialog's ctx.stem all
+  // name the page whose buttons are on screen. {stem, items}.
+  target() {
+    const r = this.shown()[this.at];
+    const d = this.detail;
+    const page = d?.spec?.page === true;
+    const shown = d?.spec ? { stem: d.spec.stem ?? null, page, doc: page ? d.docs?.page ?? null : null } : null;
+    return targetOf(r && !r.static ? r : null, shown);
+  }
+
+  // The items of the page document drawn in the detail panel: the target's when it is that page (the
+  // selected row's own actions carry brain's one-click `primary`), else the document's.
+  itemsFor(pageDoc) {
+    const t = this.target();
+    return pageDoc?.page?.stem === t.stem ? t.items : itemActions(null, pageDoc);
+  }
+
+  flowCtx(stem) {
+    return { ui: flowUi(this.ui), stem: stem ?? null, peopleCommand: peopleCommand(this.ui) };
+  }
+
+  say(text, cx) {
+    this.note = text;
+    cx.notify();
+  }
+
+  actionsPopup() {
+    const t = this.target();
+    if (t.items.length > 0) flowMenu(t.items, this.flowCtx(t.stem));
+  }
+
+  handoffsPopup() {
+    const t = this.target();
+    flowMenu(handoffsOf(t.items), this.flowCtx(t.stem));
+  }
+
+  // A button, a mnemonic or a popup entry: a hand-off goes to the session, a write opens its dialog.
+  runItem(item, shift, cx) {
+    if (item.handoff) { this.sendHandoff(item.handoff.key, item.handoff.params ?? {}, shift, cx); return; }
+    flowDialog(item, this.flowCtx(this.target().stem));
+  }
+
+  sendHandoff(key, params, shift, cx) {
+    const f = fillHandoff(this.ui, key, params);
+    if (f.error) { this.say(f.error, cx); return; }
+    this.say("sending to the session…", cx);
+    cx.spawn(async (cx) => {
+      const r = await handOff(this.ui, f.text, shift === true, cx);
+      this.say(r.message, cx);
+    });
+  }
+
+  showSession(cx) {
+    cx.spawn(async (cx) => { this.say((await openSession(this.ui, cx)).message, cx); });
+  }
+
+  unlock(cx) {
+    cx.spawn(async (cx) => { this.say((await openUnlock(this.ui, cx)).message, cx); });
+  }
+
+  edit(cx) {
+    const stem = this.target().stem;
+    if (!stem) { this.say("select a page to edit first", cx); return; }
+    if (this.ui?.store?.state !== "unlocked") { this.say(this.ui?.store?.remedy ?? "the store takes no edits now", cx); return; }
+    cx.spawn(async (cx) => { this.say((await openEdit(this.ui, stem, cx)).message, cx); });
+  }
+
+  // `c` captures about the selected item (or into the store module whose tab this is), `C` into the
+  // inbox; the dialog shows the target before anything is typed.
+  capture(about, _cx) {
+    const module = this.doc?.capture ? this.entry?.name ?? null : null;
+    const template = module ? this.doc.capture.template ?? null : null;
+    openOverlay({
+      mod: "brain-capture", kind: "dialog", width: 540, height: 300,
+      props: { about: about ? this.target().stem : null, module: about ? module : null, template: about ? template : null },
+    });
   }
 
   // ---- drawing -----------------------------------------------------------------------------
-  renderPopup() {
-    const u = kit(this), t = u.t;
-    const items = this.popup.items ?? [];
-    return v_flex().size_full().bg(t.popover).p(10).gap(4)
-      .child(div().text_size(12).text_color(t.dim).child("Actions (read-only)"))
-      .children(items.length === 0 ? [div().text_size(12.5).text_color(t.muted).child("none for this item")]
-        : items.map((a, i) => h_flex().id(`pa-${i}`).gap(10).text_size(12.5)
-          .child(div().w(18).text_color(t.accent).child(a.mnemonic ?? ""))
-          .child(div().child(a.label))));
-  }
-
   // The panel that replaces the body when there is nothing normal to draw, or null.
   notice(u) {
     const t = u.t;
@@ -421,7 +523,10 @@ export class BrainView extends View {
     if (skew) return u.panel("brain and this space disagree", [skew], t.blocked);
     const state = ui.store?.state;
     if (state === "off") return u.panel("no brain store", [ui.store.remedy ?? ""], t.muted);
-    if (state === "locked") return u.panel("store locked", [ui.store.remedy ?? ""], t.ansi3);
+    if (state === "locked") {
+      return u.panel("store locked", [ui.store.remedy ?? ""], t.ansi3,
+        [["bv-unlock", "Unlock", (_e, cx) => this.unlock(cx), true]]);
+    }
     if (!this.entry) {
       let reason = "";
       for (const h of ui.hidden ?? []) if (h.id === this.viewId) reason = h.reason;
@@ -454,19 +559,26 @@ export class BrainView extends View {
     const t = u.t;
     const title = this.entry?.title ?? this.title ?? words(this.viewId);
     const headline = this.doc && this.reg?.headline ? this.reg.headline(this.doc) : "";
+    const extra = this.doc && this.reg?.buttons ? this.reg.buttons(this.doc) : [];
     return h_flex().px(12).py(8).gap(10).items_center().border_b_1().border_color(t.input)
       .child(div().text_size(15).font_semibold().flex_none().child(`brain · ${title}`))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(headline ?? ""))
       .when(Boolean(SCRATCH_STORE), (el) => el.child(div().text_size(11).text_color(t.accent).flex_none()
         .child(`store: ${SCRATCH_STORE}`)))
+      .children(extra.map((b, i) => u.btn(`bv-x-${i}`, b.label,
+        (e, cx) => this.sendHandoff(b.handoff.key, b.handoff.params ?? {}, e?.modifiers?.shift === true, cx))))
+      .child(u.btn("bv-capture", "capture (c)", (_e, cx) => this.capture(true, cx)))
+      .child(u.btn("bv-session", "session (s)", (_e, cx) => this.showSession(cx)))
       .child(u.btn("bv-refresh", "↻ refresh (r)", (_e, cx) => cx.spawn(async (cx) => { await this.reload(cx); })));
   }
 
   footer(u) {
     const t = u.t;
     const when = this.doc?.generated_at ? `loaded ${String(this.doc.generated_at).slice(11, 19)}` : "";
+    const keys = mnemonicHint(this.target().items);
     return h_flex().px(12).py(4).gap(12).border_t_1().border_color(t.input).text_size(11).text_color(t.dim)
-      .child(div().flex_none().child("j/k move · enter open · h back · tab focus · / filter · r refresh · 1-9 views · ? keys"))
+      .child(div().flex_none().child("j/k move · enter open · a actions · c capture · e edit · s session · / filter · ? keys"))
+      .when(keys !== "", (el) => el.child(div().flex_none().text_color(t.accent).child(keys)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.note || when));
   }
 
@@ -484,7 +596,7 @@ export class BrainView extends View {
       if (r.static) return div().id(`r-${i}`).child(inner);
       return div().id(`r-${i}`).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.selectRow(i, cx))
-        .on_mouse_down("right", (_e, cx) => { this.at = i; this.actionsPopup(r); cx.notify(); })
+        .on_mouse_down("right", (_e, cx) => { this.selectRow(i, cx); this.actionsPopup(); })
         .child(inner);
     });
     return v_flex().size_full().min_h(0)
@@ -520,7 +632,11 @@ export class BrainView extends View {
   }
 
   render(cx) {
-    if (this.popup) return this.renderPopup();
+    if (this.flow) {
+      const fu = kit(this);
+      return v_flex().id("brain-flow").track_focus(this.handle).on_key_down((e, cx) => this.flow.key(e, cx))
+        .size_full().bg(fu.t.popover).text_color(fu.t.foreground).child(this.flow.render(fu));
+    }
     const u = kit(this), t = u.t;
     this.links = [];
     const notice = this.notice(u);

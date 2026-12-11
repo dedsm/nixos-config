@@ -1,0 +1,19 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "not started yet: wait"
+  div :id[Str("ln-1")]
+    text "editor running: seen"
+  div :id[Str("ln-2")]
+    text "editor running again: seen"
+  div :id[Str("ln-3")]
+    text "back at the shell after the editor: close"
+  div :id[Str("ln-4")]
+    text "terminal gone after the editor: close"
+  div :id[Str("ln-5")]
+    text "terminal gone, never seen: wait"
+  div :id[Str("ln-6")]
+    text "a shell never seen running, listed 3 s ago: wait"
+  div :id[Str("ln-7")]
+    text "a shell never seen running, listed 20 s ago (the program ended before the first look): close"
+  div :id[Str("ln-8")]
+    text "the program still running, listed 20 s ago: seen"

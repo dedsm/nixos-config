@@ -1,0 +1,17 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "a row, the detail not opened yet: o1 | d Mark done done projects/o1.md; t Set status set projects/o1.md status {value}; n Set next set projects/o1.md next {value}; u Set due set projects/o1.md due {value}; f Set attention set projects/o1.md attention {value}"
+  div :id[Str("ln-1")]
+    text "a row, the detail shows its own page: o1 | d Mark done done projects/o1.md; t Set status set projects/o1.md status {value}; n Set next set projects/o1.md next {value}; u Set due set projects/o1.md due {value}; f Set attention set projects/o1.md attention {value}"
+  div :id[Str("ln-2")]
+    text "a row, the detail shows a followed link: project-x | d Mark done done projects/project-x.md; t Set status set projects/project-x.md status {value}; n Set next set projects/project-x.md next {value}; u Set due set projects/project-x.md due {value}; f Set attention set projects/project-x.md attention {value}; - Ask the session to update this page hand-off update_page"
+  div :id[Str("ln-3")]
+    text "a row, the followed page still loading: project-x | "
+  div :id[Str("ln-4")]
+    text "no row, the detail shows a page: project-x | d Mark done done projects/project-x.md; t Set status set projects/project-x.md status {value}; n Set next set projects/project-x.md next {value}; u Set due set projects/project-x.md due {value}; f Set attention set projects/project-x.md attention {value}; - Ask the session to update this page hand-off update_page"
+  div :id[Str("ln-5")]
+    text "a review row, the detail is the next review (not a page): review-example | d Mark done done projects/o1.md; t Set status set projects/o1.md status {value}; n Set next set projects/o1.md next {value}; u Set due set projects/o1.md due {value}; f Set attention set projects/o1.md attention {value}"
+  div :id[Str("ln-6")]
+    text "a row of no page (a task), the detail local: null | "
+  div :id[Str("ln-7")]
+    text "nothing selected: null | "

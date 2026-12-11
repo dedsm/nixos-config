@@ -1,0 +1,9 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "about: re: [[project-x]] — ask when it ships"
+  div :id[Str("ln-1")]
+    text "inbox: call the plumber"
+  div :id[Str("ln-2")]
+    text "module: gutters cleared (re: [[example-area]])"
+  div :id[Str("ln-3")]
+    text "a pasted note of two lines: first line second line"

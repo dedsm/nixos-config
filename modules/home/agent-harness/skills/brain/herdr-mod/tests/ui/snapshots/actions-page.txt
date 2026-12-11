@@ -1,0 +1,36 @@
+v_flex :id[Str("brain-flow")] :track_focus[Number(0.0)] :on_key_down(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  v_flex .size_full .bg[Str("<color>")] .p[Number(10.0)] .gap[Number(4.0)]
+    div .text_size[Number(12.0)] .text_color[Str("<color>")]
+      text "Actions"
+    h_flex :id[Str("pa-0")] .gap[Number(10.0)] .px[Number(4.0)] .py[Number(2.0)] .rounded[Number(4.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+      div .w[Number(18.0)] .flex_none .text_color[Str("<color>")]
+        text "d"
+      div .flex_1 .min_w[Number(0.0)] .truncate
+        text "Mark done"
+    h_flex :id[Str("pa-1")] .gap[Number(10.0)] .px[Number(4.0)] .py[Number(2.0)] .rounded[Number(4.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+      div .w[Number(18.0)] .flex_none .text_color[Str("<color>")]
+        text "t"
+      div .flex_1 .min_w[Number(0.0)] .truncate
+        text "Set status"
+    h_flex :id[Str("pa-2")] .gap[Number(10.0)] .px[Number(4.0)] .py[Number(2.0)] .rounded[Number(4.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+      div .w[Number(18.0)] .flex_none .text_color[Str("<color>")]
+        text "n"
+      div .flex_1 .min_w[Number(0.0)] .truncate
+        text "Set next"
+    h_flex :id[Str("pa-3")] .gap[Number(10.0)] .px[Number(4.0)] .py[Number(2.0)] .rounded[Number(4.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+      div .w[Number(18.0)] .flex_none .text_color[Str("<color>")]
+        text "u"
+      div .flex_1 .min_w[Number(0.0)] .truncate
+        text "Set due"
+    h_flex :id[Str("pa-4")] .gap[Number(10.0)] .px[Number(4.0)] .py[Number(2.0)] .rounded[Number(4.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+      div .w[Number(18.0)] .flex_none .text_color[Str("<color>")]
+        text "f"
+      div .flex_1 .min_w[Number(0.0)] .truncate
+        text "Set attention"
+    h_flex :id[Str("pa-5")] .gap[Number(10.0)] .px[Number(4.0)] .py[Number(2.0)] .rounded[Number(4.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+      div .w[Number(18.0)] .flex_none .text_color[Str("<color>")]
+        text ""
+      div .flex_1 .min_w[Number(0.0)] .truncate
+        text "Ask the session to update this page"
+    div .text_size[Number(10.5)] .text_color[Str("<color>")]
+      text "shift-click sends a hand-off and shows the session"

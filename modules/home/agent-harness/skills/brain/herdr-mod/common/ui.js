@@ -76,9 +76,12 @@ export function kit(host) {
         if (url.startsWith("brain:")) host.openPage(url.slice(6), cx);
         else openUrl(url);
       }),
-    panel: (title, lines, color) => v_flex().size_full().items_center().justify_center().p(24).gap(8)
+    // `buttons`: [[id, label, action, primary], ...] under the text (the locked panel's Unlock).
+    panel: (title, lines, color, buttons) => v_flex().size_full().items_center().justify_center().p(24).gap(8)
       .child(div().text_size(15).font_semibold().text_color(color ?? t.foreground).child(title))
-      .children(lines.map((l, i) => div().id(`pn-${i}`).text_size(12.5).text_color(t.muted).child(l))),
+      .children(lines.map((l, i) => div().id(`pn-${i}`).text_size(12.5).text_color(t.muted).child(l)))
+      .when(Boolean(buttons?.length), (el) => el.child(h_flex().gap(8).pt(6)
+        .children(buttons.map(([id, label, act, primary]) => u.btn(id, label, act, primary))))),
     banner: (id, text, color) => div().id(id).px(12).py(6).text_size(12).text_color(color ?? t.foreground)
       .border_b_1().border_color(color ?? t.input).child(text),
   };

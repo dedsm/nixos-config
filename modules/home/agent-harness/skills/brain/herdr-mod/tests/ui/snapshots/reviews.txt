@@ -4,6 +4,10 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
       text "brain · Reviews"
     div .flex_1 .min_w[Number(0.0)] .truncate .text_size[Number(12.0)] .text_color[Str("<color>")]
       text ""
+    h_flex :id[Str("bv-capture")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "capture (c)"
+    h_flex :id[Str("bv-session")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "session (s)"
     h_flex :id[Str("bv-refresh")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
       text "↻ refresh (r)"
   div .flex_1 .min_h[Number(0.0)] .flex .flex_col
@@ -33,6 +37,11 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
             v_flex .size_full .min_h[Number(0.0)] :overflow_y_scroll[] .p[Number(16.0)] .gap[Number(12.0)]
               div .text_size[Number(17.0)] .font_semibold
                 text "Me"
+              h_flex .gap[Number(6.0)] .flex_wrap .items_center
+                div .text_size[Number(10.5)] .text_color[Str("<color>")]
+                  text "ACTIONS"
+                h_flex :id[Str("rs-0")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+                  text "Draft the review (w)"
               v_flex .gap[Number(3.0)]
                 div .text_size[Number(10.5)] .text_color[Str("<color>")]
                   text "REVIEW PAGES"
@@ -68,6 +77,8 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
                         text "reviewed the plan"
   h_flex .px[Number(12.0)] .py[Number(4.0)] .gap[Number(12.0)] .border_t_1 .border_color[Str("<color>")] .text_size[Number(11.0)] .text_color[Str("<color>")]
     div .flex_none
-      text "j/k move · enter open · h back · tab focus · / filter · r refresh · 1-9 views · ? keys"
+      text "j/k move · enter open · a actions · c capture · e edit · s session · / filter · ? keys"
+    div .flex_none .text_color[Str("<color>")]
+      text "w Draft the review"
     div .flex_1 .min_w[Number(0.0)] .truncate .text_color[Str("<color>")]
       text "loaded 09:00:00"

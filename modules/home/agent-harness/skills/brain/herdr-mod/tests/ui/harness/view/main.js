@@ -5,5 +5,5 @@ import { BrainView } from "./view.js";
 import FIXTURE from "./fixture.js";
 
 export default class Harness extends BrainView {
-  begin(_cx) { this.seed(FIXTURE); }
+  begin(cx) { this.seed(FIXTURE, cx); }
 }

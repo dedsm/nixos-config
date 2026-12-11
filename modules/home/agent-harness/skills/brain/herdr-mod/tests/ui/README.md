@@ -5,7 +5,11 @@ beside each mod's own files by `tools/assemble.py` (a mod cannot import another 
 
 - `brain/`: the view mod, one copy per tab; `props.view` is a view id from `brain ui --json`.
 - `brain-open/`: the "Brain: open" overlay that finds or creates the space and adds a tab a view lacks.
-- `tests/ui/run.py`: render snapshots (developer-run; needs `herdr-app`), `tests/ui/snapshots/` and
+- `brain-capture/`, `brain-undo/`: the capture dialog (palette entry "Brain: capture…", `c`/`C`) and the dialog
+  the "saved" toast opens to drop a recent capture. The actions popup and the dialog that runs one write are
+  copies of `brain` opened with `props.flow`.
+- `tests/ui/run.py`: render snapshots (developer-run; needs `herdr-app`; the `lines-*` cases print the pure
+  decisions of the actions package as text), `tests/ui/snapshots/` and
   `scratch-space.md` (the manual run). `../tests/test_fast_mod_rules.py` is the source scan the Nix check runs.
 
 The mod renders what brain computes; read the rules at the top of `tests/test_fast_mod_rules.py`

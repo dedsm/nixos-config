@@ -9278,6 +9278,8 @@ def cmd_capture(args) -> int:
     text = sys.stdin.read() if text == "-" else text
     if not text.strip():
         die("nothing to capture (empty input)")
+    if args.title == "":
+        die("--title needs a file name")
     raw = brain_dir() / "raw"
     raw.mkdir(parents=True, exist_ok=True)
 
@@ -10876,7 +10878,7 @@ _INBOX_ENTRY = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) — (.*)$")
 def _inbox_doc() -> dict:
     import hashlib  # noqa: PLC0415
     doc, readable = _doc_head("brain.inbox")
-    doc.update(path="raw/inbox.md", entries=[], captures=[])
+    doc.update(path="raw/inbox.md", entries=[], captures=[], actions=[])
     if not readable:
         return doc
     C = _ReadCtx()
@@ -10918,6 +10920,8 @@ def _inbox_doc() -> dict:
         caps.append({"path": rel(f), "date": d.group(1) if d and is_valid_date(d.group(1))
                      else None, "digested": False})
     doc["captures"] = sorted(caps, key=lambda c: (c["date"] or "", c["path"]))
+    if doc["entries"] and _handoff_offered(C, "process_inbox"):
+        doc["actions"] = [_handoff_action("process", "Process the inbox", "P", "process_inbox", {})]
     return doc
 
 
@@ -11059,8 +11063,10 @@ def _page_doc(ref: str) -> dict:
     detected = C.detected
     wanted = ["update_page"] + (["summarise_meeting"] if meeting_of is not None else []) \
         + (["draft_review"] if has_tag(p, PERF_REVIEW_TAG) else [])
+    # like every action: a locked or plain store offers none (a hand-off would only ask the session
+    # to write what brain refuses to)
     doc["handoffs"] = [{"key": k, "label": _PAGE_HANDOFFS[k]} for k in wanted
-                       if k in _applicable_handoffs(detected)]
+                       if C.writable and k in _applicable_handoffs(detected)]
     return doc
 
 
@@ -14413,7 +14419,10 @@ def _with_line_back(text: str, line: str, before: str | None) -> str:
 def _capture_commit(args) -> dict:
     argv = ["capture", *(["--about", args.about] if args.about else []),
             *(["--module", args.module] if args.module else []),
-            *(["--title", args.title] if args.title else []), "--commit"]
+            *(["--title", args.title] if args.title is not None else []), "--commit"]
+    if args.title == "":
+        raise Refused("invalid", "--title needs a file name: letters, digits, dots, dashes and "
+                                 "underscores")
     if args.text_opt is not None and args.text:
         raise Refused("invalid", "give the text once: as the argument or as --text")
     text = args.text_opt if args.text_opt is not None else args.text
@@ -14421,7 +14430,7 @@ def _capture_commit(args) -> dict:
         text = sys.stdin.read()
     if not text or not text.strip():
         raise Refused("invalid", "nothing to capture (empty input)")
-    if args.title:
+    if args.title is not None:
         if args.about or args.module:
             raise Refused("invalid", "--about and --module go with an inbox line, not a raw "
                                      "capture")

@@ -20,3 +20,9 @@ const KINDS = {
 };
 
 export const rendererFor = (kind) => own(KINDS, kind) ?? null;
+
+// The read the People view runs: a `person` input picks from the same pages (brain gave the command).
+export function peopleCommand(ui) {
+  for (const v of ui?.views ?? []) if (v.kind === "people") return v.command;
+  return null;
+}

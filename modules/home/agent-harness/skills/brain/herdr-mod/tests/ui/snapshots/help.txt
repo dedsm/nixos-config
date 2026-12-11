@@ -4,6 +4,10 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
       text "brain · Today"
     div .flex_1 .min_w[Number(0.0)] .truncate .text_size[Number(12.0)] .text_color[Str("<color>")]
       text "active 3/1 ⚠ · 1 overdue · 2 owed ⚠ · 1 due soon · 1 quiet · next: agree scope"
+    h_flex :id[Str("bv-capture")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "capture (c)"
+    h_flex :id[Str("bv-session")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "session (s)"
     h_flex :id[Str("bv-refresh")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
       text "↻ refresh (r)"
   div .flex_1 .min_h[Number(0.0)] .flex .flex_col
@@ -367,14 +371,31 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
                 div .w[Number(96.0)] .flex_none .text_color[Str("<color>")]
                   text "a"
                 div
-                  text "the selected item's actions (read-only for now)"
+                  text "the selected item's actions (a mnemonic runs one directly)"
               h_flex :id[Str("kh-8")] .gap[Number(12.0)] .text_size[Number(12.5)]
+                div .w[Number(96.0)] .flex_none .text_color[Str("<color>")]
+                  text "c C"
+                div
+                  text "capture about the selected item (c) or to the inbox (C)"
+              h_flex :id[Str("kh-9")] .gap[Number(12.0)] .text_size[Number(12.5)]
+                div .w[Number(96.0)] .flex_none .text_color[Str("<color>")]
+                  text "e"
+                div
+                  text "edit the selected page in your editor"
+              h_flex :id[Str("kh-10")] .gap[Number(12.0)] .text_size[Number(12.5)]
+                div .w[Number(96.0)] .flex_none .text_color[Str("<color>")]
+                  text "s S"
+                div
+                  text "show the session (s) or hand the selected item to it (S)"
+              h_flex :id[Str("kh-11")] .gap[Number(12.0)] .text_size[Number(12.5)]
                 div .w[Number(96.0)] .flex_none .text_color[Str("<color>")]
                   text "?"
                 div
                   text "this list"
   h_flex .px[Number(12.0)] .py[Number(4.0)] .gap[Number(12.0)] .border_t_1 .border_color[Str("<color>")] .text_size[Number(11.0)] .text_color[Str("<color>")]
     div .flex_none
-      text "j/k move · enter open · h back · tab focus · / filter · r refresh · 1-9 views · ? keys"
+      text "j/k move · enter open · a actions · c capture · e edit · s session · / filter · ? keys"
+    div .flex_none .text_color[Str("<color>")]
+      text "d Mark done · t Set status · n Set next · u Set due · f Set attention"
     div .flex_1 .min_w[Number(0.0)] .truncate .text_color[Str("<color>")]
       text "loaded 09:00:00"

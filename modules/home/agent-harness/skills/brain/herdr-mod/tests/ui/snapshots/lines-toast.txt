@@ -1,0 +1,5 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "about a sensitive page: [{\"title\":\"Saved to the inbox\",\"body\":\"about n-0000a1 · committed · click to undo\"},{\"title\":\"Removed from the inbox\",\"body\":\"a second commit; nothing else changed\"},{\"title\":\"Done\",\"body\":\"committed: projects: 1 file\"},{\"title\":\"Hand-off\",\"body\":\"projects: 1 file\"}]"
+  div :id[Str("ln-1")]
+    text "inbox only: [{\"title\":\"Saved to the inbox\",\"body\":\"committed · click to undo\"},{\"title\":\"Removed from the inbox\",\"body\":\"a second commit; nothing else changed\"},{\"title\":\"Done\",\"body\":\"committed\"},{\"title\":\"Hand-off\",\"body\":\"\"}]"

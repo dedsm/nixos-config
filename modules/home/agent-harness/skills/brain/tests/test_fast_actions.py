@@ -195,7 +195,10 @@ class Actions(WorkloadCase):
                 self.assertTrue(all(e["item"]["actions"] == [] for e in day["pick"]))
                 if name == "plain":
                     page = self.page("project-x", setup=setup)
-                    self.assertEqual(page["actions"], [])
+                    self.assertEqual((page["actions"], page["handoffs"]), ([], []))
+                    inbox = self.doc("inbox", setup=lambda b: (committed(b), plain(b)))
+                    self.assertTrue(inbox["entries"])
+                    self.assertEqual(inbox["actions"], [])
                     self.assertTrue(all(m["actions"] == [] for m in page["milestones"]["items"]))
                     self.assertTrue(all(s["actions"] == []
                                         for s in self.doc("meet", "--series", setup=setup)["series"]))
@@ -213,6 +216,23 @@ class Actions(WorkloadCase):
             self.assertEqual((drop["key"], drop["argv"], drop["handoff"]),
                              ("drop", ["capture", "--drop", e["id"]], None))
             self.assertTrue(drop["confirm"])
+
+    def test_a_writable_store_offers_the_page_and_inbox_hand_offs_and_a_locked_one_none(self):
+        self.seed("full")
+        self.assertEqual([h["key"] for h in self.page("project-x")["handoffs"]], ["update_page"])
+        (process,) = self.doc("inbox")["actions"]
+        self.assertEqual((process["key"], process["argv"], process["handoff"]),
+                         ("process", None, {"key": "process_inbox", "params": {}}))
+        locked = lambda b: setattr(b, "_crypt_state", lambda hooks=True: b.CryptState(   # noqa: E731
+            "locked", "no key", "brain encrypt --unlock"))
+        self.assertEqual(self.page("project-x", setup=locked)["handoffs"], [])
+        self.assertEqual(self.doc("inbox", setup=locked)["actions"], [])
+
+    def test_an_empty_inbox_has_nothing_to_process(self):
+        self.seed("minimal")
+        (self.store / "raw" / "inbox.md").write_text("", encoding="utf-8")
+        doc = self.doc("inbox")
+        self.assertEqual((doc["entries"], doc["actions"]), ([], []))
 
     def test_an_uncommitted_entry_and_an_unwritable_store_offer_nothing(self):
         self.seed("full")

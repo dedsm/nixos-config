@@ -1,0 +1,7 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "set: [\"set\",\"projects/project-x.md\",\"next\",\"draft the plan\"]"
+  div :id[Str("ln-1")]
+    text "no value: [\"done\",\"projects/project-x.md\"]"
+  div :id[Str("ln-2")]
+    text "a value that looks like an option: [\"set\",\"projects/project-x.md\",\"next\",\"--force\"]"

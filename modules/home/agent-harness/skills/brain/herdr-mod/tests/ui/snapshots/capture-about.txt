@@ -1,0 +1,24 @@
+v_flex :id[Str("brain-capture")] :track_focus[Number(0.0)] :on_key_down(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")] .p[Number(16.0)] .gap[Number(10.0)]
+  div .text_size[Number(15.0)] .font_semibold
+    text "Capture"
+  h_flex .gap[Number(8.0)] .items_center
+    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+      text "To:"
+    h_flex :id[Str("cc-0")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(6.0)] .border_1 .text_size[Number(12.0)] .cursor_pointer .border_color[Str("<color>")] .bg[Str("<color>")] :on_click(fn)
+      text "● About: Project X"
+    h_flex :id[Str("cc-1")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(6.0)] .border_1 .text_size[Number(12.0)] .cursor_pointer .border_color[Str("<color>")] .bg[Str("<color>")] :on_click(fn)
+      text "Inbox"
+    div .flex_1
+    div .text_size[Number(11.0)] .text_color[Str("<color>")]
+      text "tab: switch"
+  Textarea #1 .px[Number(8.0)] .py[Number(4.0)] .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .text_size[Number(13.0)]
+  div .text_size[Number(11.5)] .text_color[Str("<color>")]
+    text "inbox ← re: [[project-x]] — webhook needs a retry budget"
+  h_flex .gap[Number(8.0)] .items_center
+    h_flex :id[Str("cc-save")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "Save (⌘/ctrl-enter)"
+    h_flex :id[Str("cc-process")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "Save & process (⌘/ctrl-shift-enter)"
+    div .flex_1
+    h_flex :id[Str("cc-cancel")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "Cancel (esc)"

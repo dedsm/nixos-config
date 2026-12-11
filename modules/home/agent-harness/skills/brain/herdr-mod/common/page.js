@@ -3,6 +3,7 @@
 // (`segments`), whose wikilinks brain has already turned into brain:<stem> links.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+import { actionBar } from "./actions.js";
 import { nameOf, own, plain, rel, words } from "./ui.js";
 
 const KEY_W = 82;
@@ -116,6 +117,7 @@ export function drawPage(host, u, docs) {
     if (draw) drawn.push(draw(u, d, name).id(`blk-${i}`));
   });
   const body = markdown(d);
+  const buttons = actionBar(host, u, "pa", host.itemsFor(d));
   return v_flex().size_full().min_h(0)
     .child(v_flex().gap(6).px(16).pt(12).pb(10).border_b_1().border_color(t.input).max_h(300).overflow_y_scroll()
       .child(div().text_size(17).font_semibold().child(nameOf(p)))
@@ -129,6 +131,7 @@ export function drawPage(host, u, docs) {
         .when(p.quiet?.over === true, (el) => el.child(u.pill(`quiet ${p.quiet.days}d`, t.blocked)))
         // scan-allow-end:label
         .children(p.tags.map((g, i) => div().id(`tag-${i}`).text_size(11).text_color(t.dim).child(`#${g}`))))
+      .when(buttons !== null, (el) => el.child(buttons))
       .children(drawn))
     .child(div().flex_1().min_h(0).px(18).py(10).text_size(13)
       .child(u.md(`pg-${p.stem}`, body || "_empty_")));
@@ -137,6 +140,7 @@ export function drawPage(host, u, docs) {
 // The detail spec of a page: what to read, what it needs, how to draw it.
 export const pageSpec = (stem) => ({
   stem,
+  page: true,
   needs: ["brain.page"],
   reads: [{ id: "page", argv: ["page", stem, "--json"] }],
   draw: drawPage,

@@ -1,0 +1,16 @@
+v_flex :id[Str("brain-flow")] :track_focus[Number(0.0)] :on_key_down(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  v_flex .size_full .bg[Str("<color>")] .p[Number(10.0)] .gap[Number(4.0)]
+    div .text_size[Number(12.0)] .text_color[Str("<color>")]
+      text "Actions"
+    h_flex :id[Str("pa-0")] .gap[Number(10.0)] .px[Number(4.0)] .py[Number(2.0)] .rounded[Number(4.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+      div .w[Number(18.0)] .flex_none .text_color[Str("<color>")]
+        text "m"
+      div .flex_1 .min_w[Number(0.0)] .truncate
+        text "Start meeting"
+    h_flex :id[Str("pa-1")] .gap[Number(10.0)] .px[Number(4.0)] .py[Number(2.0)] .rounded[Number(4.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+      div .w[Number(18.0)] .flex_none .text_color[Str("<color>")]
+        text "p"
+      div .flex_1 .min_w[Number(0.0)] .truncate
+        text "Add a topic"
+    div .text_size[Number(10.5)] .text_color[Str("<color>")]
+      text "shift-click sends a hand-off and shows the session"

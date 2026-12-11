@@ -1,0 +1,21 @@
+v_flex :id[Str("brain-flow")] :track_focus[Number(0.0)] :on_key_down(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  v_flex .size_full .bg[Str("<color>")] .p[Number(16.0)] .gap[Number(10.0)]
+    div .text_size[Number(15.0)] .font_semibold
+      text "Not done: locked"
+    div .text_size[Number(13.0)]
+      text "the store is locked (git-crypt)"
+    v_flex .gap[Number(2.0)]
+      div .text_size[Number(11.0)] .text_color[Str("<color>")]
+        text "REMEDY"
+      div .text_size[Number(12.5)] .text_color[Str("<color>")]
+        text "brain encrypt --unlock (needs your GPG key)"
+    div
+    h_flex .gap[Number(8.0)] .items_center
+      h_flex :id[Str("fl-unlock")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+        text "Unlock"
+      h_flex :id[Str("fl-copy")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+        text "Copy remedy"
+      h_flex :id[Str("fl-session")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+        text "Open session"
+      h_flex :id[Str("fl-close")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+        text "Close (enter)"

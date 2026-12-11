@@ -68,7 +68,7 @@ export const headline = (doc) => doc.summary.line;
 function drawTask(host, u, _docs, spec) {
   const i = spec.local;
   const tk = i.task ?? {};
-  const pairs = [["status", i.status ?? "—"], ["age", i.age_days == null ? "—" : `${i.age_days}d`],
+  const pairs = [["state", i.status ?? "—"], ["age", i.age_days == null ? "—" : `${i.age_days}d`],
     ["id", `${tk.id ?? "?"} · ${tk.uuid ?? i.id}`], ["tags", (tk.tags ?? []).join(" ") || "—"]];
   if (tk.project) pairs.push(["dstask project", tk.project]);
   if (tk.priority) pairs.push(["priority", tk.priority]);

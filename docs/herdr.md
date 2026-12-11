@@ -24,7 +24,7 @@ is the short version for agents.
 
 The brain store gets a space of its own in herdr-desktop (brain v21, being built): see
 [`brain-space.md`](./brain-space.md) for what the CLI computes for it (`brain ui` and the read models), the mods
-that draw it (`skills/brain/herdr-mod/`, not installed by the herdr module yet) and how its tabs follow the store.
+that draw it (`skills/brain/herdr-mod/`, not installed by the herdr module yet) and how its tabs follow the store, how its buttons run `brain do`, how it captures into the inbox and hands work to the store's Claude session.
 
 It coexists with tmux (`dedsm.tmux`): separate programs, separate servers.
 

@@ -1,0 +1,48 @@
+v_flex :id[Str("brain-flow")] :track_focus[Number(0.0)] :on_key_down(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  v_flex .size_full .bg[Str("<color>")] .p[Number(16.0)] .gap[Number(10.0)]
+    div .text_size[Number(15.0)] .font_semibold
+      text "Set parent"
+    v_flex .gap[Number(6.0)] .flex_1 .min_h[Number(0.0)]
+      Input #3 .h[Number(28.0)] .px[Number(8.0)] .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .text_size[Number(12.5)]
+      v_flex :id[Str("fl-pages")] .gap[Number(1.0)] .h[Number(150.0)] :overflow_y_scroll[]
+        h_flex :id[Str("pg-0")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) .bg[Str("<color>")] :on_click(fn)
+          text "Example area"
+        h_flex :id[Str("pg-1")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Example goal"
+        h_flex :id[Str("pg-2")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Project X"
+        h_flex :id[Str("pg-3")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Project Y"
+        h_flex :id[Str("pg-4")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Clear the gutters"
+        h_flex :id[Str("pg-5")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Evidence"
+        h_flex :id[Str("pg-6")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "An example book"
+        h_flex :id[Str("pg-7")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "1:1 with Pat"
+        h_flex :id[Str("pg-8")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "1:1 with Pat — 2026-12-02"
+        h_flex :id[Str("pg-9")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Pat Doe"
+        h_flex :id[Str("pg-10")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Keep notes in plain text"
+        h_flex :id[Str("pg-11")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Review"
+        h_flex :id[Str("pg-12")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Sam Roe"
+        h_flex :id[Str("pg-13")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Goals"
+        h_flex :id[Str("pg-14")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Meetings"
+        h_flex :id[Str("pg-15")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Now"
+        h_flex :id[Str("pg-16")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "Organisations"
+        h_flex :id[Str("pg-17")] .px[Number(8.0)] .py[Number(3.0)] .rounded[Number(5.0)] .text_size[Number(12.5)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn)
+          text "People"
+    h_flex .gap[Number(8.0)] .items_center
+      h_flex :id[Str("fl-run")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+        text "Set parent (enter)"
+      h_flex :id[Str("fl-cancel")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+        text "Cancel (esc)"

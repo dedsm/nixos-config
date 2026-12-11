@@ -52,7 +52,7 @@ export function findSpace(ui, name) {
   return null;
 }
 
-async function waitFor(find, cx) {
+export async function waitFor(find, cx) {
   for (let n = 0; n < 40; n++) {
     await cx.sleep(100);
     const got = find();
@@ -71,6 +71,32 @@ export async function addTab(c, spaceId, cx) {
     for (const s of spaces()) if (s.id === spaceId) for (const t of s.tabs) if (!before.has(t.id) && t.name === c.name) return t.id;
     return null;
   }, cx);
+}
+
+// Starts a tab with `tab.new` arguments `args` and resolves its id once it exists (null when it did
+// not appear). run() returns null, so the new tab is the one not there before; `args.name`, when set,
+// must match, so a tab another copy adds at the same moment is not taken for it.
+export async function newTab(args, cx) {
+  const before = new Set(allTabIds());
+  run("tab.new", args);
+  return waitFor(() => {
+    for (const s of spaces()) for (const t of s.tabs) if (!before.has(t.id) && (!args.name || t.name === args.name)) return t.id;
+    return null;
+  }, cx);
+}
+
+// The terminal of the first terminal pane of a tab, or null.
+export function tabTerminal(tabId) {
+  for (const p of panes()) if (p.tab === tabId && p.terminal) return p.terminal;
+  return null;
+}
+
+// Is the brain space the shown one? (A capture "about" the focused item only makes sense there.)
+export function spaceShown() {
+  const id = getSpace();
+  if (!id) return false;
+  for (const s of spaces()) if (s.id === id) return s.active === true;
+  return false;
 }
 
 // Adds the tab every view of `ui` lacks, one at a time. Two writers (the opener and the shown copy)

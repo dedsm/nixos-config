@@ -1,0 +1,8 @@
+v_flex :id[Str("brain-flow")] :track_focus[Number(0.0)] :on_key_down(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  v_flex .size_full .bg[Str("<color>")] .p[Number(10.0)] .gap[Number(4.0)]
+    div .text_size[Number(12.0)] .text_color[Str("<color>")]
+      text "Actions"
+    div .text_size[Number(12.5)] .text_color[Str("<color>")]
+      text "none for this item"
+    div .text_size[Number(10.5)] .text_color[Str("<color>")]
+      text "shift-click sends a hand-off and shows the session"

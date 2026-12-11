@@ -4,6 +4,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { drawFacts, factRow } from "./page.js";
+import { actionBar } from "./actions.js";
 import { nameOf } from "./ui.js";
 
 export function rows(doc) {
@@ -41,12 +42,17 @@ function drawEntry(host, u, _docs, spec) {
       .child(div().text_size(13).child(e.text))
       .when(e.about.length > 0, (el) => el.child(factRow(u, "about", div().flex().flex_row().flex_wrap().gap(8)
         .children(e.about.map((p, i) => u.link(`ab-${i}`, nameOf(p), p.stem))))))
-      .when(!e.committed, (el) => el.child(u.note("Another session's capture: not committed yet."))));
+      .when(!e.committed, (el) => el.child(u.note("Another session's capture: not committed yet.")))
+      .when(r.actions.length > 0, (el) => el.child(actionBar(host, u, "ie", r.actions))));
 }
 
 export function open(r) {
   return { stem: null, needs: [], reads: [], local: r, draw: drawEntry };
 }
+
+// Header buttons beyond the standard ones: the document's own (inbox-wide) hand-offs. brain decides
+// whether there are any (a locked or plain store, or an empty inbox, has none).
+export const buttons = (doc) => doc.actions ?? [];
 
 export const needs = ["brain.inbox"];
 export const layout = "half";

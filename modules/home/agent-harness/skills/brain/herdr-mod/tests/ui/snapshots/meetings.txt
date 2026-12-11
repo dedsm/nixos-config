@@ -4,6 +4,10 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
       text "brain · Meetings"
     div .flex_1 .min_w[Number(0.0)] .truncate .text_size[Number(12.0)] .text_color[Str("<color>")]
       text ""
+    h_flex :id[Str("bv-capture")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "capture (c)"
+    h_flex :id[Str("bv-session")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "session (s)"
     h_flex :id[Str("bv-refresh")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
       text "↻ refresh (r)"
   div .flex_1 .min_h[Number(0.0)] .flex .flex_col
@@ -55,6 +59,13 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
                   text "series page: "
                   div :id[Str("pw-series")] .text_color[Str("<color>")] .cursor_pointer :hover(.opacity[Number(0.8)]) :on_click(fn)
                     text "1:1 with Pat"
+                h_flex .gap[Number(6.0)] .flex_wrap .items_center
+                  div .text_size[Number(10.5)] .text_color[Str("<color>")]
+                    text "ACTIONS"
+                  h_flex :id[Str("ms-0")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+                    text "Start meeting (m)"
+                  h_flex :id[Str("ms-1")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+                    text "Add a topic (p)"
               v_flex .gap[Number(3.0)]
                 div .text_size[Number(10.5)] .text_color[Str("<color>")]
                   text "TOPICS"
@@ -90,6 +101,8 @@ v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_siz
                       text "2026-12-02 · held"
   h_flex .px[Number(12.0)] .py[Number(4.0)] .gap[Number(12.0)] .border_t_1 .border_color[Str("<color>")] .text_size[Number(11.0)] .text_color[Str("<color>")]
     div .flex_none
-      text "j/k move · enter open · h back · tab focus · / filter · r refresh · 1-9 views · ? keys"
+      text "j/k move · enter open · a actions · c capture · e edit · s session · / filter · ? keys"
+    div .flex_none .text_color[Str("<color>")]
+      text "m Start meeting · p Add a topic"
     div .flex_1 .min_w[Number(0.0)] .truncate .text_color[Str("<color>")]
       text "loaded 09:00:00"

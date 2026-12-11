@@ -126,6 +126,13 @@ class Commit(CaptureCase):
         self.assertEqual((rc, again["refusal"]["code"]), (1, "immutable"))
         self.assertEqual(self.snapshot(), before)
 
+    def test_an_empty_raw_file_name_is_refused_and_changes_nothing(self):
+        before = self.snapshot()
+        rc, doc = self.write("--title", "", "--text", "line one\nline two", "--commit")
+        self.assertEqual((rc, doc["refusal"]["code"]), (1, "invalid"))
+        self.assertIn("--title needs a file name", doc["refusal"]["message"])
+        self.assertEqual(self.snapshot(), before)
+
     def test_a_failed_signing_leaves_the_inbox_as_before(self):
         shim = self.sb.root / "gpg-fail"
         shim.write_text("#!/bin/sh\necho 'gpg: signing failed: no secret key' >&2\nexit 2\n",

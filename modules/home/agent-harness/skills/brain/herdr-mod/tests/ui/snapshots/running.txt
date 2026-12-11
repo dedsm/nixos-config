@@ -1,0 +1,6 @@
+v_flex :id[Str("brain-flow")] :track_focus[Number(0.0)] :on_key_down(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  v_flex .size_full .bg[Str("<color>")] .p[Number(16.0)] .gap[Number(10.0)]
+    div .text_size[Number(15.0)] .font_semibold
+      text "Mark done"
+    div .text_size[Number(13.0)] .text_color[Str("<color>")]
+      text "running…"

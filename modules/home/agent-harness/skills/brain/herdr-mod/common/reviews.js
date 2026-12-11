@@ -3,6 +3,7 @@
 // assembled window) and its evidence lines (brain.evidence/1).
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+import { actionBar } from "./actions.js";
 import { nameOf, rel } from "./ui.js";
 
 export function rows(doc) {
@@ -39,6 +40,7 @@ function drawSubject(host, u, docs, spec) {
   const perf = docs.perf, ev = docs.evidence;
   return v_flex().size_full().min_h(0).overflow_y_scroll().p(16).gap(12)
     .child(div().text_size(17).font_semibold().child(s.title))
+    .when(s.actions.length > 0, (el) => el.child(actionBar(host, u, "rs", s.actions)))
     .child(sec("review pages", s.reviews.length === 0 ? u.note("no review page")
       : lines(u, "rv", s.reviews, (x) => h_flex().gap(8)
         .child(u.link(`rl-${x.stem}`, nameOf(x), x.stem))

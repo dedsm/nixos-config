@@ -1,0 +1,11 @@
+v_flex .size_full
+  div :id[Str("ln-0")]
+    text "one line: false"
+  div :id[Str("ln-1")]
+    text "a pasted note of two lines: true"
+  div :id[Str("ln-2")]
+    text "a trailing newline only: false"
+  div :id[Str("ln-3")]
+    text "over the limit: true"
+  div :id[Str("ln-4")]
+    text "at the limit: false"

@@ -36,5 +36,21 @@
       "actions": []
     }
   ],
-  "captures": []
+  "captures": [],
+  "actions": [
+    {
+      "key": "process",
+      "label": "Process the inbox",
+      "mnemonic": "P",
+      "argv": null,
+      "handoff": {
+        "key": "process_inbox",
+        "params": {}
+      },
+      "input": null,
+      "confirm": null,
+      "undoable": false,
+      "primary": false
+    }
+  ]
 }

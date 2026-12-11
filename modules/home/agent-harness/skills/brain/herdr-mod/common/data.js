@@ -1,7 +1,7 @@
 // Everything that reaches brain: the one place that runs a program. The mod renders what these
 // return and decides nothing about it (design v21 §1.1): no store file is read here either,
 // brain parses the store and hands over versioned JSON.
-import { exec } from "herdr";
+import { exec, hc } from "herdr";
 import { BRAIN, STORE } from "./config.js";
 
 // The contract majors this mod renders. A test holds them equal to brain.py's CONTRACTS and to the
@@ -19,6 +19,7 @@ export const MAJORS = {
   "brain.evidence": 1,
   "brain.inbox": 1,
   "brain.module": 1,
+  "brain.write": 1,
 };
 
 export const SCRATCH_STORE = STORE;
@@ -34,22 +35,57 @@ export function guard() {
   return null;
 }
 
-// Runs a brain read and parses its JSON. Resolves {doc, error}; never rejects.
+// How long a write may take before the mod stops waiting (design §3.3). Nothing is repeated after it:
+// the writer may still be committing, so the view reloads and the person looks.
+export const WRITE_TIMEOUT_MS = 120000;
+
+// Runs a brain command and parses its JSON. Resolves {doc, error, timedOut}; never rejects. A
+// refusal is still a document (exit 1), so a parsed answer is returned whatever the exit code.
 export async function readBrain(argv, timeout = 30000) {
   const bad = guard();
-  if (bad) return { doc: null, error: bad };
+  if (bad) return { doc: null, error: bad, timedOut: false };
   let r;
   try {
     r = await exec(BRAIN[0], [...BRAIN.slice(1), ...(STORE ? ["--store", STORE] : []), ...argv], { timeout });
   } catch (e) {
-    return { doc: null, error: `cannot run brain: ${firstLine(e?.message ?? e)}` };
+    const said = firstLine(e?.message ?? e);
+    return { doc: null, error: `cannot run brain: ${said}`, timedOut: /time[d ]?-?out/i.test(said) };
   }
   let doc = null;
   try { doc = JSON.parse(r.stdout); } catch (_e) { doc = null; }
   if (!doc || typeof doc !== "object") {
-    return { doc: null, error: firstLine(r.stderr) || firstLine(r.stdout) || `brain exited ${r.code}` };
+    return { doc: null, error: firstLine(r.stderr) || firstLine(r.stdout) || `brain exited ${r.code}`, timedOut: false };
   }
-  return { doc, error: null };
+  return { doc, error: null, timedOut: false };
+}
+
+// A write: brain do / capture, whose answer is a brain.write/1 document.
+export const writeBrain = (argv) => readBrain(argv, WRITE_TIMEOUT_MS);
+
+// The argv of a terminal the mod starts (edit, unlock): the CLI, the store it works on, then `args`.
+// A tab's program never relies on the store the app's own environment happens to name.
+export const terminalArgv = (args, store) => [...BRAIN, "--store", store, ...args];
+
+// ---- hc: the only place the mod talks to herdr-core --------------------------------------------
+const hcResult = (r) => (r.code === 0 ? { ok: true, error: null }
+  : { ok: false, error: firstLine(r.stderr) || firstLine(r.stdout) || `hc exited ${r.code}` });
+
+// Types `text` into a terminal and presses enter, only while its status is exactly `ifStatus`:
+// if it changed between the read and the send, hc refuses and nothing is typed. Never forced.
+export async function sendToTerminal(terminal, ifStatus, text) {
+  try {
+    return hcResult(await hc(["send", "--if", ifStatus, terminal, text]));
+  } catch (e) {
+    return { ok: false, error: `cannot run hc: ${firstLine(e?.message ?? e)}` };
+  }
+}
+
+export async function labelTerminal(terminal, pair) {
+  try {
+    return hcResult(await hc(["label", terminal, pair]));
+  } catch (e) {
+    return { ok: false, error: `cannot run hc: ${firstLine(e?.message ?? e)}` };
+  }
 }
 
 // Opens a web link in the person's browser (the terminal-style link click is ours to handle).
