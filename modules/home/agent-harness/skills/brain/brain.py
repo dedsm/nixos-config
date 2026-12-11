@@ -8161,6 +8161,10 @@ _ITEM_BLANK = {
     # null while it has none; a task's is null), a meeting item's series as a
     # PageRef, and the item's actions (`_day_actions`).
     "stem": None, "series": None, "actions": [],
+    # v22 (within brain.day/1): a task's context, from the store (`_task_context`):
+    # its project page, the pages that mention it and its creation date; null on
+    # every other item.
+    "context": None,
 }
 # What the app icon's badge counts: Pick items that need the person today.
 BADGE_REASONS = ("overdue", "owed_alert", "meeting_today")
@@ -8660,6 +8664,8 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
     tag_map = _person_tags(pages)
     persons = {p.slug: p for p in pages if has_tag(p, PERSON_TAG)}
 
+    mentions = _task_mentions(pages) if read.tasks else []
+
     def task_item(t, owed=False):
         tags = [str(x) for x in (t.get("tags") or [])]
         people = sorted({s for tag in tags for s in tag_map.get(tag, ())})
@@ -8667,7 +8673,8 @@ def _state(cfg: Config, as_of, fetch: bool = False, *, stale_flag: int | None = 
         item = _item(type="task", id=f"dstask:{t.get('uuid')}", title=t.get("summary") or "",
                      status=t.get("status"), people=people, age_days=age,
                      task={"uuid": t.get("uuid"), "id": t.get("id"), "tags": tags,
-                           "project": t.get("project") or "", "priority": t.get("priority") or ""})
+                           "project": t.get("project") or "", "priority": t.get("priority") or ""},
+                     context=_task_context(t, mentions, index, ctx["sensitive"]))
         return item
 
     ctx["task_item"] = task_item
@@ -14549,6 +14556,68 @@ def _about_link(path: Path) -> str:
     """`[[stem]]` for a page, `[[path]]` when its stem is not unique."""
     stem = slug_of(path)
     return f"[[{stem if stem not in _dup_stems() else rel(path)[:-3]}]]"
+
+
+# A generated region (a meeting's Promises) lists tasks; it is not where one came from.
+_GENERATED_REGION = re.compile(r"<!-- BEGIN generated:.*?<!-- END generated -->", re.DOTALL)
+# A task named by its uuid, whole or its first eight hex digits (as the Promises region
+# writes it). A short id (`dstask:6`) is not read: dstask reuses those.
+_TASK_MENTION = re.compile(r"dstask:([0-9a-fA-F]{8}[0-9a-fA-F-]*)")
+
+
+def _task_mentions(pages: list) -> list:
+    """(page, uuid prefix, line or None) for every mention of a task by uuid in a
+    page's body (outside generated regions) or its `links` (line None), in page
+    order. Read once per command; `_task_context` matches tasks against it."""
+    out = []
+    for p in pages:
+        links = p.fields.get("links") or []
+        for link in (links if isinstance(links, list) else [links]):
+            out += [(p, m.group(1).lower(), None) for m in _TASK_MENTION.finditer(str(link))]
+        for ln in _GENERATED_REGION.sub("", p.body or "").split("\n"):
+            out += [(p, m.group(1).lower(), ln) for m in _TASK_MENTION.finditer(ln)]
+    return out
+
+
+def _mention_line(line: str | None) -> str | None:
+    """The words of the line that mentions a task: the list marker, checkbox and
+    the `dstask:` reference itself dropped, whitespace collapsed, at most 200
+    characters; None when nothing is left."""
+    if line is None:
+        return None
+    text = _TASK_MENTION.sub("", line)
+    text = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?", "", text)
+    text = re.sub(r"[(\[]\s*[)\]]", "", " ".join(text.split())).strip(" ,;:—-")
+    return (text[:199] + "…" if len(text) > 200 else text) or None
+
+
+def _task_context(t: dict, mentions: list, index: "_RefIndex", sensitive) -> dict:
+    """A task's context from the store, since dstask holds only a summary and tags:
+    `project`, the page its dstask `project:` names (a PageRef, null without one
+    single match); `sources`, each page that mentions the task (one entry per page:
+    its PageRef, its own date (a `date` field, else a dated file name's, as a
+    meeting's or an event note's) or null, and the first
+    mentioning line's words), dated ones newest first, then by path; `created`, the
+    task's creation date."""
+    uuid = str(t.get("uuid") or "").lower()
+    project = str(t.get("project") or "")
+    hit = index.resolve(project) if project else None
+    by_page = {}
+    for p, prefix, line in mentions:
+        if uuid and uuid.startswith(prefix):
+            r = rel(p.path)
+            if r not in by_page or (by_page[r][1] is None and line is not None):
+                by_page[r] = (p, line)
+    sources = []
+    for r, (p, line) in by_page.items():
+        date = str(p.fields.get("date") or "")
+        sources.append({"page": _page_ref_json(p, r in sensitive),
+                        "date": date if is_valid_date(date) else _meeting_date(p),
+                        "line": _mention_line(line)})
+    sources.sort(key=lambda s: s["page"]["path"])
+    sources.sort(key=lambda s: s["date"] or "", reverse=True)
+    return {"project": None if hit is None else _page_ref_json(hit, rel(hit.path) in sensitive),
+            "sources": sources, "created": _task_date(t.get("created"))}
 
 
 def _task_project_page(item: str) -> Path | None:

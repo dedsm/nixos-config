@@ -1,0 +1,352 @@
+v_flex :id[Str("brain-view")] :track_focus[Number(0.0)] :on_key_down(fn) :on_size_change(fn) .size_full .bg[Str("<color>")] .text_color[Str("<color>")]
+  h_flex .px[Number(12.0)] .py[Number(8.0)] .gap[Number(10.0)] .items_center .border_b_1 .border_color[Str("<color>")]
+    div .text_size[Number(15.0)] .font_semibold .flex_none
+      text "brain · Today"
+    div .flex_1 .min_w[Number(0.0)] .truncate .text_size[Number(12.0)] .text_color[Str("<color>")]
+      text "active 3/1 ⚠ · 1 overdue · 2 owed ⚠ · 1 due soon · 1 quiet · next: agree scope"
+    h_flex :id[Str("bv-capture")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "capture (c)"
+    h_flex :id[Str("bv-session")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "session (s)"
+    h_flex :id[Str("bv-refresh")] .h[Number(26.0)] .px[Number(10.0)] .items_center .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .flex_none .text_color[Str("<color>")] .text_size[Number(12.0)] .cursor_pointer :hover(.opacity[Number(0.85)]) :on_click(fn)
+      text "↻ refresh (r)"
+  div .flex_1 .min_h[Number(0.0)] .flex .flex_col
+    div .flex .flex_row .items_start .flex_1 .min_h[Number(0.0)]
+      v_flex .flex_1 .min_w[Number(0.0)] .h_full .min_h[Number(0.0)]
+        div .p[Number(8.0)]
+          Input #2 .h[Number(28.0)] .px[Number(8.0)] .rounded[Number(7.0)] .border_1 .border_color[Str("<color>")] .bg[Str("<color>")] .text_size[Number(12.0)]
+        v_flex .size_full .min_h[Number(0.0)]
+          div .px[Number(12.0)] .pt[Number(8.0)] .pb[Number(2.0)] .text_size[Number(12.0)] .text_color[Str("<color>")]
+            text "2026-12-09 · deep on o1, s1 (active 8d ago) · 1 other counted page quiet · 1 owed past 3d"
+          div .flex_1 .min_h[Number(0.0)] .relative
+            v_flex :id[Str("bv-list")] .absolute .inset_0 :overflow_y_scroll[] :track_scroll[Number(1.0)]
+              div :id[Str("r-0")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Pick"
+              div :id[Str("r-1")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start .bg[Str("<color>")]
+                  div .w[Number(84.0)] .flex_none .text_size[Number(10.5)] .pt[Number(2.0)] .text_color[Str("<color>")]
+                    text "owed alert"
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "port guarantees"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "owed alert"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "pat-doe · 8d old"
+              div :id[Str("r-2")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Overdue"
+              div :id[Str("r-3")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example overdue"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "overdue"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-1")]
+                        text "focus"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-2")]
+                        text "over limit"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "2026-12-05 · 4d late · quiet 8d of 21d"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")] .truncate
+                      text "→ agree scope"
+              div :id[Str("r-4")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Owed"
+              div :id[Str("r-5")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "port guarantees"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "owed alert"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "pat-doe · 8d old"
+              div :id[Str("r-6")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "follow up"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "1d old"
+              div :id[Str("r-7")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Due soon"
+              div :id[Str("r-8")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example due soon"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "in lead"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-1")]
+                        text "in window"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-2")]
+                        text "over limit"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "2026-12-11 · in 2d · quiet 8d of 21d"
+              div :id[Str("r-9")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "In flight"
+              div :id[Str("r-10")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example overdue"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "focus"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-1")]
+                        text "over limit"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "quiet 8d of 21d"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")] .truncate
+                      text "→ agree scope"
+              div :id[Str("r-11")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example quiet"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "over limit"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "quiet 69d of 21d"
+              div :id[Str("r-12")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example due soon"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "over limit"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "quiet 8d of 21d"
+              div :id[Str("r-13")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Quiet"
+              div :id[Str("r-14")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example quiet"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "over threshold"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-1")]
+                        text "over limit"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "quiet 69d of 21d"
+              div :id[Str("r-15")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example quarter goal"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "orphaned"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text ""
+              div :id[Str("r-16")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Waiting"
+              div :id[Str("r-17")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "estimate"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "pat-doe · 6d old"
+              div :id[Str("r-18")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Blocked"
+              div :id[Str("r-19")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example waiting-on-nothing"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "blocked"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "quiet 8d of 0d"
+              div :id[Str("r-20")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Horizon"
+              div :id[Str("r-21")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example year goal"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text "2027-06-30 · in 203d"
+              div :id[Str("r-22")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Unscheduled"
+              div :id[Str("r-23")] .rounded[Number(6.0)] .cursor_pointer :hover(.bg[Str("<color>")]) :on_click(fn) :on_mouse_down_right(fn)
+                h_flex .gap[Number(8.0)] .px[Number(8.0)] .py[Number(5.0)] .rounded[Number(6.0)] .items_start
+                  v_flex .flex_1 .min_w[Number(0.0)] .gap[Number(1.0)]
+                    h_flex .gap[Number(6.0)] .items_center
+                      div .text_size[Number(12.5)] .truncate
+                        text "Example unscheduled"
+                      div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("fl-0")]
+                        text "unscheduled"
+                    div .text_size[Number(11.0)] .text_color[Str("<color>")] .truncate
+                      text ""
+              div :id[Str("r-24")]
+                div .px[Number(8.0)] .pt[Number(10.0)] .pb[Number(2.0)] .text_size[Number(11.0)] .font_semibold .text_color[Str("<color>")]
+                  text "Tokens"
+              div :id[Str("r-25")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "overdue 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "1 overdue"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: re-date it or finish it: brain day"
+              div :id[Str("r-26")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "quiet 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "1 gone quiet"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: touch it or park it: brain set <page> status planned"
+              div :id[Str("r-27")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "goals 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "1 goal(s) orphaned"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: give the goal live work or re-plan it: brain review"
+              div :id[Str("r-28")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "owed 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "1 owed, oldest 8d"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: answer or renegotiate it: brain day"
+              div :id[Str("r-29")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "due soon 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "1 due soon"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: plan it: brain day"
+              div :id[Str("r-30")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "limit 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "active 3>1"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: park one: brain set <page> status planned"
+              div :id[Str("r-31")]
+                h_flex .gap[Number(10.0)] .px[Number(8.0)] .py[Number(4.0)] .items_start
+                  div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none
+                    text "dstask unmatched 1"
+                  v_flex .flex_1 .min_w[Number(0.0)]
+                    div .text_size[Number(12.0)]
+                      text "1 open task(s) carry no person tag: follow up"
+                    div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                      text "remedy: add the person's tag: dstask <id> modify +<tag>"
+      v_flex .h_full .min_h[Number(0.0)] .border_l_1 .border_color[Str("<color>")] .w[Number(600.0)]
+        v_flex .size_full .min_h[Number(0.0)]
+          div .flex_1 .min_h[Number(0.0)]
+            v_flex .size_full .min_h[Number(0.0)] .p[Number(16.0)] .gap[Number(8.0)]
+              div .text_size[Number(17.0)] .font_semibold
+                text "port guarantees"
+              h_flex .gap[Number(6.0)] .flex_wrap
+                div .px[Number(6.0)] .py[Number(1.0)] .rounded[Number(5.0)] .border_1 .border_color[Str("<color>")] .text_color[Str("<color>")] .text_size[Number(11.0)] .flex_none :id[Str("tf-0")]
+                  text "owed alert"
+              h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                  text "State"
+                div .flex_1 .min_w[Number(0.0)]
+                  div :id[Str("kv-0")]
+                    text "pending"
+              h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                  text "Created"
+                div .flex_1 .min_w[Number(0.0)]
+                  div :id[Str("kv-1")]
+                    text "2026-12-02"
+              h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                  text "Age"
+                div .flex_1 .min_w[Number(0.0)]
+                  div :id[Str("kv-2")]
+                    text "8d"
+              h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                  text "Tags"
+                div .flex_1 .min_w[Number(0.0)]
+                  div :id[Str("kv-3")]
+                    text "owed pat-doe"
+              h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                  text "Priority"
+                div .flex_1 .min_w[Number(0.0)]
+                  div :id[Str("kv-4")]
+                    text "P1"
+              h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                  text "Id"
+                div .flex_1 .min_w[Number(0.0)]
+                  div :id[Str("kv-5")]
+                    text "1 · u1"
+              v_flex .gap[Number(8.0)]
+                h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                  div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                    text "from"
+                  div .flex_1 .min_w[Number(0.0)]
+                    v_flex .gap[Number(6.0)]
+                      v_flex .gap[Number(1.0)]
+                        h_flex .gap[Number(6.0)] .items_center
+                          div :id[Str("ts-0")] .text_color[Str("<color>")] .cursor_pointer :hover(.opacity[Number(0.8)]) :on_click(fn)
+                            text "1:1 with Pat — 2026-12-02"
+                          div .text_size[Number(11.0)] .text_color[Str("<color>")]
+                            text "2026-12-02"
+                        div .text_size[Number(11.5)] .text_color[Str("<color>")]
+                          text "Pat asked for the options audit by Friday"
+                      v_flex .gap[Number(1.0)]
+                        h_flex .gap[Number(6.0)] .items_center
+                          div :id[Str("ts-1")] .text_color[Str("<color>")] .cursor_pointer :hover(.opacity[Number(0.8)]) :on_click(fn)
+                            text "Project X"
+                h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                  div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                    text "part of"
+                  div .flex_1 .min_w[Number(0.0)]
+                    div :id[Str("tproj")] .text_color[Str("<color>")] .cursor_pointer :hover(.opacity[Number(0.8)]) :on_click(fn)
+                      text "Project X"
+                h_flex .gap[Number(8.0)] .items_start .text_size[Number(12.0)]
+                  div .w[Number(82.0)] .flex_none .text_color[Str("<color>")]
+                    text "with"
+                  div .flex_1 .min_w[Number(0.0)]
+                    div .flex .flex_row .flex_wrap .gap[Number(8.0)]
+                      div :id[Str("tp-0")] .text_color[Str("<color>")] .cursor_pointer :hover(.opacity[Number(0.8)]) :on_click(fn)
+                        text "pat-doe"
+              div .h[Number(1.0)] .bg[Str("<color>")]
+  h_flex .px[Number(12.0)] .py[Number(4.0)] .gap[Number(12.0)] .border_t_1 .border_color[Str("<color>")] .text_size[Number(11.0)] .text_color[Str("<color>")]
+    div .flex_none
+      text "j/k move · enter open · a actions · c capture · e edit · s session · / filter · ? keys"
+    div .flex_1 .min_w[Number(0.0)] .truncate .text_color[Str("<color>")]
+      text "loaded 09:00:00"

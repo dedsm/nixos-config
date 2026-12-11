@@ -235,8 +235,24 @@ def view_cases() -> dict:
     people["filter"] = {"kind": None, "tag": "person", "under": None}
     inbox = golden("inbox")
     inbox["entries"][-1]["committed"] = True
+    # a task selected (the Pick's first task, alone), with the context brain gives it
+    day_task = copy.deepcopy(golden("day"))
+    first_task = next(e for e in day_task["pick"] if e["item"]["type"] == "task")
+    first_task["item"]["context"] = {
+        "project": {"path": "projects/project-x.md", "stem": "project-x", "title": "Project X",
+                    "sensitive": False},
+        "sources": [{"page": {"path": "resources/n-0000a1/2026-12-02-n-0000a1.md",
+                              "stem": "2026-12-02-n-0000a1", "title": "1:1 with Pat — 2026-12-02",
+                              "sensitive": True},
+                     "date": "2026-12-02", "line": "Pat asked for the options audit by Friday"},
+                    {"page": {"path": "projects/project-x.md", "stem": "project-x",
+                              "title": "Project X", "sensitive": False},
+                     "date": None, "line": None}],
+        "created": "2026-12-02"}
+    day_task["pick"] = [first_task]
     cases = {
         "today": ("view", view_fixture(ui, "today", golden("day"), {"page": page})),
+        "today-task": ("view", view_fixture(ui, "today", day_task, at=1)),
         "today-minimal": ("view", view_fixture(ui_min, "today", golden("day-minimal"), {"page": page_min})),
         "meetings": ("view", view_fixture(ui, "meetings", golden("series"),
                                           {"prep": golden("prep"), "list": golden("meetings")})),

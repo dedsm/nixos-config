@@ -764,6 +764,54 @@ class ItemsV21(WorkloadCase):
                             if t != "meeting" for i in items))
         self.assertTrue(all(isinstance(i["actions"], list) for i in self.items(doc)))
 
+    def test_a_task_carries_its_project_page_its_sources_and_its_creation_date(self):
+        self.config(OWED)
+        self.series()
+        uuid = "4f2a9c1e-0000-4000-8000-000000000001"
+        self.meeting("n-0000a1", "2026-12-02")
+        mtg = self.store / "resources/n-0000a1/2026-12-02-n-0000a1.md"
+        mtg.write_text(mtg.read_text(encoding="utf-8")
+                       + f"- [ ] Pat asked for the options audit by Friday (dstask:{uuid[:8]})\n",
+                       encoding="utf-8")
+        self.put("projects/platform-direction.md", fm("Platform direction")
+                 + f"\nThe audit feeds the decision: dstask:{uuid}\n")
+        self.put("projects/other.md", fm("Other", extra=f'links:\n  - "dstask:{uuid}"\n'))
+        self.put("projects/unrelated.md", fm("Unrelated") + "\n- dstask:6 and dstask:ffffffff\n")
+        self.tasks([task(uuid, ["owed", "pat-doe"], project="platform-direction",
+                         created="2026-12-02T10:00:00+01:00"),
+                    task("u2", ["owed"], project="no-such-page", n=2),
+                    task("u3", ["owed"], n=3)])
+        tasks = {i["id"]: i for i in self.items(self.day_json()) if i["type"] == "task"}
+        ctx = tasks[f"dstask:{uuid}"]["context"]
+        self.assertEqual(ctx["project"]["path"], "projects/platform-direction.md")
+        self.assertEqual(ctx["created"], "2026-12-02")
+        self.assertEqual([(s["page"]["path"], s["date"], s["line"]) for s in ctx["sources"]], [
+            ("resources/n-0000a1/2026-12-02-n-0000a1.md", "2026-12-02",
+             "Pat asked for the options audit by Friday"),
+            ("projects/other.md", None, None),
+            ("projects/platform-direction.md", None, "The audit feeds the decision")])
+        self.assertTrue(ctx["sources"][0]["page"]["sensitive"])
+        self.assertEqual(tasks["dstask:u2"]["context"],
+                         {"project": None, "sources": [], "created": "2026-12-04"})
+        self.assertIsNone(tasks["dstask:u3"]["context"]["project"])
+        self.assertTrue(all(i["context"] is None for i in self.items(self.day_json())
+                            if i["type"] != "task"))
+
+    def test_a_meetings_generated_promises_are_not_a_source(self):
+        self.config(OWED)
+        self.series()
+        uuid = "4f2a9c1e-0000-4000-8000-000000000001"
+        self.meeting("n-0000a1", "2026-12-02")
+        mtg = self.store / "resources/n-0000a1/2026-12-02-n-0000a1.md"
+        mtg.write_text(mtg.read_text(encoding="utf-8")
+                       + "\n## Promises\n<!-- BEGIN generated: brain meet -->\n"
+                       f"- owe: a task — dstask:{uuid[:8]}\n<!-- END generated -->\n",
+                       encoding="utf-8")
+        self.tasks([task(uuid, ["owed", "pat-doe"])])
+        items = [i for i in self.items(self.day_json()) if i["type"] == "task"]  # pick and owed
+        self.assertTrue(items)
+        self.assertTrue(all(i["context"]["sources"] == [] for i in items))
+
     def test_a_meeting_item_without_its_page_has_no_stem(self):
         self.series()
         self.meeting("n-0000a1", "2026-12-02")             # next (12-09) has no page yet

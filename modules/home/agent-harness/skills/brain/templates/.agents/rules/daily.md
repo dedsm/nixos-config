@@ -31,8 +31,10 @@ the long briefing; reach for it for "the state of things", `day` for "what next"
 - **dstask** is read with `show-open --` (an active context cannot hide tasks). Its state is
   `ok`, `unavailable` (with the reason: a failure or a timeout is never "no tasks"), `absent`,
   `off` (`local.toml`) or `skipped`. Tasks with the `tasks.owed_tag` are **owed**, with the
-  `tasks.waiting_tag` **waiting**; a task's people are the person pages whose tag it carries.
-  What to write in a task: `meetings-and-reviews.md`.
+  `tasks.waiting_tag` **waiting**; a task's people are the person pages whose tag it carries,
+  and its `context` is what the store says of it: the pages that name it (`dstask:<uuid>`), its
+  project page (its dstask `project:` as a stem) and its creation date. What to write in a task,
+  and where: `meetings-and-reviews.md`.
 
 ## Tokens and the Workload line
 

@@ -65,6 +65,14 @@ stem). **Write what, never a judgment**: dstask is not encrypted and not part of
 a summary holds the action ("send the draft"), never an opinion of a person, and never a page
 name. An owed task alerts when it is older than its threshold (`owed_alert_days`).
 
+**The store says where a task came from**, since dstask cannot. When you add one, write a line
+on the page where it arose (the meeting's notes, the project page) that says what was asked and
+names the task by uuid: `- Pat asked for the options audit by Friday (dstask:<uuid>)` (`dstask
+show-open --` lists the uuid; the first eight hex digits do). Set the task's `project:` to the
+stem of the page it belongs to. `brain day` shows both on the task (its `context`): the pages
+that mention it, with their dates and that line, and its project page. A meeting's generated
+Promises list does not count as a mention.
+
 ## Evidence and reviews
 
 - **`brain evidence [<person>] "<what happened, and its impact>" [--page REF] [--from PERSON]

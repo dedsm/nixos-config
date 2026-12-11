@@ -227,7 +227,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     },
     {
@@ -268,7 +269,12 @@
         ],
         "stem": null,
         "series": null,
-        "actions": []
+        "actions": [],
+        "context": {
+          "project": null,
+          "sources": [],
+          "created": "2026-12-01"
+        }
       }
     },
     {
@@ -409,7 +415,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     },
     {
@@ -445,7 +452,12 @@
         "flags": [],
         "stem": null,
         "series": null,
-        "actions": []
+        "actions": [],
+        "context": {
+          "project": null,
+          "sources": [],
+          "created": "2026-12-08"
+        }
       }
     },
     {
@@ -585,7 +597,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     }
   ],
@@ -726,7 +739,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     ],
     "owed": [
@@ -765,7 +779,12 @@
         ],
         "stem": null,
         "series": null,
-        "actions": []
+        "actions": [],
+        "context": {
+          "project": null,
+          "sources": [],
+          "created": "2026-12-01"
+        }
       },
       {
         "type": "task",
@@ -797,7 +816,12 @@
         "flags": [],
         "stem": null,
         "series": null,
-        "actions": []
+        "actions": [],
+        "context": {
+          "project": null,
+          "sources": [],
+          "created": "2026-12-08"
+        }
       }
     ],
     "due_soon": [
@@ -936,7 +960,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     ],
     "meetings": [],
@@ -1076,7 +1101,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       },
       {
         "type": "page",
@@ -1211,7 +1237,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       },
       {
         "type": "page",
@@ -1346,7 +1373,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     ],
     "quiet": [
@@ -1484,7 +1512,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       },
       {
         "type": "page",
@@ -1619,7 +1648,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     ],
     "waiting": [
@@ -1656,7 +1686,12 @@
         "flags": [],
         "stem": null,
         "series": null,
-        "actions": []
+        "actions": [],
+        "context": {
+          "project": null,
+          "sources": [],
+          "created": "2026-12-03"
+        }
       }
     ],
     "blocked": [
@@ -1793,7 +1828,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     ],
     "horizon": [
@@ -1931,7 +1967,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     ],
     "unscheduled": [
@@ -2068,7 +2105,8 @@
             "undoable": false,
             "primary": false
           }
-        ]
+        ],
+        "context": null
       }
     ]
   },

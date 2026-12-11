@@ -492,7 +492,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -772,6 +773,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -822,7 +916,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -1102,6 +1197,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -1134,7 +1322,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -1414,6 +1603,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -1446,7 +1728,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -1726,6 +2009,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -1758,7 +2134,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -2038,6 +2415,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -2070,7 +2540,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -2350,6 +2821,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -2382,7 +2946,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -2662,6 +3227,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -2694,7 +3352,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -2974,6 +3633,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -3006,7 +3758,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -3286,6 +4039,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -3318,7 +4164,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -3598,6 +4445,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -3630,7 +4570,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -3910,6 +4851,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -3942,7 +4976,8 @@
               "flags",
               "stem",
               "series",
-              "actions"
+              "actions",
+              "context"
             ],
             "properties": {
               "type": {
@@ -4222,6 +5257,99 @@
                     "primary": {
                       "type": "boolean"
                     }
+                  }
+                }
+              },
+              "context": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "project",
+                  "sources",
+                  "created"
+                ],
+                "properties": {
+                  "project": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "path",
+                      "stem",
+                      "title",
+                      "sensitive"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "stem": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "date",
+                        "line"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "required": [
+                            "path",
+                            "stem",
+                            "title",
+                            "sensitive"
+                          ],
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "stem": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "sensitive": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "line": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "created": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }

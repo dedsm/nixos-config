@@ -5,7 +5,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { drawFacts, pageSpec, factRow } from "./page.js";
-import { plain, rel, words } from "./ui.js";
+import { nameOf, plain, rel, words } from "./ui.js";
 
 function meta(i) {
   const bits = [];
@@ -67,16 +67,30 @@ export const top = (doc, u) => div().px(12).pt(8).pb(2).text_size(12).text_color
 export const headline = (doc) => doc.summary.line;
 
 function drawTask(host, u, _docs, spec) {
+  const t = u.t;
   const i = spec.local;
   const tk = i.task ?? {};
-  const pairs = [["state", i.status ?? "—"], ["age", i.age_days == null ? "—" : `${i.age_days}d`],
-    ["id", `${tk.id ?? "?"} · ${tk.uuid ?? i.id}`], ["tags", (tk.tags ?? []).join(" ") || "—"]];
-  if (tk.project) pairs.push(["dstask project", tk.project]);
+  // brain's context (brain.day/1 `context`): the pages that mention the task, its project page and
+  // when it was created; dstask itself holds only the summary and tags.
+  const cx = i.context ?? { project: null, sources: [], created: null };
+  const pairs = [["state", i.status ?? "—"], ["created", cx.created ?? "—"],
+    ["age", i.age_days == null ? "—" : `${i.age_days}d`], ["tags", (tk.tags ?? []).join(" ") || "—"]];
+  if (tk.project && !cx.project) pairs.push(["dstask project", tk.project]);
   if (tk.priority) pairs.push(["priority", tk.priority]);
-  return drawFacts(host, u, i.title, i.flags.map((f, n) => u.pill(plain(f), u.tone(f)).id(`tf-${n}`)), pairs,
-    i.people.length > 0
-      ? factRow(u, "with", div().flex().flex_row().flex_wrap().gap(8).children(i.people.map((p, n) => u.link(`tp-${n}`, p, p))))
-      : null);
+  pairs.push(["id", `${tk.id ?? "?"} · ${tk.uuid ?? i.id}`]);
+  const extra = v_flex().gap(8)
+    .when(cx.sources.length > 0, (el) => el.child(factRow(u, "from", v_flex().gap(6)
+      .children(cx.sources.map((s, n) => v_flex().gap(1)
+        .child(h_flex().gap(6).items_center()
+          .child(u.link(`ts-${n}`, nameOf(s.page), s.page.stem))
+          .when(Boolean(s.date), (el2) => el2.child(div().text_size(11).text_color(t.dim).child(s.date ?? ""))))
+        .when(Boolean(s.line), (el2) => el2.child(div().text_size(11.5).text_color(t.muted).child(s.line ?? ""))))))))
+    .when(cx.sources.length === 0, (el) => el.child(factRow(u, "from",
+      div().text_size(11.5).text_color(t.dim).child("no page mentions this task yet"))))
+    .when(Boolean(cx.project), (el) => el.child(factRow(u, "part of", u.link("tproj", nameOf(cx.project ?? {}), cx.project?.stem))))
+    .when(i.people.length > 0, (el) => el.child(factRow(u, "with",
+      div().flex().flex_row().flex_wrap().gap(8).children(i.people.map((p, n) => u.link(`tp-${n}`, p, p))))));
+  return drawFacts(host, u, i.title, i.flags.map((f, n) => u.pill(plain(f), u.tone(f)).id(`tf-${n}`)), pairs, extra);
 }
 
 export function open(r) {

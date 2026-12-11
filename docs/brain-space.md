@@ -44,7 +44,7 @@ Every document is JSON with `schema: "brain.<name>/<major>"`, a JSON Schema in `
 | `brain.modules/1` | `brain module --list --json` | the store's modules and whether each validates |
 | `brain.module/1` | `brain module <name> [--month YYYY-MM] --json` | one module's items, selected, sorted and worded (calendar, list, table, board) |
 
-`brain.day/1` items carry, for the space, `stem` (the page to open; a meeting item's meeting page, `null` until it exists; `null` for a task), `series` (a meeting item's series) and `actions`; `summary.badge` is the app icon's count (Pick items that need you today: overdue, owed past the alert, a meeting today; `null` at 0 and when locked).
+`brain.day/1` items carry, for the space, `stem` (the page to open; a meeting item's meeting page, `null` until it exists; `null` for a task), `series` (a meeting item's series), `actions` and, since v22, a task's `context` (the pages that name it, each with its date and the line that names it, its project page and its creation date, which Today draws when the task is selected); `summary.badge` is the app icon's count (Pick items that need you today: overdue, owed past the alert, a meeting today; `null` at 0 and when locked).
 
 A **StoreHead** (`store` in the v21 contracts) is `{path, version, cli_version, state, interrupted, remedy}`: `path` is the resolved absolute store; `state` is `unlocked`, `locked`, `plain` or `off` (no store; remedy "no brain store at <path>: `brain init` or `brain clone <url>`"). A folder that is not a git repository yet counts as `unlocked`, as `brain day` reads it.
 
