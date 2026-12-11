@@ -268,9 +268,11 @@ class SyncMigrations(StoreCase):
         head, n = self.head(), self.count()
         r = self.b("sync")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("brain: mechanical commit failed (pre-commit gate?):", r.stderr)
+        self.assertIn("brain: mechanical commit failed (pre-commit gate?), and the store is as it "
+                      "was", r.stderr)
         self.assertIn("projects/bad.md", r.stderr)
         self.assertEqual((self.head(), self.count()), (head, n))
+        self.assertEqual(self.git("status", "--porcelain").stdout, "")   # nothing left staged
         self.assertNotIn("stamped", r.stdout)
 
     def test_an_unstamped_store_is_refreshed_but_not_stamped(self):
@@ -373,6 +375,29 @@ class V22Bump(StoreCase):
         self.assertTrue((self.store / "raw" / "inbox.md").is_file())
         self.assertFalse((self.store / "raw" / "inbox").exists())
         self.assertIn("stamped v22", r.stdout)
+
+    def test_a_refused_sync_puts_the_store_back_and_a_second_one_runs_after_the_fix(self):
+        self.v21_store()
+        broken = self.store / "projects" / "broken.md"
+        broken.write_text("---\ntitle: Broken\nkind: project\nstatus: active\n---\nbody\n",
+                          encoding="utf-8")       # no created/updated: the gate refuses it
+        self.sb.git(self.store, "add", "projects/broken.md", extra=self.env)
+        self.sb.git(self.store, "commit", "-q", "--no-verify", "-m", "projects: 1 file",
+                    extra=self.env)
+        head = self.sb.git(self.store, "rev-parse", "HEAD", extra=self.env).stdout
+        r = self.sb.brain("sync", extra=self.env)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("the store is as it was", r.stderr)
+        self.assertEqual(self.status(), "")
+        self.assertTrue((self.store / "raw" / "inbox.md").is_file())
+        self.assertFalse((self.store / "raw" / "inbox").exists())
+        self.assertEqual(self.sb.git(self.store, "rev-parse", "HEAD", extra=self.env).stdout, head)
+        broken.write_text("---\ntitle: Broken\nkind: project\nstatus: active\ncreated: "
+                          "2026-12-01\nupdated: 2026-12-01\n---\nbody\n", encoding="utf-8")
+        self.ok("commit", "projects/broken.md")
+        r = self.ok("sync")
+        self.assertIn("stamped v22", r.stdout)
+        self.assertFalse((self.store / "raw" / "inbox.md").exists())
 
     def test_init_creates_no_modules_folder_either(self):
         self.assertFalse((self.store / "modules").exists())

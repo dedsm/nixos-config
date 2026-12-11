@@ -13943,8 +13943,9 @@ def cmd_sync(args) -> int:
         _stage_paths(["log.md"])
         r = git("commit", "-m", mechanical(msg_refresh(sv, TEMPLATE_VERSION)))
         if r.returncode != 0:
-            die("mechanical commit failed (pre-commit gate?):\n"
-                + (r.stderr or r.stdout).strip())
+            _sync_put_back(git)
+            die("mechanical commit failed (pre-commit gate?), and the store is as it was; fix "
+                "what it names, then run `brain sync` again:\n" + (r.stderr or r.stdout).strip())
         print(f"committed mechanical refresh: {len(plan)} template action(s), "
               f"{len(changed)} file(s), {len(ignored)} untracked")
     else:
@@ -13961,6 +13962,28 @@ def cmd_sync(args) -> int:
     # reads a current cache. Its failure is the `clock` token's to report.
     _warm()
     return code
+
+
+def _sync_put_back(git) -> None:
+    """Undo a refused mechanical phase: every staged path back to HEAD, and a
+    file sync added (not in HEAD) removed. The phase starts from a clean index
+    (the dirty check), so what is staged is sync's own work and nobody else's;
+    left in place it would make the next sync refuse as "uncommitted changes"."""
+    staged = _nul_names(git("diff", "--cached", "--name-only", "-z").stdout)
+    in_head = set(_nul_names(git("ls-tree", "-r", "-z", "--name-only", "HEAD", "--",
+                                 *staged).stdout)) if staged else set()
+    for relp in staged:
+        if relp in in_head:
+            git("checkout", "HEAD", "--", relp)
+        else:
+            git("rm", "--cached", "-q", "-f", "--", relp)
+            dst = brain_dir() / relp
+            dst.unlink(missing_ok=True)
+            # and the folders it made for it (raw/inbox/), once empty
+            for parent in dst.parents:
+                if parent == brain_dir() or any(parent.iterdir()):
+                    break
+                parent.rmdir()
 
 
 def _sync_stamp(sv: int | None, pending: dict | None, git) -> int:
