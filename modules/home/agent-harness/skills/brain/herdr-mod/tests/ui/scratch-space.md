@@ -25,6 +25,9 @@ moved. V1(b), V1(c), V2(a)'s task delivery and V2(b) are checks of the actions p
   ("t21 is silent, not idle", nothing typed) and also refuses a `blocked` agent. So the hand-off rule
   (send only with `--if idle`, to a terminal whose agent is the configured agent; a terminal whose
   agent is a shell gets a new session) holds. (Used by the actions package, not by this one.)
+  Since changed: a hand-off is now sent with a plain `hc send` whatever the session is doing (a busy
+  agent queues it; hc still refuses a `blocked` one), and only a terminal whose agent is a shell gets a
+  new session (`docs/brain-space.md`, "The session tab").
 
 ## Steps (a scratch store from `seed --profile minimal`)
 
@@ -82,11 +85,10 @@ too, then remove them). Nothing here is run by a test, and none of it may touch 
     starts `blocked`: a hand-off then types nothing and says the session waits.
 15. `/exit` in the session, then a hand-off: nothing is typed into the shell; the label comes off and a
     new session starts with the hand-off as its task.
-16. V2(b): let the session finish a turn while you look at another tab (the app's `done`), then send a
-    hand-off: nothing is typed and the footer says the session finished a turn you have not seen. Press
-    `s` (the session tab is shown, which marks it seen), come back and send again: it is typed only if
-    `hc ls --json` now reports the terminal `idle`. Send one while the session is `working`: nothing is
-    typed and the footer says it is busy.
+16. V2(b): send a hand-off while the session is `working`, and again after it finished a turn you did
+    not look at (`done`): both are typed, the first queued by Claude Code, and a toast says "Hand-off".
+    Leave a permission dialog open (the session `blocked`) and send one: hc refuses, nothing is typed,
+    and a "Not done" toast says why.
 17. **Edit** (`e`, nvim, save): the view refreshes, the commit is generated, **the edit tab closes and no
     idle shell tab is left**. This is V1(b): if `program.shell` is not true again after the editor
     exits, the tab stays; the `hc run --rm` form (V1(c)) is the alternative.

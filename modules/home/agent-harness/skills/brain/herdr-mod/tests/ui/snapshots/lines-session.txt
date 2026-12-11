@@ -2,19 +2,19 @@ v_flex .size_full
   div :id[Str("ln-0")]
     text "none: create the session with the hand-off as its task"
   div :id[Str("ln-1")]
-    text "idle agent: send to t1 only while it is idle"
+    text "idle agent: send to t1"
   div :id[Str("ln-2")]
-    text "working agent: refuse: The session is busy with a turn — wait for it, or open it (s)"
+    text "working agent: send to t1"
   div :id[Str("ln-3")]
-    text "finished a turn, not yet looked at: refuse: The session finished a turn you have not seen — open it (s), then send again"
+    text "finished a turn, not yet looked at: send to t1"
   div :id[Str("ln-4")]
-    text "agent waits for the person: refuse: The session is waiting for you — open it (s)"
+    text "agent waits for the person: send to t1"
   div :id[Str("ln-5")]
-    text "status unknown: refuse: the session's status is silent: open it (s)"
+    text "status unknown: send to t1"
   div :id[Str("ln-6")]
     text "agent exited: create a new session (t1 is a shell now: its label comes off)"
   div :id[Str("ln-7")]
-    text "newest wins: refuse: The session is busy with a turn — wait for it, or open it (s)"
+    text "newest wins: send to t2"
   div :id[Str("ln-8")]
     text "another store's session in this space: refuse: the session tab works in /other, this space shows /s"
   div :id[Str("ln-9")]

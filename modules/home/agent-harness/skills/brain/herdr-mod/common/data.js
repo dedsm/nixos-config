@@ -70,11 +70,11 @@ export const terminalArgv = (args, store) => [...BRAIN, "--store", store, ...arg
 const hcResult = (r) => (r.code === 0 ? { ok: true, error: null }
   : { ok: false, error: firstLine(r.stderr) || firstLine(r.stdout) || `hc exited ${r.code}` });
 
-// Types `text` into a terminal and presses enter, only while its status is exactly `ifStatus`:
-// if it changed between the read and the send, hc refuses and nothing is typed. Never forced.
-export async function sendToTerminal(terminal, ifStatus, text) {
+// Types `text` into a terminal and presses enter, whatever the program is doing (a busy agent queues
+// it). Never forced: hc refuses a program blocked on a dialog, and says so.
+export async function sendToTerminal(terminal, text) {
   try {
-    return hcResult(await hc(["send", "--if", ifStatus, terminal, text]));
+    return hcResult(await hc(["send", terminal, text]));
   } catch (e) {
     return { ok: false, error: `cannot run hc: ${firstLine(e?.message ?? e)}` };
   }

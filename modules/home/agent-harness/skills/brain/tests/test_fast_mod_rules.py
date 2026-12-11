@@ -11,8 +11,8 @@ enforces that, the way test_fast_suite_rules.py enforces the suite's rules:
   renderer (the registry names kinds, it is not a tab list);
 - no `localStorage`, `readTextFile`, `writeTextFile`, `fs`, `require`, dynamic
   `import()`, and no import that leaves the mod folder;
-- `exec` and `hc` are imported only by `data.js`, and `--force` appears nowhere; every `hc` call
-  there that types (`send`) names `--if`, so a status that changed since the read makes hc refuse;
+- `exec` and `hc` are imported only by `data.js`, and `--force` appears nowhere (a hand-off is typed
+  whatever the session is doing, but never into a dialog);
 - `notify()` is called only by `notices.js`, whose texts take a stem or a commit message, never a title;
 - the capture preview is built only from the forms brain sent: no source holds a line template;
 - an action's key (`done`, `tick`, `drop`, a hand-off's template key …) is never a literal outside the
@@ -61,8 +61,6 @@ ALLOW = {
                              "the name of a page tag; here it only names a command to run",
     ("capture.js", "verbs"): "the CLI verb `inbox` (brain's read of the inbox) is also the name of a "
                              "view; here it only names a command to run",
-    ("session.js", "agent_status"): "herdr's own agent states (idle, working, done, blocked) decide whether a "
-                                    "hand-off may be typed: they are not a store's statuses",
     ("state.js", "clock"): "a wall-clock stamp for the entries of shared() that expire: when a copy "
                            "started making the session, when a capture was made; not a store date",
     ("flow.js", "input_types"): "the two input types of an action that pick from a page list "
@@ -409,19 +407,6 @@ class ModSource(unittest.TestCase):
         self.assertEqual(have, set(MODS))
 
 
-def sends_without_if(src: str) -> list:
-    """Every `hc([... "send" ...])` call of a source that does not name `--if` (a typed hand-off must
-    refuse when the status changed since it was read)."""
-    code, _strings, _comments = lex(src)
-    bad = []
-    for m in re.finditer(r"\bhc\s*\(\s*\[", code):
-        end = src.index("]", m.end())
-        args = src[m.end():end]
-        if '"send"' in args and '"--if"' not in args:
-            bad.append(line_of(src, m.start()))
-    return bad
-
-
 def string_literals(src: str) -> list:
     return [text for _off, _ln, text in lex(src)[1]]
 
@@ -432,14 +417,11 @@ class ActionRules(unittest.TestCase):
     def sources(self):
         return {p.name: p.read_text(encoding="utf-8") for p in mod_sources()}
 
-    def test_the_send_check_finds_what_it_claims(self):
-        self.assertTrue(sends_without_if('hc(["send", t, text])'))
-        self.assertEqual(sends_without_if('hc(["send", "--if", s, t, text])'), [])
-        self.assertEqual(sends_without_if('hc(["label", t, pair])'), [])
-
-    def test_hc_send_is_always_called_with_if(self):
-        found = {name: sends_without_if(src) for name, src in self.sources().items()}
-        self.assertEqual({k: v for k, v in found.items() if v}, {})
+    def test_hc_send_is_never_forced(self):
+        """A hand-off is typed whatever the session is doing (a busy agent queues it), but never with
+        --force: hc refuses a program blocked on a dialog, and a hand-off must not answer one."""
+        for name, src in self.sources().items():
+            self.assertNotIn("--force", src, name)
         self.assertIn('"send"', self.sources()["data.js"], "the one place that types is data.js")
 
     def test_notify_is_called_only_by_notices_and_never_reads_a_title(self):

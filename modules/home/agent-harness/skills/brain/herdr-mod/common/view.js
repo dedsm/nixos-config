@@ -18,6 +18,7 @@ import { flowDialog, flowMenu, Flow } from "./flow.js";
 import { flowUi, handoffsOf, itemActions, mnemonicHint, targetOf } from "./actions.js";
 import { fillHandoff } from "./handoffs.js";
 import { closeWatched, handOff, openEdit, openSession, openUnlock } from "./session.js";
+import * as notices from "./notices.js";
 
 // A view with no timer of its own still re-reads this often, so a day that turned over shows (the
 // next document's `date` differs from the last one's, design §2.5).
@@ -481,6 +482,7 @@ export class BrainView extends View {
     cx.spawn(async (cx) => {
       const r = await handOff(this.ui, f.text, shift === true, cx);
       this.say(r.message, cx);
+      (r.ok ? notices.sent : notices.problem)(r.message);
     });
   }
 

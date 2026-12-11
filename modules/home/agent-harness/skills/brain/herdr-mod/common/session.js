@@ -1,8 +1,9 @@
 // The session tab, and the other terminals the mod starts (design v21 §2.6, §3.5, §3.7).
 //
 // The session is the store's agent terminal: found by its label `brain.store=<path>`, made on first
-// need with `tab.new {argv, task}`, never typed into unless it is an agent whose status allows it
-// (`hc send --if idle`, never forced). Judgment is the session's; this file only moves text.
+// need with `tab.new {argv, task}`, and a hand-off is typed into it whatever it is doing (`hc send`,
+// never forced: a busy agent queues the message, and when to send is the person's call; hc itself
+// refuses a program blocked on a dialog). Judgment is the session's; this file only moves text.
 // The decisions are pure functions over what herdr reports, so they are snapshot-tested
 // (tests/ui, "session" and "close").
 import { closeOverlay, focused, openOverlay, terminals, panes, spaces } from "herdr";
@@ -18,20 +19,6 @@ const POLL_MS = 1500;
 // shell this long after it was listed is taken for one whose program ended before the first look.
 const FAST_POLL_MS = 200;
 const GRACE_MS = 8000;
-
-// scan-allow-begin:agent_status
-// herdr's status of an agent. A hand-off is typed into one that is exactly at its prompt (`idle`), with
-// `hc send --if idle` so a status that changed since the read makes hc refuse. Everything else types
-// nothing and says why: `working` (typing into a turn that is running would interleave with it),
-// `done` (a turn finished while the person was elsewhere: hc takes only idle or working, and the
-// session is not at rest until its tab has been looked at: `s` shows it, which herdr counts as seen),
-// `blocked` (a dialog waits for the person) and anything else. These are herdr's agent states, not a
-// store's.
-const SEND_WHEN = "idle";
-const BUSY = "working";
-const FINISHED = "done";
-const WAITING = "blocked";
-// scan-allow-end:agent_status
 
 const labelKey = (label) => String(label ?? "").split("=")[0];
 const labelValue = (label) => String(label ?? "").split("=").slice(1).join("=");
@@ -63,7 +50,7 @@ export function labelledTerminals(label) {
 //   {do: "create"}                       no session: make one with the hand-off as its task
 //   {do: "create", dropLabel: <t>}       the labelled terminal's agent exited (it is a shell now):
 //                                        take its label off and make a new session
-//   {do: "send", terminal, ifStatus, tab}  type it, only while it still is idle
+//   {do: "send", terminal, tab}        type it, whatever the session is doing
 //   {do: "refuse", message}              type nothing
 export function sessionPlan(store, terms) {
   const mine = [];
@@ -77,18 +64,13 @@ export function sessionPlan(store, terms) {
   // several terminals for one store (rare: a copy made by hand): the last in the layout wins
   const t = mine[mine.length - 1];
   if (!t.agent) return { do: "create", dropLabel: t.address };
-  // scan-allow-begin:agent_status
-  if (t.status === WAITING) return { do: "refuse", message: "The session is waiting for you — open it (s)" };
-  if (t.status === BUSY) return { do: "refuse", message: "The session is busy with a turn — wait for it, or open it (s)" };
-  if (t.status === FINISHED) return { do: "refuse", message: "The session finished a turn you have not seen — open it (s), then send again" };
-  if (t.status !== SEND_WHEN) return { do: "refuse", message: `the session's status is ${t.status ?? "unknown"}: open it (s)` };
-  // scan-allow-end:agent_status
-  return { do: "send", terminal: t.address, ifStatus: SEND_WHEN, tab: t.tab };
+  // sent whatever the session is doing: a busy agent queues it, and when to send is the person's call
+  return { do: "send", terminal: t.address, tab: t.tab };
 }
 
 export function planText(plan) {
   if (plan.do === "create") return plan.dropLabel ? `create a new session (${plan.dropLabel} is a shell now: its label comes off)` : "create the session with the hand-off as its task";
-  if (plan.do === "send") return `send to ${plan.terminal} only while it is ${plan.ifStatus}`;
+  if (plan.do === "send") return `send to ${plan.terminal}`;
   return `refuse: ${plan.message}`;
 }
 
@@ -133,7 +115,7 @@ export async function handOff(ui, text, show, cx) {
     if (plan.dropLabel) await labelTerminal(plan.dropLabel, `${labelKey(label)}=`);
     return startSession(ui, text, show, cx);
   }
-  const r = await sendToTerminal(plan.terminal, plan.ifStatus, text);
+  const r = await sendToTerminal(plan.terminal, text);
   if (!r.ok) return { ok: false, message: `nothing was typed: ${r.error}` };
   if (show && plan.tab) selectTab(plan.tab);
   return { ok: true, message: `sent to the session (${plan.terminal})` };
