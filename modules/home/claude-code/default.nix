@@ -117,6 +117,9 @@ let
       command = "~/.local/bin/claude-statusline.sh";
     };
     alwaysThinkingEnabled = true;
+    # No auto memory: sessions neither load nor write
+    # ~/.claude/projects/<project>/memory/. See docs/claude-code.md § Auto memory.
+    autoMemoryEnabled = false;
     attribution = {
       commit = "";
       pr = "";

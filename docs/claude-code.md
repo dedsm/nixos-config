@@ -74,6 +74,15 @@ present either way; the four above are the ones that come and go.
 raises the number of `WebSearch` calls allowed in a single session to effectively unlimited,
 so long research sessions aren't cut off partway through.
 
+## Auto memory
+
+`managedSettings` sets `autoMemoryEnabled = false`, so Claude Code's auto memory is off: a
+session neither loads `MEMORY.md` from `~/.claude/projects/<project>/memory/` nor writes notes
+there. What a session should know belongs in `CLAUDE.md`, the docs or the brain store, where it is
+reviewed and versioned. Turning it off leaves existing memory files on disk; delete that folder by
+hand to remove them. The `/memory` toggle writes the same key to `settings.json`, so the next
+switch puts it back to `false`.
+
 ## Telemetry
 
 Telemetry is **on** (Claude Code's default): usage metrics and error reports go to Anthropic
