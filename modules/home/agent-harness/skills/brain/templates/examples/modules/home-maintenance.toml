@@ -1,0 +1,16 @@
+# An invented example module (never copied into a store): maintenance jobs as
+# a month calendar by their due date. Quick capture adds a line about the area.
+schema = 1
+title = "Home maintenance"
+view = "calendar"
+
+[source]
+pages = { kind = "resource", tag = "maintenance" }
+
+[fields]
+date = "due"
+title = "title"
+sort = "date"
+
+[capture]
+template = "{text} (re: [[example-area]])"

@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.modules/1",
+  "description": "The document `brain module --list --json` prints: the store's modules (`modules/<name>.toml`) and whether each validates (design v21 §5.1). Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "modules"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.modules/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "title",
+          "view",
+          "errors"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "view": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "message",
+                "remedy"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "locked",
+                    "plain",
+                    "hooks",
+                    "busy",
+                    "staged",
+                    "interrupted",
+                    "dirty",
+                    "gate",
+                    "sign",
+                    "commit",
+                    "invalid",
+                    "not_found",
+                    "ambiguous",
+                    "done_page",
+                    "immutable",
+                    "dstask",
+                    "internal"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "remedy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

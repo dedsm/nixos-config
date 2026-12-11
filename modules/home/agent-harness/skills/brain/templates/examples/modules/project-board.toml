@@ -1,0 +1,13 @@
+# An invented example module (never copied into a store): every project, as
+# board columns by status.
+schema = 1
+title = "Project board"
+view = "board"
+
+[source]
+pages = { kind = "project" }
+
+[fields]
+title = "title"
+group = "status"
+sort = "title"

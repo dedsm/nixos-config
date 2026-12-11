@@ -26,7 +26,8 @@ from pathlib import Path
 from unittest import mock
 
 import fake_dstask
-from fixture import TEMPLATES, SandboxCase, load_brain, quiet, tclock, tree_bytes
+from fixture import (TEMPLATE_IGNORE, TEMPLATES, SandboxCase, load_brain, quiet, tclock,
+                     tree_bytes)
 
 DAY = "2026-12-09"
 V = load_brain().TEMPLATE_VERSION          # the template version the CLI under test is at
@@ -65,7 +66,7 @@ class WorkloadCase(SandboxCase):
     def setUp(self):
         super().setUp()
         self.store = self.sb.root / "s"
-        shutil.copytree(TEMPLATES, self.store)
+        shutil.copytree(TEMPLATES, self.store, ignore=TEMPLATE_IGNORE)
         self.tasks_file = self.sb.root / "tasks.json"
         self.resolved_file = self.sb.root / "resolved.json"
         self.resolved_file.write_text("[]", encoding="utf-8")

@@ -1,0 +1,12 @@
+# An invented example module (never copied into a store): the pages tagged
+# `book`, as a plain list by title. Copy it to modules/ in a store to use it.
+schema = 1
+title = "Reading list"
+view = "list"
+
+[source]
+pages = { tag = "book" }
+
+[fields]
+title = "title"
+sort = "title"

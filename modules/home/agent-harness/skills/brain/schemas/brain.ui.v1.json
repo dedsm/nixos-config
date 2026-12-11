@@ -86,7 +86,9 @@
         "brain.reviews",
         "brain.perf",
         "brain.evidence",
-        "brain.inbox"
+        "brain.inbox",
+        "brain.modules",
+        "brain.module"
       ],
       "properties": {
         "brain.day": {
@@ -126,6 +128,15 @@
           "type": "integer"
         },
         "brain.inbox": {
+          "type": "integer"
+        },
+        "brain.write": {
+          "type": "integer"
+        },
+        "brain.modules": {
+          "type": "integer"
+        },
+        "brain.module": {
           "type": "integer"
         }
       }

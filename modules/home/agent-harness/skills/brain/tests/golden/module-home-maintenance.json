@@ -1,0 +1,373 @@
+{
+  "schema": "brain.module/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "name": "home-maintenance",
+  "title": "Home maintenance",
+  "view": "calendar",
+  "range": {
+    "from": "2026-12-01",
+    "to": "2026-12-31",
+    "month": "2026-12"
+  },
+  "nav": [
+    {
+      "key": "prev",
+      "label": "November",
+      "mnemonic": "[",
+      "argv": [
+        "module",
+        "home-maintenance",
+        "--month",
+        "2026-11",
+        "--json"
+      ]
+    },
+    {
+      "key": "next",
+      "label": "January",
+      "mnemonic": "]",
+      "argv": [
+        "module",
+        "home-maintenance",
+        "--month",
+        "2027-01",
+        "--json"
+      ]
+    },
+    {
+      "key": "this",
+      "label": "This month",
+      "mnemonic": ".",
+      "argv": [
+        "module",
+        "home-maintenance",
+        "--json"
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "date": "2026-11-30",
+      "in_month": false,
+      "today": false
+    },
+    {
+      "date": "2026-12-01",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-02",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-03",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-04",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-05",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-06",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-07",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-08",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-09",
+      "in_month": true,
+      "today": true
+    },
+    {
+      "date": "2026-12-10",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-11",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-12",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-13",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-14",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-15",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-16",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-17",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-18",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-19",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-20",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-21",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-22",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-23",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-24",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-25",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-26",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-27",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-28",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-29",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-30",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2026-12-31",
+      "in_month": true,
+      "today": false
+    },
+    {
+      "date": "2027-01-01",
+      "in_month": false,
+      "today": false
+    },
+    {
+      "date": "2027-01-02",
+      "in_month": false,
+      "today": false
+    },
+    {
+      "date": "2027-01-03",
+      "in_month": false,
+      "today": false
+    }
+  ],
+  "columns": [],
+  "groups": [],
+  "items": [
+    {
+      "id": "resources/clear-gutters.md",
+      "date": "2026-12-14",
+      "title": "Clear the gutters",
+      "days_until": 5,
+      "group": null,
+      "fields": {},
+      "page": {
+        "path": "resources/clear-gutters.md",
+        "stem": "clear-gutters",
+        "title": "Clear the gutters",
+        "sensitive": false
+      },
+      "actions": [
+        {
+          "key": "done",
+          "label": "Mark done",
+          "mnemonic": "d",
+          "argv": [
+            "done",
+            "resources/clear-gutters.md"
+          ],
+          "handoff": null,
+          "input": null,
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "status",
+          "label": "Set status",
+          "mnemonic": "t",
+          "argv": [
+            "set",
+            "resources/clear-gutters.md",
+            "status",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "idea",
+              "planned",
+              "active",
+              "blocked",
+              "done",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "next",
+          "label": "Set next",
+          "mnemonic": "n",
+          "argv": [
+            "set",
+            "resources/clear-gutters.md",
+            "next",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "text",
+            "choices": null,
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "due",
+          "label": "Set due",
+          "mnemonic": "u",
+          "argv": [
+            "set",
+            "resources/clear-gutters.md",
+            "due",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "date",
+            "choices": null,
+            "default": "2026-12-14"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "attention",
+          "label": "Set attention",
+          "mnemonic": "f",
+          "argv": [
+            "set",
+            "resources/clear-gutters.md",
+            "attention",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "focus",
+              "tracking"
+            ],
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        }
+      ]
+    }
+  ],
+  "capture": {
+    "template": "{text} (re: [[example-area]])"
+  },
+  "source": {
+    "pages": {
+      "kind": "resource",
+      "tag": "maintenance"
+    }
+  },
+  "actions": [],
+  "errors": []
+}

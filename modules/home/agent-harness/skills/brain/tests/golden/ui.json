@@ -23,7 +23,9 @@
     "brain.perf": 1,
     "brain.evidence": 1,
     "brain.inbox": 1,
-    "brain.write": 1
+    "brain.write": 1,
+    "brain.modules": 1,
+    "brain.module": 1
   },
   "views_state": "complete",
   "views": [
@@ -122,6 +124,86 @@
         "--json"
       ],
       "reason": "always",
+      "refresh": {
+        "interval_s": null
+      }
+    },
+    {
+      "id": "module:decisions",
+      "kind": "module",
+      "name": "decisions",
+      "mod": null,
+      "title": "Decisions",
+      "tab_name": "decisions",
+      "props": {
+        "view": "module:decisions"
+      },
+      "command": [
+        "module",
+        "decisions",
+        "--json"
+      ],
+      "reason": "module",
+      "refresh": {
+        "interval_s": null
+      }
+    },
+    {
+      "id": "module:home-maintenance",
+      "kind": "module",
+      "name": "home-maintenance",
+      "mod": null,
+      "title": "Home maintenance",
+      "tab_name": "home-maintenance",
+      "props": {
+        "view": "module:home-maintenance"
+      },
+      "command": [
+        "module",
+        "home-maintenance",
+        "--json"
+      ],
+      "reason": "module",
+      "refresh": {
+        "interval_s": null
+      }
+    },
+    {
+      "id": "module:project-board",
+      "kind": "module",
+      "name": "project-board",
+      "mod": null,
+      "title": "Project board",
+      "tab_name": "project-board",
+      "props": {
+        "view": "module:project-board"
+      },
+      "command": [
+        "module",
+        "project-board",
+        "--json"
+      ],
+      "reason": "module",
+      "refresh": {
+        "interval_s": null
+      }
+    },
+    {
+      "id": "module:reading-list",
+      "kind": "module",
+      "name": "reading-list",
+      "mod": null,
+      "title": "Reading list",
+      "tab_name": "reading-list",
+      "props": {
+        "view": "module:reading-list"
+      },
+      "command": [
+        "module",
+        "reading-list",
+        "--json"
+      ],
+      "reason": "module",
       "refresh": {
         "interval_s": null
       }

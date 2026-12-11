@@ -11,10 +11,11 @@ import os
 import shutil
 import unittest
 
-from fixture import HERE
+from fixture import HERE, TEMPLATES
 from workload import WorkloadCase, fm, write_profile
 
 GOLDEN = HERE / "golden"
+EXAMPLES = TEMPLATES / "examples" / "modules"
 
 
 class Views(WorkloadCase):
@@ -94,6 +95,63 @@ class Views(WorkloadCase):
         self.assertTrue(all(v["props"] == {"view": v["id"]} and v["kind"] == v["id"]
                             for v in views))
 
+    # -- store modules ------------------------------------------------------------
+
+    def module(self, name, store=None):
+        target = (store or self.store) / "modules" / f"{name}.toml"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(EXAMPLES / f"{name}.toml", target)
+
+    def test_a_module_file_adds_its_view_before_browse(self):
+        self.module("reading-list")
+        self.assertEqual(self.ids(), ["today", "inbox", "module:reading-list", "browse"])
+        view = next(v for v in self.doc()["views"] if v["id"] == "module:reading-list")
+        self.assertEqual(view, {
+            "id": "module:reading-list", "kind": "module", "name": "reading-list", "mod": None,
+            "title": "Reading list", "tab_name": "reading-list",
+            "props": {"view": "module:reading-list"},
+            "command": ["module", "reading-list", "--json"], "reason": "module",
+            "refresh": {"interval_s": None}})
+
+    def test_module_views_are_by_name_between_inbox_and_the_rest(self):
+        self.seed("full")
+        for name in ("reading-list", "home-maintenance", "decisions", "project-board"):
+            self.module(name)
+        self.assertEqual(self.ids(), [
+            "today", "meetings", "reviews", "people", "inbox", "module:decisions",
+            "module:home-maintenance", "module:project-board", "module:reading-list", "browse"])
+
+    def test_an_invalid_module_is_hidden_with_its_first_error(self):
+        (self.store / "modules").mkdir()
+        (self.store / "modules" / "bad.toml").write_text(
+            'schema = 1\nview = "pie"\n[source]\npages = {}\n', encoding="utf-8")
+        shown, hidden = self.reasons()
+        self.assertNotIn("module:bad", shown)
+        self.assertEqual(hidden["module:bad"],
+                         'modules/bad.toml:2: view: "pie" is not a view type (calendar, table, '
+                         'list, board)')
+
+    def test_ui_order_places_a_module_and_ui_hide_hides_it(self):
+        self.module("reading-list")
+        self.config('[ui]\norder = ["module:reading-list"]\n')
+        self.assertEqual(self.ids(), ["module:reading-list", "today", "inbox", "browse"])
+        self.config('[ui]\nhide = ["module:reading-list"]\n')
+        shown, hidden = self.reasons()
+        self.assertNotIn("module:reading-list", shown)
+        self.assertEqual(hidden["module:reading-list"], "brain.toml: hidden")
+
+    def test_a_ui_list_naming_a_module_the_store_lacks_is_an_error(self):
+        self.ui_error('[ui]\norder = ["module:nope"]\n',
+                      'brain.toml: ui.order: "module:nope" names no module — '
+                      'modules/nope.toml does not exist')
+        self.ui_error('[ui]\nhide = ["module:nope"]\n', 'ui.hide: "module:nope" names no module')
+
+    def test_a_ui_list_naming_a_module_the_store_has_passes_check(self):
+        self.module("reading-list")
+        self.config('[ui]\norder = ["module:reading-list"]\nhide = ["module:reading-list"]\n')
+        code, _, err = self.inproc("check")
+        self.assertEqual(code, 0, err)
+
     # -- [ui] -------------------------------------------------------------------
 
     def test_show_forces_a_view(self):
@@ -164,6 +222,9 @@ class Views(WorkloadCase):
                 store = self.sb.root / profile
                 shutil.copytree(self.store, store)
                 write_profile(store, profile)
+                if profile == "full":           # the four example modules, in the full store
+                    for example in sorted(EXAMPLES.glob("*.toml")):
+                        self.module(example.stem, store)
                 self.golden(name, store)
 
 

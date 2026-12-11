@@ -135,7 +135,7 @@ VERSION_FILE = ".brain-version"
 CONTRACTS = {"brain.day": 1, "brain.health": 1, "brain.ui": 1, "brain.pages": 1,
              "brain.page": 1, "brain.links": 1, "brain.series": 1, "brain.prep": 1,
              "brain.meetings": 1, "brain.reviews": 1, "brain.perf": 1, "brain.evidence": 1,
-             "brain.inbox": 1, "brain.write": 1}
+             "brain.inbox": 1, "brain.write": 1, "brain.modules": 1, "brain.module": 1}
 
 
 def _contract(name: str) -> str:
@@ -3283,6 +3283,8 @@ def cmd_check(args) -> int:
             perrs, pwarns = _personal_findings(source, pages_here)
             all_errors += perrs
             all_warnings += pwarns
+            # v21: store modules (modules/*.toml) validate against the same pages
+            all_errors += _module_findings(source, pages_here, cfg)
             claimed = _claims(pages_here)
             for key, owners in sorted(claimed.items()):
                 if len(owners) > 1:
@@ -4865,6 +4867,37 @@ def _print_mv_commit_plan(renames: list, rewritten: list) -> None:
             print("  brain commit " + " ".join(step))
 
 
+def _rewrite_modules(apply_links, under_map: dict) -> tuple:
+    """(store-relative files rewritten, replacements): the `[[…]]` links in every
+    module file (a capture template's) by `apply_links(text) -> (text, count)`, and
+    each `under = "<ref>"` whose ref is a key of `under_map` ({old ref: new ref}).
+    A module is not a page, so `_rewritable_files` does not see it."""
+    d = brain_dir() / MODULES_DIR
+    files, total = [], 0
+    if not d.is_dir():
+        return files, total
+    for f in sorted(d.glob("*.toml")):
+        try:
+            text = _read_store(f)
+        except (OSError, UnicodeDecodeError, StoreLocked):
+            continue
+        hits = [0]
+
+        def under(m, hits=hits):
+            target = _ref_target(m.group(3)).removesuffix(".md")
+            if target not in under_map:
+                return m.group(0)
+            hits[0] += 1
+            return f"{m.group(1)}{m.group(2)}{under_map[target]}{m.group(2)}"
+        text, n = apply_links(text)
+        text = re.sub(r"""(\bunder\s*=\s*)(["'])(.*?)\2""", under, text)
+        if n + hits[0]:
+            f.write_text(text, encoding="utf-8")
+            files.append(f"{MODULES_DIR}/{f.name}")
+            total += n + hits[0]
+    return files, total
+
+
 def _link_rewriter(pairs: list):
     """A function (text) -> (text, count) retargeting `[[ref]]` links store-wide for
     [(old path ref, old stem, new path ref, new stem)]: a path-form link stays
@@ -4943,6 +4976,10 @@ def _mv_neutral(src: Path) -> int:
             f.write_text(text, encoding="utf-8")
             rewritten.append(fr)
             total += n
+    mfiles, mtotal = _rewrite_modules(
+        apply, {**{o: n_ for o, _, n_, _ in pairs}, **{os_: ns for _, os_, _, ns in pairs}})
+    rewritten += mfiles
+    total += mtotal
     moved = parse_page(renames[0][1])
     moved.fields["updated"] = today()
     write_page(moved)
@@ -5081,16 +5118,25 @@ def cmd_mv(args) -> int:
     if new_slug != old_slug:
         pats.append((re.compile(r"\[\[[ \t]*" + re.escape(old_slug) + r"[ \t]*([\]|#])"),
                      f"[[{new_ref}\\1"))
-    rewritten, total = [], 0
-    for f, fr, text in _rewritable_files():
+    def apply_links(text: str) -> tuple:
         n = 0
         for pat, repl in pats:
             text, k = _sub_outside_verbatim(pat, repl, text)
             n += k
+        return text, n
+
+    rewritten, total = [], 0
+    for f, fr, text in _rewritable_files():
+        text, n = apply_links(text)
         if n:
             f.write_text(text, encoding="utf-8")
             rewritten.append(fr)
             total += n
+    # a module's `under` and capture template name pages too (design v21 §5.1)
+    under_map = {old_ref: new_ref, **({old_slug: new_ref} if new_slug != old_slug else {})}
+    mfiles, mtotal = _rewrite_modules(apply_links, under_map)
+    rewritten += mfiles
+    total += mtotal
 
     moved = parse_page(dst)
     if adopting:
@@ -9218,7 +9264,8 @@ def _review_window(args) -> int:
 
 def cmd_capture(args) -> int:
     if args.drop or args.commit:
-        if args.drop and (args.text or args.text_opt or args.title or args.about or args.commit):
+        if args.drop and (args.text or args.text_opt or args.title or args.about or args.module
+                          or args.commit):
             die("--drop takes the entry id alone")
         return _run_capture_write(args)
     if args.json:
@@ -9235,6 +9282,8 @@ def cmd_capture(args) -> int:
     raw.mkdir(parents=True, exist_ok=True)
 
     if args.title:
+        if args.about or args.module:
+            die("--about and --module go with an inbox line, not a raw capture")
         # Substantial source material: its own immutable raw file, never edited.
         path = raw / f"{today()}-{args.title}.md"
         if path.exists():
@@ -9244,7 +9293,7 @@ def cmd_capture(args) -> int:
         return 0
 
     # Time comes from the clock like every other date in this store.
-    entry = _capture_line(text, args.about)
+    entry = _capture_line(text, args.about, args.module)
     inbox = raw / "inbox.md"
     if not inbox.exists():
         inbox.write_text(INBOX_HEADER + entry + "\n", encoding="utf-8")
@@ -10113,10 +10162,14 @@ def _view_entry(view_id: str, reason: str) -> dict:
             "reason": reason, "refresh": {"interval_s": interval}}
 
 
-def _ui_views(pages: list | None, cfg: Config, why_partial: str | None) -> tuple:
+def _ui_views(pages: list | None, cfg: Config, why_partial: str | None,
+              modules: list = ()) -> tuple:
     """(views_state, views, hidden, detected). `pages` None: the store could not
     be read (locked, or none), so only the always-on views, `partial`, and [ui]
-    unread. `detected`: the view ids the store's pages make, before [ui]."""
+    unread. `detected`: the view ids the store's pages make, before [ui].
+    `modules`: `_module_states` of the store's module files; each valid one is a
+    `module:<name>` view (by name, before Browse), an invalid one is hidden
+    with its first error."""
     if pages is None:
         views = [_view_entry(v, "always") for v in VIEW_IDS if v in ALWAYS_VIEWS]
         hidden = [{"id": v, "reason": why_partial} for v in VIEW_IDS if v not in ALWAYS_VIEWS]
@@ -10132,11 +10185,24 @@ def _ui_views(pages: list | None, cfg: Config, why_partial: str | None) -> tuple
             hidden.append({"id": v, "reason": "brain.toml: hidden"})
         elif found[v] is None:
             hidden.append({"id": v, "reason": _HIDDEN_REASON[v]})
+    entries = {v: _view_entry(v, found[v]) for v in VIEW_IDS if found[v] is not None}
+    mod_ids = []
+    for mf, spec, errs in sorted(modules, key=lambda m: m[0].name):
+        vid = f"module:{mf.name}"
+        if spec is None:
+            hidden.append({"id": vid, "reason": errs[0]})
+        elif vid in cfg["ui.hide"]:
+            hidden.append({"id": vid, "reason": "brain.toml: hidden"})
+        else:
+            entries[vid] = _module_view_entry(mf.name, spec)
+            mod_ids.append(vid)
     gone = {h["id"] for h in hidden}
-    default = [v for v in VIEW_IDS if v not in gone]
+    standard = [v for v in VIEW_IDS if v not in gone]
+    # a store's own views sit between Inbox and Browse until [ui] order says otherwise
+    default = [v for v in standard if v != "browse"] + mod_ids + ["browse"]
     first = [v for v in dict.fromkeys(cfg["ui.order"]) if v in default]
     order = first + [v for v in default if v not in first]
-    return "complete", [_view_entry(v, found[v]) for v in order], hidden, detected
+    return "complete", [entries[v] for v in order], hidden, detected
 
 
 def _ui_config(readable: bool) -> Config:
@@ -10192,7 +10258,10 @@ def _ui_doc() -> dict:
     cfg = _ui_config(readable)
     pages = _pages_at("worktree") if readable else None
     why = "store locked" if head["state"] == "locked" else "no store"
-    views_state, views, hidden, detected = _ui_views(pages, cfg, why)
+    modules = _module_states(_module_files(), _RefIndex([p for p in pages if p.has_fm]),
+                             frozenset(cfg["schema.extra_fields"])) \
+        if pages is not None else []
+    views_state, views, hidden, detected = _ui_views(pages, cfg, why, modules)
     store = resolved_store()
     return {
         "schema": _contract("brain.ui"),
@@ -10802,7 +10871,6 @@ def _reviews_text(doc: dict) -> str:
 # -- the inbox -------------------------------------------------------------------------------
 
 _INBOX_ENTRY = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) — (.*)$")
-_INBOX_ABOUT = re.compile(r"^re: \[\[([^\]|\n#]+)\]\] — ")
 
 
 def _inbox_doc() -> dict:
@@ -10831,15 +10899,18 @@ def _inbox_doc() -> dict:
             continue
         m = _INBOX_ENTRY.match(ln)
         text = m.group(2) if m else ln[2:]
-        about = _INBOX_ABOUT.match(text)
-        hit = C.index.resolve(about.group(1)) if about else None
+        about = []                       # every page the line links, in order, once each
+        for lm in WIKILINK_RE.finditer(text):
+            hit = C.index.resolve(lm.group(1).strip())
+            if hit is not None and hit not in about:
+                about.append(hit)
         committed = budget.get(ln, 0) > 0
         if committed:
             budget[ln] -= 1
         eid = "e-" + hashlib.sha1(ln.encode("utf-8")).hexdigest()[:8]
         doc["entries"].append({
             "id": eid, "stamp": m.group(1) if m else None, "text": text,
-            "about": [] if hit is None else [C.ref(hit)], "committed": committed,
+            "about": [C.ref(h) for h in about], "committed": committed,
             "actions": _inbox_actions(C, eid, committed)})
     caps = []
     for f in _undigested_raw(C.pages)[0]:
@@ -11029,6 +11100,646 @@ def cmd_page(args) -> int:
 
 def cmd_inbox(args) -> int:
     return _run_read("inbox", _inbox_doc, _inbox_text, args)
+
+
+
+# --------------------------------------------------------------------------
+# store modules — a store's own views of its own pages (design v21 §5.1, §5.2)
+#
+# `modules/<name>.toml` selects pages like `brain q` and shows them as a
+# calendar, a list, a table or a board; no code, no import, no write. Brain
+# validates the file (`check` and the gate), sorts, dates and words every item,
+# and the brain space only draws `brain.module/1`. The files are encrypted like
+# every file of the store; a locked store has none to read.
+# --------------------------------------------------------------------------
+
+MODULES_DIR = "modules"
+MODULE_NAME_RE = re.compile(r"[a-z0-9-]{1,40}")
+MODULE_SCHEMA = 1
+MODULE_VIEWS = ("calendar", "table", "list", "board")
+_MODULE_KEYS = ("schema", "title", "view", "source", "fields", "range", "capture")
+_MODULE_FILTERS = ("kind", "tag", "status", "attention", "under")
+_MODULE_FIELD_KEYS = ("date", "title", "group", "columns", "sort")
+MODULE_DATE_FIELDS = ("filename", "due", "created", "started", "finished")
+MODULE_TITLE_FIELDS = ("title", "summary", "stem")
+MODULE_GROUP_FIELDS = ("status", "attention", "kind")
+# A table column is a page field (the registry's, or the store's `schema.extra_fields`) or
+# one of these two derived columns.
+MODULE_DERIVED_COLUMNS = ("stem", "activity")
+MODULE_SORTS = ("date", "title", "due", "path")
+_MODULE_RANGE_KEYS = ("before_days", "after_days")
+MODULE_RANGE_DEFAULT = {"before_days": 14, "after_days": 60}
+_MODULE_MONTH_RE = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
+_MODULE_YEARS = (1900, 2999)
+_MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August",
+                "September", "October", "November", "December")
+_MODULE_ATTENTIONS = (*ATTENTIONS, "none")
+
+
+class _ModuleFile(NamedTuple):
+    name: str
+    relp: str
+    text: str | None
+    problem: str | None
+
+
+def _near(word: str, options) -> str:
+    near = difflib.get_close_matches(word, list(options), n=1, cutoff=0.6)
+    return f" — did you mean '{near[0]}'?" if near else ""
+
+
+def _toml_line(text: str, table: str, key: str | None = None) -> int:
+    """The 1-based line of `key` in the TOML table `table` ('' = top level), or
+    of the table's header when `key` is None; the table's header, else line 1,
+    when the text has no such line. tomllib reports no positions for what it
+    accepts, so a semantic error finds its line here."""
+    cur, headers, inline = "", {}, {}
+    full = f"{table}.{key}" if table and key else (key or table)
+    for n, raw in enumerate(text.split("\n"), 1):
+        s = raw.strip()
+        im = re.match(r"([A-Za-z0-9_\-]+)\s*=\s*\{", s) if not cur else None
+        if im:                           # `table = { key = ... }`: one line in TOML 1.0
+            inline.setdefault(im.group(1), n)
+            if key and im.group(1) == table:
+                return n
+        m = re.fullmatch(r"\[\s*([A-Za-z0-9_.\-\s]+?)\s*\]\s*(?:#.*)?", s)
+        if m:
+            cur = re.sub(r"\s+", "", m.group(1))
+            headers.setdefault(cur, n)
+            continue
+        if key is None:
+            continue
+        rest = full[len(cur) + 1:] if cur and full.startswith(cur + ".") \
+            else (full if not cur else None)
+        if rest and re.match(re.escape(rest) + r"\s*=", s):
+            return n
+    return headers.get(full) or headers.get(table) or inline.get(full) or inline.get(table) or 1
+
+
+def _module_template_errors(tpl: str, index) -> list:
+    errs = []
+    if "\n" in tpl or "\r" in tpl:
+        errs.append("must be one line")
+    if "{text}" not in tpl:
+        errs.append("must contain {text}, where the captured text goes")
+    if "{" in tpl.replace("{text}", "") or "}" in tpl.replace("{text}", ""):
+        errs.append("{text} is the only placeholder: no other braces")
+    for m in WIKILINK_RE.finditer(tpl):
+        target = m.group(1).strip()
+        if index is not None and index.resolve(target) is None:
+            errs.append(f"[[{target}]] is not a page")
+    return errs
+
+
+def _module_parse(name: str, text: str, index, extra: frozenset = frozenset()) -> tuple:
+    """(spec, errors) of one module file: `spec` the validated, normalised
+    module (None with any error), `errors` strings `modules/<name>.toml:<line>:
+    <what>`. `index` (a `_RefIndex`) resolves `under` and the template's links;
+    None skips those two checks. `extra`: the store's `schema.extra_fields`, the
+    page fields a table column may name besides the registry's."""
+    relp = f"{MODULES_DIR}/{name}.toml"
+    errs: list = []                      # (line, message)
+
+    def err(table: str, key: str | None, msg: str) -> None:
+        errs.append((_toml_line(text, table, key), msg))
+
+    def shown() -> list:
+        return [f"{relp}:{ln}: {msg}" for ln, msg in sorted(errs, key=lambda e: e[0])]
+
+    try:
+        tomllib = _import_tomllib()
+    except ConfigUnavailable as e:
+        return None, [f"{relp}: {e}"]
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        line, col, msg = _toml_error_position(text, e)
+        return None, [f"{relp}:{line}:{col}: {msg}"]
+    if not MODULE_NAME_RE.fullmatch(name):
+        errs.append((1, "the file name must be 1 to 40 characters of a-z, 0-9 and -"))
+    for k, v in data.items():
+        if k not in _MODULE_KEYS:
+            err("", k, f"{k}: unknown {'table' if isinstance(v, dict) else 'key'}"
+                       + _near(k, _MODULE_KEYS))
+
+    # -- schema, title, view
+    sch = data.get("schema")
+    if "schema" not in data:
+        errs.append((1, f"schema: required — start the file with `schema = {MODULE_SCHEMA}`"))
+    elif type(sch) is not int:
+        err("", "schema", f"schema: expected integer, got {_toml_type(sch)}")
+    elif sch != MODULE_SCHEMA:
+        err("", "schema", f"schema: {sch} is not a schema this brain reads "
+                          f"(schema = {MODULE_SCHEMA})")
+    title = data.get("title", name.replace("-", " ").capitalize())
+    if not isinstance(title, str) or not title.strip():
+        err("", "title", f"title: expected a non-blank string, got {_toml_type(title)}")
+        title = name
+    view = data.get("view")
+    views = ", ".join(MODULE_VIEWS)
+    if "view" not in data:
+        errs.append((1, f"view: required ({views})"))
+    elif not isinstance(view, str):
+        err("", "view", f"view: expected string, got {_toml_type(view)}")
+    elif view not in MODULE_VIEWS:
+        err("", "view", f'view: "{view}" is not a view type ({views})')
+
+    # -- source.pages
+    pages: dict = {}
+    source = data.get("source")
+    if source is not None and not isinstance(source, dict):
+        err("", "source", f"source: expected a table, got {_toml_type(source)}")
+        source = None
+    for k in (source or {}):
+        if k != "pages":
+            err("source", k, f"source.{k}: unknown key (only pages)")
+    raw = (source or {}).get("pages")
+    if raw is None:
+        errs.append((_toml_line(text, "source"),
+                     'source.pages: required — the pages the module shows, e.g. '
+                     'pages = { tag = "book" }'))
+    elif not isinstance(raw, dict):
+        err("source", "pages", f"source.pages: expected a table, got {_toml_type(raw)}")
+    else:
+        for k, v in raw.items():
+            where = f"source.pages.{k}"
+            if k not in _MODULE_FILTERS:
+                err("source", "pages", f"{where}: unknown filter ({', '.join(_MODULE_FILTERS)})")
+            elif k == "kind":
+                if v in KINDS:
+                    pages[k] = v
+                else:
+                    err("source", "pages", f'{where}: "{v}" is not a kind ({", ".join(KINDS)})')
+            elif k == "tag":
+                if isinstance(v, str) and re.fullmatch(_TAG_PAT, v):
+                    pages[k] = v
+                else:
+                    err("source", "pages", f"{where}: expected a tag (letters, digits, _ . -)")
+            elif k == "status":
+                if not isinstance(v, list) or not v:
+                    err("source", "pages", f"{where}: expected a non-empty array of statuses")
+                elif (bad := next((x for x in v if x not in STATUSES), None)) is not None:
+                    err("source", "pages", f'{where}: "{bad}" is not a status '
+                                           f'({", ".join(STATUSES)})')
+                else:
+                    pages[k] = list(v)
+            elif k == "attention":
+                if v in _MODULE_ATTENTIONS:
+                    pages[k] = v
+                else:
+                    err("source", "pages", f'{where}: "{v}" is not one of '
+                                           f'{", ".join(_MODULE_ATTENTIONS)}')
+            elif k == "under":
+                if not isinstance(v, str) or not v.strip():
+                    err("source", "pages", f"{where}: expected a page ref")
+                elif index is not None and index.resolve(v) is None:
+                    err("source", "pages", f'{where}: "{v}" is not a page')
+                else:
+                    pages[k] = v
+
+    # -- fields
+    fields = data.get("fields", {})
+    if not isinstance(fields, dict):
+        err("", "fields", f"fields: expected a table, got {_toml_type(fields)}")
+        fields = {}
+    for k in fields:
+        if k not in _MODULE_FIELD_KEYS:
+            err("fields", k, f"fields.{k}: unknown key{_near(k, _MODULE_FIELD_KEYS)}")
+
+    def choice(key, allowed, default=None):
+        if key not in fields:
+            return default
+        v = fields[key]
+        if isinstance(v, str) and v in allowed:
+            return v
+        err("fields", key, f'fields.{key}: "{v}" is not one of {", ".join(allowed)}'
+            if isinstance(v, str) else f"fields.{key}: expected string, got {_toml_type(v)}")
+        return default
+    date = choice("date", MODULE_DATE_FIELDS)
+    title_field = choice("title", MODULE_TITLE_FIELDS, "title")
+    group = choice("group", MODULE_GROUP_FIELDS)
+    sort = choice("sort", MODULE_SORTS)
+    columns: list = []
+    if "columns" in fields:
+        cols = fields["columns"]
+        if not isinstance(cols, list) or not cols:
+            err("fields", "columns", "fields.columns: expected a non-empty array of columns")
+        else:
+            bad = next((c for c in cols if not isinstance(c, str) or not (
+                c in FIELDS_BY_NAME or c in extra or c in MODULE_DERIVED_COLUMNS)), None)
+            if bad is not None:
+                err("fields", "columns", f'fields.columns: "{bad}" is not a column: use a page '
+                                         f'field, an entry of schema.extra_fields in '
+                                         f'{BRAIN_TOML}, or {" or ".join(MODULE_DERIVED_COLUMNS)}')
+            elif len(set(cols)) != len(cols):
+                err("fields", "columns", "fields.columns: a column is listed twice")
+            else:
+                columns = list(cols)
+    if isinstance(view, str) and view in MODULE_VIEWS:
+        needs = {"calendar": ("date", date, "a calendar needs a date field"),
+                 "board": ("group", group, "a board needs a group field"),
+                 "table": ("columns", columns, "a table needs columns")}.get(view)
+        if needs and not needs[1] and needs[0] not in fields:
+            errs.append((_toml_line(text, "fields", needs[0]) if "fields" in data
+                         else _toml_line(text, "", "view"), f"fields.{needs[0]}: {needs[2]}"))
+    if sort == "date" and date is None:
+        err("fields", "sort", 'fields.sort: "date" sorts by fields.date, which is not set')
+
+    # -- range
+    rng = data.get("range", {})
+    window = dict(MODULE_RANGE_DEFAULT)
+    if not isinstance(rng, dict):
+        err("", "range", f"range: expected a table, got {_toml_type(rng)}")
+        rng = {}
+    for k, v in rng.items():
+        if k not in _MODULE_RANGE_KEYS:
+            err("range", k, f"range.{k}: unknown key{_near(k, _MODULE_RANGE_KEYS)}")
+        elif type(v) is not int or not 0 <= v <= 3660:
+            err("range", k, f"range.{k}: expected a whole number of days from 0 to 3660")
+        else:
+            window[k] = v
+
+    # -- capture
+    cap = data.get("capture", {})
+    template = None
+    if not isinstance(cap, dict):
+        err("", "capture", f"capture: expected a table, got {_toml_type(cap)}")
+        cap = {}
+    for k, v in cap.items():
+        if k != "template":
+            err("capture", k, f"capture.{k}: unknown key (only template)")
+        elif not isinstance(v, str):
+            err("capture", k, f"capture.template: expected string, got {_toml_type(v)}")
+        else:
+            problems = _module_template_errors(v, index)
+            for why in problems:
+                err("capture", k, f"capture.template: {why}")
+            template = None if problems else v
+
+    if errs:
+        return None, shown()
+    return {"name": name, "title": title, "view": view, "pages": pages, "date": date,
+            "title_field": title_field, "group": group, "columns": columns,
+            "sort": sort or ("date" if date else "title"), "window": window,
+            "has_range": "range" in data, "template": template}, []
+
+
+def _module_files(source: str = "worktree") -> list:
+    """The store's `modules/*.toml`, by name: from the working tree (a file that
+    cannot be read comes with its `problem`) or from the git index (what a
+    commit records; any failure raises StagedTreeError)."""
+    store = brain_dir()
+    out = []
+    if source == "worktree":
+        d = store / MODULES_DIR
+        if not d.is_dir():
+            return []
+        for f in sorted(d.iterdir(), key=lambda x: x.name):
+            if f.suffix != ".toml" or not f.is_file():
+                continue
+            relp, problem, text = f"{MODULES_DIR}/{f.name}", None, None
+            try:
+                text = _read_store(f)
+            except StoreLocked:
+                problem = "still ciphertext — run `brain encrypt --unlock`"
+            except UnicodeDecodeError:
+                problem = "is not UTF-8 text"
+            except OSError as e:
+                problem = f"cannot be read: {e.strerror or e}"
+            out.append(_ModuleFile(f.stem, relp, text, problem))
+        return out
+    r = _git_store("ls-files", "--cached", "-z", "--", MODULES_DIR)
+    if r.state != "ok":
+        raise StagedTreeError(_git_failure("ls-files", r))
+    relps = sorted(x for x in _nul_names(r.stdout) if re.fullmatch(r"modules/[^/]+\.toml", x))
+    texts = _staged_texts(relps)
+    return [_ModuleFile(Path(x).stem, x, texts[x], None if texts[x] is not None
+                        else "is not in the index") for x in relps]
+
+
+def _module_states(files: list, index, extra: frozenset | None = None) -> list:
+    """[(file, spec | None, errors)] for each module file. `extra`: the store's
+    `schema.extra_fields` (None: read from the working tree, as writers do)."""
+    if extra is None:
+        extra = _extra_fields()
+    out = []
+    for mf in files:
+        if mf.problem:
+            out.append((mf, None, [f"{mf.relp}: {mf.problem}"]))
+        else:
+            spec, errs = _module_parse(mf.name, mf.text, index, extra)
+            out.append((mf, spec, errs))
+    return out
+
+
+def _module_findings(source: str, pages: list, cfg: Config) -> list:
+    """What `check` and the gate say about modules: every module file's errors,
+    and a `[ui]` list naming a module the store has no file for."""
+    files = _module_files(source)
+    errs = []
+    for _mf, _spec, e in _module_states(files, _RefIndex([p for p in pages if p.has_fm]),
+                                        frozenset(cfg["schema.extra_fields"])):
+        errs += e
+    names = {mf.name for mf in files}
+    for key in ("ui.order", "ui.show", "ui.hide"):
+        for item in cfg[key]:
+            if MODULE_VIEW_RE.fullmatch(item) and item[len("module:"):] not in names:
+                name = item[len("module:"):]
+                errs.append(f'{BRAIN_TOML}: {key}: "{item}" names no module — '
+                            f"{MODULES_DIR}/{name}.toml does not exist")
+    return errs
+
+
+def _module_view_entry(name: str, spec: dict) -> dict:
+    return {"id": f"module:{name}", "kind": "module", "name": name, "mod": None,
+            "title": spec["title"], "tab_name": name, "props": {"view": f"module:{name}"},
+            "command": ["module", name, "--json"], "reason": "module",
+            "refresh": {"interval_s": None}}
+
+
+def _module_refusal(message: str, relp: str) -> dict:
+    return {"code": "invalid", "message": message,
+            "remedy": f"fix {relp}, then `brain check`"}
+
+
+# -- what a module shows ---------------------------------------------------------
+
+def _module_date(p: Page, field: str) -> str | None:
+    if field == "filename":
+        m = re.match(r"\d{4}-\d{2}-\d{2}", p.path.stem)
+        return m.group(0) if m and is_valid_date(m.group(0)) else None
+    v = p.fields.get(field)
+    return str(v) if v and is_valid_date(str(v)) else None
+
+
+def _module_title(p: Page, field: str) -> str:
+    f = p.fields
+    if field == "stem":
+        return p.slug
+    if field == "summary":
+        return str(f.get("summary") or f.get("title") or p.slug)
+    return str(f.get("title") or p.slug)
+
+
+def _module_select(spec: dict, C: _ReadCtx) -> list:
+    """The pages the module's filters pick, as `brain q` would."""
+    want = spec["pages"]
+    chosen = C.pages
+    if "under" in want:
+        root = C.index.resolve(want["under"])
+        keep = {p.path for p in _descendants(root, C.pages)} if root is not None else set()
+        chosen = [p for p in chosen if p.path in keep]
+    out = []
+    for p in chosen:
+        f = p.fields
+        if "kind" in want and f.get("kind") != want["kind"]:
+            continue
+        if "tag" in want and want["tag"] not in (f.get("tags") or []):
+            continue
+        if "status" in want and f.get("status") not in want["status"]:
+            continue
+        if "attention" in want and (f.get("attention") or "none") != want["attention"]:
+            continue
+        out.append(p)
+    return out
+
+
+def _module_cell(p: Page, col: str, C: _ReadCtx) -> str:
+    """One table cell, worded: a date as written, a list joined, nothing as ''."""
+    f = p.fields
+    if col == "title":
+        return str(f.get("title") or p.slug)
+    if col == "stem":
+        return p.slug
+    if col == "tags":
+        return ", ".join(str(t) for t in (f.get("tags") or []))
+    if col == "activity":
+        eff = _effective_activity(p, C.activity, C.pages)
+        if eff is None:
+            return ""
+        days = (C.as_of - datetime.date.fromisoformat(eff[0])).days
+        return f"{eff[0]} · {_ago_phrase(days)}"
+    if col in ("due", "created", "started", "finished", "updated", "verified"):
+        return _module_date(p, col) or ""
+    return _cell_text(f.get(col), C)
+
+
+def _cell_text(v, C: _ReadCtx) -> str:
+    """A page field's value as a cell: a list joined with commas, a `[[ref]]` as
+    its target's title (the link's own text when it resolves to no page), a date
+    or anything else as written, nothing as ''."""
+    if v is None:
+        return ""
+    if isinstance(v, (list, tuple)):
+        return ", ".join(t for t in (_cell_text(x, C) for x in v) if t)
+    text = str(v)
+    m = WIKILINK_RE.fullmatch(text.strip())
+    if m:
+        hit = C.index.resolve(m.group(1).strip())
+        return str(hit.fields.get("title") or hit.slug) if hit is not None else m.group(1).strip()
+    return text
+
+
+def _module_sort_key(spec: dict, item: dict, p: Page):
+    title = item["title"].casefold()
+    path = item["id"]
+    if spec["sort"] == "date":
+        return (item["date"] is None, item["date"] or "", title, path)
+    if spec["sort"] == "due":
+        due = _valid_due(p)
+        return (due is None, due or "", title, path)
+    if spec["sort"] == "path":
+        return (path,)
+    return (title, path)
+
+
+_GROUP_ORDER = {"status": STATUSES, "attention": [*ATTENTIONS, "none"], "kind": KINDS}
+
+
+def _month_arg(month: str) -> tuple:
+    m = _MODULE_MONTH_RE.fullmatch(month or "")
+    if not m or not _MODULE_YEARS[0] <= int(m.group(1)) <= _MODULE_YEARS[1]:
+        die(f"'{month}' is not a month: use YYYY-MM, from {_MODULE_YEARS[0]}-01 to "
+            f"{_MODULE_YEARS[1]}-12")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _month_shift(y: int, m: int, delta: int) -> tuple:
+    n = y * 12 + (m - 1) + delta
+    return n // 12, n % 12 + 1
+
+
+def _module_nav(name: str, y: int, m: int) -> list:
+    out = []
+    for key, mnemonic, delta in (("prev", "[", -1), ("next", "]", 1)):
+        ny, nm = _month_shift(y, m, delta)
+        if _MODULE_YEARS[0] <= ny <= _MODULE_YEARS[1]:
+            out.append({"key": key, "label": _MONTH_NAMES[nm - 1], "mnemonic": mnemonic,
+                        "argv": ["module", name, "--month", f"{ny:04d}-{nm:02d}", "--json"]})
+    out.append({"key": "this", "label": "This month", "mnemonic": ".",
+                "argv": ["module", name, "--json"]})
+    return out
+
+
+def _module_cells(y: int, m: int) -> list:
+    import calendar  # noqa: PLC0415 — only a calendar module pays for it
+    first = datetime.date(y, m, 1)
+    last = datetime.date(y, m, calendar.monthrange(y, m)[1])
+    start = first - datetime.timedelta(days=first.weekday())
+    end = last + datetime.timedelta(days=6 - last.weekday())
+    now = _today()
+    return [{"date": d.isoformat(), "in_month": d.month == m, "today": d == now}
+            for d in (start + datetime.timedelta(days=i) for i in range((end - start).days + 1))]
+
+
+def _module_doc(name: str, month: str | None) -> dict:
+    """`brain.module/1`: one module's view of the store, items already selected,
+    sorted, dated and worded."""
+    doc, readable = _doc_head("brain.module")
+    doc.update(name=name, title=None, view=None, range={"from": None, "to": None, "month": None},
+               nav=[], cells=[], columns=[], groups=[], items=[], capture=None, source=None,
+               actions=[], errors=[])
+    if not readable:
+        return doc
+    mf = next((m for m in _module_files() if m.name == name), None)
+    if mf is None:
+        die(f"no module '{name}': {MODULES_DIR}/{name}.toml does not exist "
+            f"(`brain module --list` shows the store's modules)")
+    C = _ReadCtx()
+    (_, spec, errs), = _module_states([mf], C.index)
+    if spec is None:
+        doc["errors"] = [_module_refusal(e, mf.relp) for e in errs]
+        return doc
+    doc.update(title=spec["title"], view=spec["view"], source={"pages": dict(spec["pages"])},
+               capture={"template": spec["template"]} if spec["template"] else None)
+    if month is not None and spec["view"] != "calendar":
+        die(f"module '{name}' is a {spec['view']}: --month applies to a calendar")
+    items = []
+    for p in _module_select(spec, C):
+        date = _module_date(p, spec["date"]) if spec["date"] else None
+        item = {"id": rel(p.path), "date": date, "title": _module_title(p, spec["title_field"]),
+                "days_until": _days_until(date), "group": None, "fields": {},
+                "page": C.ref(p), "actions": []}
+        if spec["view"] == "board":
+            item["group"] = p.fields.get(spec["group"]) or "none"
+        if spec["view"] == "table":
+            item["fields"] = {c: _module_cell(p, c, C) for c in spec["columns"]}
+        if C.writable:
+            kids = C.lazy("open_children", lambda: _open_child_paths(C.pages, C.index))
+            item["actions"] = _page_actions(item["id"], p.fields, item["id"] in kids,
+                                            _valid_due(p))
+        items.append((_module_sort_key(spec, item, p), item))
+    items = [it for _, it in sorted(items, key=lambda x: x[0])]
+    view = spec["view"]
+    if view == "calendar":
+        y, m = _month_arg(month) if month else (_today().year, _today().month)
+        cells = _module_cells(y, m)
+        first = f"{y:04d}-{m:02d}-01"
+        last = next(c["date"] for c in reversed(cells) if c["in_month"])
+        doc.update(range={"from": first, "to": last, "month": f"{y:04d}-{m:02d}"},
+                   nav=_module_nav(name, y, m), cells=cells)
+        items = [i for i in items if i["date"] and first <= i["date"] <= last]
+    elif view == "list" and spec["date"]:
+        now = _today()
+        lo = (now - datetime.timedelta(days=spec["window"]["before_days"])).isoformat()
+        hi = (now + datetime.timedelta(days=spec["window"]["after_days"])).isoformat()
+        doc["range"] = {"from": lo, "to": hi, "month": None}
+        items = [i for i in items if i["date"] and lo <= i["date"] <= hi]
+    elif view == "table":
+        doc["columns"] = [{"key": c, "label": c.capitalize()} for c in spec["columns"]]
+    elif view == "board":
+        have = {i["group"] for i in items}
+        order = _GROUP_ORDER[spec["group"]]
+        doc["groups"] = [{"key": g, "label": g.capitalize()} for g in order if g in have] \
+            + [{"key": g, "label": g.capitalize()} for g in sorted(have - set(order))]
+    doc["items"] = items
+    return doc
+
+
+def _modules_doc() -> dict:
+    doc, readable = _doc_head("brain.modules")
+    doc["modules"] = []
+    if not readable:
+        return doc
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    for mf, spec, errs in _module_states(_module_files(), _RefIndex(pages)):
+        doc["modules"].append({
+            "name": mf.name, "title": spec["title"] if spec else None,
+            "view": spec["view"] if spec else None,
+            "errors": [_module_refusal(e, mf.relp) for e in errs]})
+    return doc
+
+
+def _modules_text(doc: dict) -> str:
+    if doc["store"]["state"] not in ("unlocked", "plain"):
+        return doc["store"]["remedy"] or ""
+    rows = []
+    for m in doc["modules"]:
+        rows.append(f"{m['name']:24} {m['view'] or '?':9} {m['title'] or ''}".rstrip())
+        rows += [f"  error: {e['message']}" for e in m["errors"]]
+    return "\n".join(rows) or "(no modules: add modules/<name>.toml)"
+
+
+def _module_text(doc: dict) -> str:
+    if doc["title"] is None and not doc["errors"]:
+        return doc["store"]["remedy"] or ""
+    if doc["errors"]:
+        return "\n".join(f"error: {e['message']}" for e in doc["errors"])
+    out = [f"{doc['title']} ({doc['view']}"
+           + (f", {doc['range']['month']}" if doc["range"]["month"] else "") + ")"]
+    items = doc["items"]
+    if doc["view"] == "table":
+        cols = [c["key"] for c in doc["columns"]]
+        out.append("  ".join(cols))
+        out += ["  ".join(i["fields"][c] for c in cols) for i in items]
+    elif doc["view"] == "board":
+        for g in doc["groups"]:
+            out.append(f"{g['label']}")
+            out += [f"  {i['title']}" for i in items if i["group"] == g["key"]]
+    else:
+        out += [f"{i['date'] or '':10}  {i['title']}"
+                + (f"  ({_days_phrase(i['days_until'])})" if i["days_until"] is not None else "")
+                for i in items]
+    if not items:
+        out.append("(nothing)")
+    return "\n".join(out)
+
+
+def cmd_module(args) -> int:
+    if args.list or not args.name:
+        if args.name or args.month:
+            die("--list takes no module name and no --month")
+        return _run_read("module", _modules_doc, _modules_text, args)
+    try:
+        doc = _module_doc(args.name, args.month)
+    except Exception as e:  # noqa: BLE001 — the contract: exit 2, nothing on stdout
+        print(f"brain module: internal error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        import json  # noqa: PLC0415
+        print(json.dumps(doc, indent=2))
+        return 0
+    print(_module_text(doc))
+    # a module that does not validate is a failed read in its text form
+    return 1 if doc["errors"] else 0
+
+
+def _module_capture_text(name: str, body: str) -> str:
+    """`body` (a captured, whitespace-collapsed text) through the module's
+    `[capture] template`. A refusal (as `die` with a code) when the module is
+    missing, does not validate or has no template."""
+    mf = next((m for m in _module_files() if m.name == name), None)
+    if mf is None:
+        die(f"no module '{name}': {MODULES_DIR}/{name}.toml does not exist",
+            refusal="not_found")
+    pages = [p for p in _pages_at("worktree") if p.has_fm]
+    (_, spec, errs), = _module_states([mf], _RefIndex(pages))
+    if spec is None:
+        die(f"module '{name}' does not validate: {errs[0]}", refusal="invalid")
+    if not spec["template"]:
+        die(f"module '{name}' has no [capture] template: add one to {mf.relp}",
+            refusal="invalid")
+    return spec["template"].replace("{text}", body)
 
 
 
@@ -11323,7 +12034,7 @@ MECHANICAL_TRAILER = "Brain-Mechanical: true"
 # Directories whose files count under their own name in a generated message,
 # in the order the parts appear; every other path counts under `store`.
 MESSAGE_BUCKETS = ("goals", "projects", "areas", "resources", "mocs", "archive",
-                   "raw", "log-archive")
+                   "raw", "log-archive", "modules")
 STORE_BUCKET = "store"
 MSG_PART = "{bucket}: {n} file{s}"
 MSG_PART_SEP = "; "
@@ -11951,7 +12662,9 @@ def cmd_init(args) -> int:
     existed = dest.exists()
     try:
         dest.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(tpl, dest, dirs_exist_ok=True)
+        shutil.copytree(tpl, dest, dirs_exist_ok=True,
+                        ignore=lambda d, names: [n for n in names if Path(d) == tpl
+                                                 and n in TEMPLATE_UNSHIPPED])
         for f in [dest, *dest.rglob("*")]:
             f.chmod(f.stat().st_mode | 0o200)   # templates come out of the read-only Nix store
         (dest / ".gitattributes").write_text(GITATTRIBUTES, encoding="utf-8")
@@ -12790,6 +13503,9 @@ _TEMPLATE_DIR = "@brainTemplateDir@"  # substituted with the Nix store path at b
 # what's new, and deletes rule files the template no longer has.
 # Both are canonical, so sync replaces either whenever it differs.
 MANUAL_FILES = ("AGENTS.md", "CLAUDE.md")
+# Top-level template folders that ship with the CLI but are never copied into a
+# store (`init`, `sync`): examples for the docs and the tests.
+TEMPLATE_UNSHIPPED = ("examples",)
 MANUAL_DIRS = (".agents/rules",)
 
 
@@ -12922,7 +13638,7 @@ def cmd_sync(args) -> int:
     for src in sorted(tpl.rglob("*")):
         relp = src.relative_to(tpl)
         dst = store / relp
-        if str(relp) in fixed:
+        if str(relp) in fixed or relp.parts[0] in TEMPLATE_UNSHIPPED:
             continue
         if src.is_dir():
             if not dst.is_dir():
@@ -13096,7 +13812,8 @@ _WRITERS = frozenset({"new", "set", "unset", "tag", "done", "tick", "mv", "captu
                       "normalize", "rotate-log", "track", "ignore", "snooze", "commit", "sync"})
 # Readers that read pages: in a locked store there is nothing to read.
 _PAGE_READERS = frozenset({"q", "links", "review", "activity", "meet", "perf", "log", "where",
-                           "config", "reindex", "pages", "page", "inbox", "evidence"})
+                           "config", "reindex", "pages", "page", "inbox", "evidence",
+                           "module"})
 
 
 def _is_writer(args) -> bool:
@@ -13131,7 +13848,7 @@ def _contract_read(args) -> bool:
     if not getattr(args, "json", False):
         return False
     return bool((args.cmd == "links" and args.to)
-                or args.cmd in ("meet", "pages", "page", "inbox")
+                or args.cmd in ("meet", "pages", "page", "inbox", "module")
                 or (args.cmd in ("perf", "evidence") and args.list))
 
 
@@ -13577,13 +14294,18 @@ def _inbox_id(line: str) -> str:
     return "e-" + hashlib.sha1(line.encode("utf-8")).hexdigest()[:8]
 
 
-def _capture_line(text: str, about: str | None) -> str:
+def _capture_line(text: str, about: str | None, module: str | None = None) -> str:
     """The inbox entry for `text`: one line, whitespace collapsed, stamped by
-    the clock; `about` (a page ref) makes it `re: [[<stem>]] — <text>`."""
+    the clock; `about` (a page ref) makes it `re: [[<stem>]] — <text>`, `module`
+    (a store module's name) puts the text through its `[capture] template`."""
     body = " ".join(text.split())
     if not body:
         die("nothing to capture (empty input)", refusal="invalid")
-    if about:
+    if about and module:
+        die("give --about or --module, not both", refusal="invalid")
+    if module:
+        body = _module_capture_text(module, body)
+    elif about:
         path = resolve_page(about)
         stem = slug_of(path)
         body = f"re: [[{stem if stem not in _dup_stems() else rel(path)[:-3]}]] — {body}"
@@ -13690,6 +14412,7 @@ def _with_line_back(text: str, line: str, before: str | None) -> str:
 
 def _capture_commit(args) -> dict:
     argv = ["capture", *(["--about", args.about] if args.about else []),
+            *(["--module", args.module] if args.module else []),
             *(["--title", args.title] if args.title else []), "--commit"]
     if args.text_opt is not None and args.text:
         raise Refused("invalid", "give the text once: as the argument or as --text")
@@ -13699,8 +14422,9 @@ def _capture_commit(args) -> dict:
     if not text or not text.strip():
         raise Refused("invalid", "nothing to capture (empty input)")
     if args.title:
-        if args.about:
-            raise Refused("invalid", "--about goes with an inbox line, not a raw capture")
+        if args.about or args.module:
+            raise Refused("invalid", "--about and --module go with an inbox line, not a raw "
+                                     "capture")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.title):
             raise Refused("invalid", f"'{args.title}' is not a file name: letters, digits, dots, "
                                      f"dashes and underscores")
@@ -13711,7 +14435,7 @@ def _capture_commit(args) -> dict:
         plan = Plan("capture")
         plan.put(target, text if text.endswith("\n") else text + "\n")
         return _write_plan("capture", argv, plan, immutable=("log-archive/",))
-    entry = _captured(lambda: _capture_line(text, args.about))
+    entry = _captured(lambda: _capture_line(text, args.about, args.module))
 
     def edit(head, work):
         eid = _inbox_id(entry)
@@ -14053,6 +14777,8 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="write raw/YYYY-MM-DD-SLUG.md instead of an inbox line")
     cp.add_argument("--about", metavar="REF",
                     help="file the line as `re: [[<page>]] — <text>`")
+    cp.add_argument("--module", metavar="NAME",
+                    help="put the text through the store module's [capture] template")
     cp.add_argument("--commit", action="store_true",
                     help="commit the capture alone (other sessions' uncommitted lines stay "
                          "uncommitted), with a generated message")
@@ -14114,6 +14840,15 @@ def _build_parser() -> argparse.ArgumentParser:
                                       "digests; --json is brain.inbox/1")
     ib.add_argument("--json", action="store_true")
     ib.set_defaults(func=cmd_inbox)
+
+    mo = sub.add_parser("module", help="the store's own views (modules/<name>.toml): list them, "
+                                       "or one module's items; --json is brain.modules/1 or "
+                                       "brain.module/1")
+    mo.add_argument("name", nargs="?", help="the module (the file name without .toml)")
+    mo.add_argument("--list", action="store_true", help="every module and whether it validates")
+    mo.add_argument("--month", metavar="YYYY-MM", help="a calendar module's month")
+    mo.add_argument("--json", action="store_true")
+    mo.set_defaults(func=cmd_module)
 
     ui = sub.add_parser("ui", help="the brain space's handshake: this store's views (and why "
                                    "others are hidden), the session argv, hand-off texts")

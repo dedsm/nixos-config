@@ -40,6 +40,9 @@ HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent
 BRAIN_PY = SKILL / "brain.py"
 TEMPLATES = SKILL / "templates"
+# What a test store copies of the templates: not `examples/` (example modules for
+# the docs and tests, which `init` and `sync` never put into a store either).
+TEMPLATE_IGNORE = shutil.ignore_patterns("examples")
 
 
 def docs_dir(skill: Path = SKILL) -> Path | None:
@@ -484,7 +487,7 @@ class Sandbox:
             self.run([gc or "git-crypt", "export-key", keys / f"{name}.key"], cwd=store,
                      extra=env, check=True)
         else:
-            shutil.copytree(TEMPLATES, store)
+            shutil.copytree(TEMPLATES, store, ignore=TEMPLATE_IGNORE)
             self.git(store, "init", "-q", "-b", "main")
             if self.has_crypt():
                 (store / ".brain-version").write_text("19\n", encoding="utf-8")

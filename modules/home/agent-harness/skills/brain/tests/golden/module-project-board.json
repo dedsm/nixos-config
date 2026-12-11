@@ -1,0 +1,292 @@
+{
+  "schema": "brain.module/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "name": "project-board",
+  "title": "Project board",
+  "view": "board",
+  "range": {
+    "from": null,
+    "to": null,
+    "month": null
+  },
+  "nav": [],
+  "cells": [],
+  "columns": [],
+  "groups": [
+    {
+      "key": "planned",
+      "label": "Planned"
+    },
+    {
+      "key": "active",
+      "label": "Active"
+    }
+  ],
+  "items": [
+    {
+      "id": "projects/project-x.md",
+      "date": null,
+      "title": "Project X",
+      "days_until": null,
+      "group": "active",
+      "fields": {},
+      "page": {
+        "path": "projects/project-x.md",
+        "stem": "project-x",
+        "title": "Project X",
+        "sensitive": false
+      },
+      "actions": [
+        {
+          "key": "done",
+          "label": "Mark done",
+          "mnemonic": "d",
+          "argv": [
+            "done",
+            "projects/project-x.md"
+          ],
+          "handoff": null,
+          "input": null,
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "status",
+          "label": "Set status",
+          "mnemonic": "t",
+          "argv": [
+            "set",
+            "projects/project-x.md",
+            "status",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "idea",
+              "planned",
+              "active",
+              "blocked",
+              "done",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "next",
+          "label": "Set next",
+          "mnemonic": "n",
+          "argv": [
+            "set",
+            "projects/project-x.md",
+            "next",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "text",
+            "choices": null,
+            "default": "draft the plan"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "due",
+          "label": "Set due",
+          "mnemonic": "u",
+          "argv": [
+            "set",
+            "projects/project-x.md",
+            "due",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "date",
+            "choices": null,
+            "default": "2026-12-20"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "attention",
+          "label": "Set attention",
+          "mnemonic": "f",
+          "argv": [
+            "set",
+            "projects/project-x.md",
+            "attention",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "focus",
+              "tracking"
+            ],
+            "default": "focus"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        }
+      ]
+    },
+    {
+      "id": "projects/project-y.md",
+      "date": null,
+      "title": "Project Y",
+      "days_until": null,
+      "group": "planned",
+      "fields": {},
+      "page": {
+        "path": "projects/project-y.md",
+        "stem": "project-y",
+        "title": "Project Y",
+        "sensitive": false
+      },
+      "actions": [
+        {
+          "key": "done",
+          "label": "Mark done",
+          "mnemonic": "d",
+          "argv": [
+            "done",
+            "projects/project-y.md"
+          ],
+          "handoff": null,
+          "input": null,
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "status",
+          "label": "Set status",
+          "mnemonic": "t",
+          "argv": [
+            "set",
+            "projects/project-y.md",
+            "status",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "idea",
+              "planned",
+              "active",
+              "blocked",
+              "done",
+              "archived"
+            ],
+            "default": "planned"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "next",
+          "label": "Set next",
+          "mnemonic": "n",
+          "argv": [
+            "set",
+            "projects/project-y.md",
+            "next",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "text",
+            "choices": null,
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "due",
+          "label": "Set due",
+          "mnemonic": "u",
+          "argv": [
+            "set",
+            "projects/project-y.md",
+            "due",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "date",
+            "choices": null,
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "attention",
+          "label": "Set attention",
+          "mnemonic": "f",
+          "argv": [
+            "set",
+            "projects/project-y.md",
+            "attention",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "focus",
+              "tracking"
+            ],
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        }
+      ]
+    }
+  ],
+  "capture": null,
+  "source": {
+    "pages": {
+      "kind": "project"
+    }
+  },
+  "actions": [],
+  "errors": []
+}

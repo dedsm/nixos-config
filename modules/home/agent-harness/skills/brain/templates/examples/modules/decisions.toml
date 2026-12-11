@@ -1,0 +1,12 @@
+# An invented example module (never copied into a store): the pages tagged
+# `decision`, as a table.
+schema = 1
+title = "Decisions"
+view = "table"
+
+[source]
+pages = { tag = "decision" }
+
+[fields]
+columns = ["title", "status", "created"]
+sort = "title"

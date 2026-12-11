@@ -1,0 +1,39 @@
+{
+  "schema": "brain.modules/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "modules": [
+    {
+      "name": "decisions",
+      "title": "Decisions",
+      "view": "table",
+      "errors": []
+    },
+    {
+      "name": "home-maintenance",
+      "title": "Home maintenance",
+      "view": "calendar",
+      "errors": []
+    },
+    {
+      "name": "project-board",
+      "title": "Project board",
+      "view": "board",
+      "errors": []
+    },
+    {
+      "name": "reading-list",
+      "title": "Reading list",
+      "view": "list",
+      "errors": []
+    }
+  ]
+}

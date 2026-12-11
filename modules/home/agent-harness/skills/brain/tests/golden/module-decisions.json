@@ -1,0 +1,176 @@
+{
+  "schema": "brain.module/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "name": "decisions",
+  "title": "Decisions",
+  "view": "table",
+  "range": {
+    "from": null,
+    "to": null,
+    "month": null
+  },
+  "nav": [],
+  "cells": [],
+  "columns": [
+    {
+      "key": "title",
+      "label": "Title"
+    },
+    {
+      "key": "status",
+      "label": "Status"
+    },
+    {
+      "key": "created",
+      "label": "Created"
+    }
+  ],
+  "groups": [],
+  "items": [
+    {
+      "id": "resources/plain-text-notes.md",
+      "date": null,
+      "title": "Keep notes in plain text",
+      "days_until": null,
+      "group": null,
+      "fields": {
+        "title": "Keep notes in plain text",
+        "status": "active",
+        "created": "2026-12-01"
+      },
+      "page": {
+        "path": "resources/plain-text-notes.md",
+        "stem": "plain-text-notes",
+        "title": "Keep notes in plain text",
+        "sensitive": false
+      },
+      "actions": [
+        {
+          "key": "done",
+          "label": "Mark done",
+          "mnemonic": "d",
+          "argv": [
+            "done",
+            "resources/plain-text-notes.md"
+          ],
+          "handoff": null,
+          "input": null,
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "status",
+          "label": "Set status",
+          "mnemonic": "t",
+          "argv": [
+            "set",
+            "resources/plain-text-notes.md",
+            "status",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "idea",
+              "planned",
+              "active",
+              "blocked",
+              "done",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "next",
+          "label": "Set next",
+          "mnemonic": "n",
+          "argv": [
+            "set",
+            "resources/plain-text-notes.md",
+            "next",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "text",
+            "choices": null,
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "due",
+          "label": "Set due",
+          "mnemonic": "u",
+          "argv": [
+            "set",
+            "resources/plain-text-notes.md",
+            "due",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "date",
+            "choices": null,
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "attention",
+          "label": "Set attention",
+          "mnemonic": "f",
+          "argv": [
+            "set",
+            "resources/plain-text-notes.md",
+            "attention",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "focus",
+              "tracking"
+            ],
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        }
+      ]
+    }
+  ],
+  "capture": null,
+  "source": {
+    "pages": {
+      "tag": "decision"
+    }
+  },
+  "actions": [],
+  "errors": []
+}

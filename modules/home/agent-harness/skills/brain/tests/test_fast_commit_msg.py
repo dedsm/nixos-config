@@ -35,6 +35,13 @@ class CommitMessage(SandboxCase):
         self.assertEqual(self.msg(["log.md"]), "log")
         self.assertEqual(self.msg(["log.md", "projects/p1.md"]), "projects: 1 file, log")
 
+    def test_modules_are_their_own_bucket_after_the_pages(self):
+        self.assertEqual(self.msg(["modules/a.toml", "modules/b.toml"]), "modules: 2 files")
+        self.assertEqual(self.msg(["modules/a.toml", "resources/x.md", "log.md"]),
+                         "resources: 1 file; modules: 1 file, log")
+        self.assertEqual(self.msg(["modules/a.toml", "AGENTS.md"]),
+                         "modules: 1 file; store: 1 file")
+
     def test_root_level_and_foreign_directories_count_as_store(self):
         self.assertEqual(self.msg([".brain-version"]), "store: 1 file")
         self.assertEqual(self.msg(["AGENTS.md", ".agents/rules/x.md"]), "store: 2 files")
@@ -66,6 +73,8 @@ class GeneratedMessages(SandboxCase):
         self.assertTrue(self.full(self.b._commit_message(["README.md"], False)))
         self.assertTrue(self.full(self.b._commit_message([], True)))
         self.assertTrue(self.full("goals: 1 file; projects: 3 files; mocs: 12 files, log"))
+        self.assertTrue(self.full("modules: 4 files"))
+        self.assertTrue(self.full("projects: 1 file; modules: 1 file, log"))
 
     def test_fixed_forms_match_with_and_without_trailer(self):
         b = self.b

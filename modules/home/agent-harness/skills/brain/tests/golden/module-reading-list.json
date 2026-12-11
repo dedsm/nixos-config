@@ -1,0 +1,159 @@
+{
+  "schema": "brain.module/1",
+  "date": "2026-12-09",
+  "generated_at": "<generated_at>",
+  "store": {
+    "path": "<store>",
+    "version": 20,
+    "cli_version": 20,
+    "state": "unlocked",
+    "interrupted": false,
+    "remedy": null
+  },
+  "name": "reading-list",
+  "title": "Reading list",
+  "view": "list",
+  "range": {
+    "from": null,
+    "to": null,
+    "month": null
+  },
+  "nav": [],
+  "cells": [],
+  "columns": [],
+  "groups": [],
+  "items": [
+    {
+      "id": "resources/example-book.md",
+      "date": null,
+      "title": "An example book",
+      "days_until": null,
+      "group": null,
+      "fields": {},
+      "page": {
+        "path": "resources/example-book.md",
+        "stem": "example-book",
+        "title": "An example book",
+        "sensitive": false
+      },
+      "actions": [
+        {
+          "key": "done",
+          "label": "Mark done",
+          "mnemonic": "d",
+          "argv": [
+            "done",
+            "resources/example-book.md"
+          ],
+          "handoff": null,
+          "input": null,
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "status",
+          "label": "Set status",
+          "mnemonic": "t",
+          "argv": [
+            "set",
+            "resources/example-book.md",
+            "status",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "idea",
+              "planned",
+              "active",
+              "blocked",
+              "done",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "next",
+          "label": "Set next",
+          "mnemonic": "n",
+          "argv": [
+            "set",
+            "resources/example-book.md",
+            "next",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "text",
+            "choices": null,
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "due",
+          "label": "Set due",
+          "mnemonic": "u",
+          "argv": [
+            "set",
+            "resources/example-book.md",
+            "due",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "date",
+            "choices": null,
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        },
+        {
+          "key": "attention",
+          "label": "Set attention",
+          "mnemonic": "f",
+          "argv": [
+            "set",
+            "resources/example-book.md",
+            "attention",
+            "{value}"
+          ],
+          "handoff": null,
+          "input": {
+            "name": "value",
+            "type": "enum",
+            "choices": [
+              "focus",
+              "tracking"
+            ],
+            "default": null
+          },
+          "confirm": null,
+          "undoable": false,
+          "primary": false
+        }
+      ]
+    }
+  ],
+  "capture": null,
+  "source": {
+    "pages": {
+      "tag": "book"
+    }
+  },
+  "actions": [],
+  "errors": []
+}

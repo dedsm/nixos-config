@@ -34,7 +34,9 @@ PENDING_V21_VERBS = {"ui": "the brain space's handshake; the v21 manual (app.md)
                      "do": "the brain space's write and commit in one step; the v21 manual names it",
                      "tick": "ticks a milestone or a topic by id; the v21 manual names it",
                      "edit": "edits a page in the editor, then gates and commits it; the v21 "
-                             "manual names it"}
+                             "manual names it",
+                     "module": "the store's own views (modules/<name>.toml); the v21 manual "
+                               "names it"}
 PENDING_V21_TABLES = {"ui": "brain.toml [ui]; the v21 manual describes the views",
                       "session": "local.toml's session agent; the v21 manual describes it"}
 # The shipped files that still run a command in the default store (`git -C

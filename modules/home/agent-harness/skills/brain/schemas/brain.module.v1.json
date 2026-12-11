@@ -1,0 +1,574 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "brain.module/1",
+  "description": "The document `brain module <name> [--month YYYY-MM] --json` prints: one module's view of the store, its items already selected, sorted, dated and worded (design v21 §5.1, §5.2). `title` and `view` are null for a locked store and for a module that does not validate (then `errors` says why and nothing else is filled). Calendar: `range`, `nav` and `cells`; list with a date field: `range` is the window around today; table: `columns` and each item's `fields`; board: `groups` and each item's `group`. Every key is always present; consumers ignore unknown keys and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "schema",
+    "date",
+    "generated_at",
+    "store",
+    "name",
+    "title",
+    "view",
+    "range",
+    "nav",
+    "cells",
+    "columns",
+    "groups",
+    "items",
+    "capture",
+    "source",
+    "actions",
+    "errors"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "brain.module/1"
+      ]
+    },
+    "date": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "path",
+        "version",
+        "cli_version",
+        "state",
+        "interrupted",
+        "remedy"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cli_version": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unlocked",
+            "locked",
+            "plain",
+            "off"
+          ]
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "name": {
+      "type": "string"
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "view": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "range": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "month"
+      ],
+      "properties": {
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "month": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "nav": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "mnemonic",
+          "argv"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "mnemonic": {
+            "type": "string"
+          },
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "cells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "in_month",
+          "today"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "in_month": {
+            "type": "boolean"
+          },
+          "today": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "columns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "title",
+          "days_until",
+          "group",
+          "fields",
+          "page",
+          "actions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "days_until": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fields": {
+            "type": "object"
+          },
+          "page": {
+            "type": "object",
+            "required": [
+              "path",
+              "stem",
+              "title",
+              "sensitive"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "stem": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "sensitive": {
+                "type": "boolean"
+              }
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "mnemonic",
+                "argv",
+                "handoff",
+                "input",
+                "confirm",
+                "undoable",
+                "primary"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "mnemonic": {
+                  "type": "string"
+                },
+                "argv": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "handoff": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+                  "required": [
+                    "key",
+                    "params"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "params": {
+                      "type": "object"
+                    }
+                  }
+                },
+                "input": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "name",
+                    "type",
+                    "choices",
+                    "default"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "date",
+                        "enum",
+                        "page",
+                        "person",
+                        "int"
+                      ]
+                    },
+                    "choices": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "default": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "confirm": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "undoable": {
+                  "type": "boolean"
+                },
+                "primary": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "capture": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "template"
+      ],
+      "properties": {
+        "template": {
+          "type": "string"
+        }
+      }
+    },
+    "source": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "pages"
+      ],
+      "properties": {
+        "pages": {
+          "type": "object"
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "mnemonic",
+          "argv",
+          "handoff",
+          "input",
+          "confirm",
+          "undoable",
+          "primary"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "mnemonic": {
+            "type": "string"
+          },
+          "argv": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "handoff": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A hand-off instead of a write (`argv` is then null): the session gets the message of `brain.ui/1`'s handoffs template `key`, its placeholders filled from `params` and from the item the action is on. Null for a write.",
+            "required": [
+              "key",
+              "params"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object"
+              }
+            }
+          },
+          "input": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "name",
+              "type",
+              "choices",
+              "default"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "date",
+                  "enum",
+                  "page",
+                  "person",
+                  "int"
+                ]
+              },
+              "choices": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "default": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "confirm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "undoable": {
+            "type": "boolean"
+          },
+          "primary": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "remedy"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "locked",
+              "plain",
+              "hooks",
+              "busy",
+              "staged",
+              "interrupted",
+              "dirty",
+              "gate",
+              "sign",
+              "commit",
+              "invalid",
+              "not_found",
+              "ambiguous",
+              "done_page",
+              "immutable",
+              "dstask",
+              "internal"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "remedy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
