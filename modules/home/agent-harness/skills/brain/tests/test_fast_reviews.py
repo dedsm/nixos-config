@@ -369,6 +369,7 @@ class Perf(ReviewCase):
         self.assertEqual(doc["tasks"]["state"], "ok")
 
     def test_dstask_is_read_through_both_commands_with_the_context_bypass(self):
+        self.real_dstask()          # the argv the real process receives
         self.review()
         self.perf_json("review-example")
         calls = [json.loads(ln) for ln in self.argv_log.read_text().splitlines()]

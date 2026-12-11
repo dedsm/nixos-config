@@ -221,7 +221,8 @@ class PushCase(GateCase):
         super().setUp()
         self.remote = self.sb.empty_repo(self.sb.root / "remote.git", bare=True)
         self.git("remote", "add", "origin", str(self.remote))
-        self.git("push", "-q", "-u", "origin", "main")
+        # the remote's starting point: no P1 run (it has its own tests)
+        self.git("push", "-q", "--no-verify", "-u", "origin", "main")
 
     def remote_head(self, ref="main") -> str:
         return self.git("rev-parse", ref, store=self.remote).stdout.strip()

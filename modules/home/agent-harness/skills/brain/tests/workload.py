@@ -59,9 +59,13 @@ def task(uuid, tags=(), created="2026-12-04T10:00:00+01:00", due=NO_DATE, summar
 
 
 class WorkloadCase(SandboxCase):
-    """A fast-tier store (the templates, no git) with a fake dstask wired in."""
+    """A fast-tier store (the templates, no git) with a fake dstask wired in.
+    The CLI's in-process calls run the fake in this process too
+    (`fake_dstask.run_inproc`), unless `inproc_dstask` is False (the tests of
+    the dstask boundary itself) or a test calls `real_dstask()`."""
 
     day = DAY
+    inproc_dstask = True
 
     def setUp(self):
         super().setUp()
@@ -86,6 +90,13 @@ class WorkloadCase(SandboxCase):
                                                    tasks=self.tasks_file,
                                                    resolved=self.resolved_file)
         self.env["BRAIN_DSTASK"] = str(self.shims[mode])
+        if self.inproc_dstask:
+            self.sb.inproc[str(self.shims[mode])] = fake_dstask.run_inproc
+
+    def real_dstask(self):
+        """Every dstask call of this test through the real shim process."""
+        self.inproc_dstask = False
+        self.sb.inproc.clear()
 
     def tasks(self, items):
         self.tasks_file.write_text(json.dumps(items), encoding="utf-8")

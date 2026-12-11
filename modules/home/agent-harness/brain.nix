@@ -56,11 +56,20 @@ let
   # No test runs here: a system rebuild must not pay for the suite. The suite
   # is `checks.<system>.brain` (and the fast tier alone `brain-fast`, both in
   # flake.nix); this build only proves the binary parses and starts.
+  #
+  # Precompiled: brain.py is installed as a module (lib/brain/brain.py) with its
+  # bytecode next to it, and bin/brain is a three-line launcher that runs it as
+  # __main__. Python never caches the bytecode of a script it is given to run,
+  # so a bin/brain holding the whole source compiled ~15k lines on every call
+  # (about half a second): three times per commit, through the hooks. The
+  # bytecode is checked against the source's hash, not its mtime (which the
+  # store resets), so a stale one is never used.
   cli = pkgs.runCommandLocal "brain-cli" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    install -Dm755 ${brainPy} $out/bin/brain
+    lib=$out/lib/brain
+    install -Dm644 ${brainPy} $lib/brain.py
     # `brain sync` refreshes the store from the canonical template; bake in
     # where this build's template lives (BRAIN_TEMPLATE_DIR still overrides).
-    substituteInPlace $out/bin/brain \
+    substituteInPlace $lib/brain.py \
       --replace-fail '@brainTemplateDir@' '${templates}'
     # git, dstask and git-crypt are baked in too: an agent's hook has none of
     # the user's profile on PATH. BRAIN_GIT / BRAIN_DSTASK / BRAIN_GITCRYPT
@@ -69,15 +78,25 @@ let
     # `brain encrypt --unlock`/`--repoint` write into the store's filter config.
     # nvim (the configured one, see the `nvim` argument) is what `brain edit`
     # falls back to when neither VISUAL nor EDITOR is set and none is on PATH.
-    substituteInPlace $out/bin/brain \
+    substituteInPlace $lib/brain.py \
       --replace-fail '@git@' '${pkgs.git}/bin/git' \
       --replace-fail '@dstask@' '${pkgs.dstask}/bin/dstask' \
       --replace-fail '@gitcrypt@' '${gitCrypt}/bin/git-crypt' \
       --replace-fail '@nvim@' '${nvim}/bin/nvim'
     # The commit-hook shims `brain hooks --install` writes exec this very
     # binary, so they always name the build that installed them.
-    substituteInPlace $out/bin/brain --replace-fail '@self@' "$out/bin/brain"
-    patchShebangs $out/bin/brain
+    substituteInPlace $lib/brain.py --replace-fail '@self@' "$out/bin/brain"
+    python3 -m compileall -q --invalidation-mode checked-hash $lib/brain.py
+    # sys.path[0] is the launcher's own directory: point it at the module's,
+    # so nothing else is importable from there.
+    mkdir -p $out/bin
+    cat > $out/bin/brain <<EOF
+    #!${pkgs.python3}/bin/python3
+    import runpy, sys
+    sys.path[0] = "$lib"
+    runpy.run_module("brain", run_name="__main__", alter_sys=True)
+    EOF
+    chmod 755 $out/bin/brain
     # Smoke check: it parses, imports and builds its argument parser.
     HOME=$TMPDIR $out/bin/brain --help >/dev/null
   '';

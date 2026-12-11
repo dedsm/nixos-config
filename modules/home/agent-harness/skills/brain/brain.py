@@ -421,7 +421,7 @@ def _clock() -> dict:
     clock = {"today": None, "now": None}
     if os.environ.get("BRAIN_TEST") != "1":
         for var in ("BRAIN_TODAY", "BRAIN_NOW", "BRAIN_TEST_SEED", "BRAIN_TEST_CLOCK_BUDGET",
-                    "BRAIN_TEST_PINENTRY"):
+                    "BRAIN_TEST_PINENTRY", "BRAIN_TEST_WARM"):
             if os.environ.get(var):
                 print(f"brain: {var} ignored (set BRAIN_TEST=1)", file=sys.stderr)
         _CLOCK = clock
@@ -12434,6 +12434,12 @@ HOOK_VERSION = 1
 def _self_command() -> list:
     if not _SELF.startswith("@"):
         return [_SELF]
+    # Under BRAIN_TEST=1 only: the test fixture's launcher, which runs this
+    # file's code compiled once per run rather than compiling it again in
+    # every hook and background warm. The same code, file and argv.
+    launcher = os.environ.get("BRAIN_TEST_SELF") if os.environ.get("BRAIN_TEST") == "1" else None
+    if launcher:
+        return shlex.split(launcher)
     return [sys.executable, str(Path(__file__).resolve())]
 
 
@@ -12613,8 +12619,11 @@ def _hook_post_commit(rest: list) -> int:
         return 0
     finally:
         # Detached and silent: the commit is done, and a slow full build must
-        # not hold up whoever committed.
-        _run([*_self_command(), "activity", "--warm"], detach=True, env=dict(os.environ))
+        # not hold up whoever committed. Not under BRAIN_TEST=1 unless
+        # BRAIN_TEST_WARM=1 (the tests of this start): a warm left running
+        # after its test races the test's teardown.
+        if os.environ.get("BRAIN_TEST") != "1" or os.environ.get("BRAIN_TEST_WARM") == "1":
+            _run([*_self_command(), "activity", "--warm"], detach=True, env=dict(os.environ))
 
 
 def _push_after_commit() -> dict:
@@ -14646,7 +14655,7 @@ def _parse_verb(argv: list):
     buf = io.StringIO()
     with contextlib.redirect_stderr(buf):
         try:
-            return _build_parser().parse_args([verb, *rest])
+            return _build_parser([verb, *rest]).parse_args([verb, *rest])
         except SystemExit:
             lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
             why = lines[-1].split("error: ", 1)[-1] if lines else "the arguments do not parse"
@@ -15119,12 +15128,58 @@ def _real_store_guard(args) -> None:
             f"mean, or BRAIN_ALLOW_REAL_STORE=1 for the real one")
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _verb_in(argv: list) -> str | None:
+    """The word argparse will take as the verb of `argv`, when that is certain:
+    only `--store PATH` (or `--store=PATH`, or an abbreviation of it) before
+    it. None for anything else before a verb (help, another option, `--`) or
+    no verb at all."""
+    i = 0
+    while i < len(argv):
+        name, eq, _ = argv[i].partition("=")
+        if len(name) > 2 and "--store".startswith(name):
+            i += 1 if eq else 2
+            continue
+        return None if argv[i].startswith("-") else argv[i]
+    return None
+
+
+class _Unbuilt:
+    """The parser of a verb this run does not use: it takes every call the
+    real one would (arguments, groups, defaults) and keeps none of them."""
+
+    def __init__(self, **_kwargs):
+        pass
+
+    def __getattr__(self, _name):
+        return lambda *_a, **_k: self
+
+
+def _build_parser(argv: list | None = None) -> argparse.ArgumentParser:
+    """The CLI's parser. Given the `argv` it will parse, only the verb that
+    argv names gets its real subparser (building all ~45 is most of a call's
+    start-up); the others are registered by name and help alone, which is all
+    the top-level help, usage and "invalid choice" error read. Without argv,
+    or when the verb is not certain (`_verb_in`), every subparser is built."""
     p = argparse.ArgumentParser(prog="brain", description=__doc__.splitlines()[0])
     p.add_argument("--store", metavar="PATH",
                    help="the store for this run (before the verb), as BRAIN_DIR sets it; "
                         "wins over BRAIN_DIR")
     sub = p.add_subparsers(dest="cmd", required=True)
+    verb = _verb_in(argv) if argv is not None else None
+    if verb is not None:
+        real_add_parser = sub.add_parser
+
+        def add_parser(name, **kwargs):
+            if name == verb:
+                return real_add_parser(name, **kwargs)
+            # argparse's own registration (choice, help) with a stand-in
+            # parser class (`_parser_class`: argparse's, stable since 2.7)
+            real_class, sub._parser_class = sub._parser_class, _Unbuilt
+            try:
+                return real_add_parser(name, **kwargs)
+            finally:
+                sub._parser_class = real_class
+        sub.add_parser = add_parser
 
     c = sub.add_parser("check", help="validate frontmatter (the gate)")
     c.add_argument("paths", nargs="*")
@@ -15582,7 +15637,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    args = _build_parser().parse_args()
+    argv = sys.argv[1:]
+    args = _build_parser(argv).parse_args(argv)
     _apply_store_flag(args.store)
     _clock()  # validate the test clock and announce an override once, up front
     _real_store_guard(args)

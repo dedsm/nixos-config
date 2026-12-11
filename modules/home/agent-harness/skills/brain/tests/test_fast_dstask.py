@@ -15,6 +15,8 @@ OWED = '[tasks]\nowed_tag = "owed"\nwaiting_tag = "waiting"\n'
 
 
 class Reader(WorkloadCase):
+    inproc_dstask = False           # the dstask boundary: the real shim process
+
     def setUp(self):
         super().setUp()
         self.config(OWED)

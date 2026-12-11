@@ -7,22 +7,28 @@
     tests/prun.py -j 4 --strict-budget    four workers; a test over its budget fails the run
 
 Discovers like `unittest discover -s tests`, then hands work units to a pool of
-worker processes (spawned, so each has its own fixture caches: one compiled
-brain.py and one built store per variant per worker). A unit is a TestCase
-class, or a single test of a class expected to take longer than --split
-seconds, so one long class is not the run's floor. Units go out longest first,
-by the times the previous run recorded (--times, a JSON file in the user cache
-directory by default) or, without them, by an estimate per tier.
+worker processes (spawned). The workers share one directory for the run
+(BRAIN_TESTS_SHARED, under the run's scratch TMPDIR) where the fixture builds
+brain.py's compiled code (here, before any worker starts), each template store
+and the GPG keys once for the whole run: the first worker that needs one builds
+it, the others wait for it and copy it. A unit is a TestCase class, or a single
+test of a class expected to take longer than --split seconds, so one long class
+is not the run's floor. Units go out longest first, by the times the previous
+run recorded (--times, a JSON file in the user cache directory by default) or,
+without them (the Nix checks pass `--times none`), by the budget a test
+declares with `fixture.budget`, else an estimate per tier.
 
-Every run prints the failures, the ten slowest tests, and each test over its
-tier's budget (fast 0.2 s, slow 1 s, or the budget its `fixture.budget`
-decorator names with a reason). A budget is a test's time on an idle machine;
-a parallel run (more than one worker) oversubscribes the CPUs, every test
-spawning git, gpg or the CLI, so it is judged against LOAD_FACTOR times the
-budget. A test's time excludes the fixture's once-per-process template stores
-(`fixture.setup_seconds`), which land on whichever test asks first. Over-budget
-tests are a warning (wall-clock time is not deterministic) unless
---strict-budget is given. Exit status 1 on any failure, error, unexpected
+Every run prints the failures, the ten slowest tests (wall and CPU time), and
+each test over its tier's budget (fast 0.2 s, slow 1 s, or the budget its
+`fixture.budget` decorator names with a reason). A budget is judged on the
+test's CPU time: its own process and the programs it ran and waited for (wall
+time in a parallel run mostly says how many other tests were running). A
+budget is a test's time on an idle machine; with more than one worker every
+core is busy (lower clock speeds, shared cores), so it is judged against
+LOAD_FACTOR times the budget. A test's times exclude the fixture's
+once-per-process setup (`fixture.setup_seconds`, `fixture.setup_cpu`), which
+lands on whichever test asks first. Over-budget tests are a warning (neither
+time is deterministic) unless --strict-budget is given. Exit status 1 on any failure, error, unexpected
 success, a module or name that does not load, a worker process that dies
 (os._exit, a signal, the OOM killer: the unit it was running is reported), or a
 run that ran no test.
@@ -89,31 +95,40 @@ def _worker_init(start_dir: str, marks: str) -> None:
 _MARKS = None  # a worker's directory of started-unit marks (main's, per run)
 
 
-def _setup_seconds() -> float:
-    """What the fixture has spent on its once-per-process templates so far (0
-    for a suite without the fixture)."""
-    return getattr(sys.modules.get("fixture"), "setup_seconds", 0.0)
+def _setup_seconds() -> tuple:
+    """(wall, CPU) seconds the fixture has spent on its once-per-process setup
+    so far (0 for a suite without the fixture)."""
+    fx = sys.modules.get("fixture")
+    return getattr(fx, "setup_seconds", 0.0), getattr(fx, "setup_cpu", 0.0)
+
+
+def _cpu() -> float:
+    """CPU seconds of this process and the children it has waited for."""
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
 
 
 class _Timed(unittest.TextTestResult):
-    """A result that records each test's wall time, less any template the
-    fixture built during it (a per-process cost, not the test's)."""
+    """A result that records each test's wall and CPU time (this process and
+    the programs it ran), less what the fixture spent during it on setup it
+    does once per process (compiling brain.py, a template store)."""
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         self.times = {}
+        self.cpu = {}
         self._t0 = None
-        self._s0 = 0.0
 
     def startTest(self, test):
-        self._t0, self._s0 = time.perf_counter(), _setup_seconds()
+        self._t0, self._c0, self._s0 = time.perf_counter(), _cpu(), _setup_seconds()
         super().startTest(test)
 
     def stopTest(self, test):
         super().stopTest(test)
         if self._t0 is not None:
-            self.times[test.id()] = (time.perf_counter() - self._t0
-                                     - (_setup_seconds() - self._s0))
+            wall, cpu = _setup_seconds()
+            self.times[test.id()] = time.perf_counter() - self._t0 - (wall - self._s0[0])
+            self.cpu[test.id()] = max(0.0, _cpu() - self._c0 - (cpu - self._s0[1]))
 
 
 def _budget_of(test) -> tuple:
@@ -133,8 +148,8 @@ def _run_unit(unit: tuple):
     mark = os.path.join(_MARKS, str(index)) if _MARKS else None
     if mark:
         open(mark, "w").close()
-    t0 = time.perf_counter()
-    out = {"run": 0, "fail": [], "xpass": [], "skip": 0, "times": {}, "budgets": {}}
+    t0, c0 = time.perf_counter(), _cpu()
+    out = {"run": 0, "fail": [], "xpass": [], "skip": 0, "times": {}, "cpu": {}, "budgets": {}}
     try:
         suite = unittest.defaultTestLoader.loadTestsFromNames(names)
         for t in _iter_tests(suite):
@@ -142,20 +157,21 @@ def _run_unit(unit: tuple):
                 out["budgets"][t.id()] = _budget_of(t)[0]
         res = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0,
                                       resultclass=_Timed).run(suite)
-        out.update(run=res.testsRun, skip=len(res.skipped), times=res.times,
+        out.update(run=res.testsRun, skip=len(res.skipped), times=res.times, cpu=res.cpu,
                    fail=[(str(t), tb) for t, tb in res.failures + res.errors],
                    xpass=[str(t) for t in res.unexpectedSuccesses])
     except BaseException:  # noqa: BLE001 — SystemExit from a setUpClass included
         out["fail"] = [(key, traceback.format_exc())]
     out["s"] = time.perf_counter() - t0
+    out["c"] = _cpu() - c0
     if mark:
         os.unlink(mark)
     return key, out
 
 
 def _lost(key: str, why: str) -> dict:
-    return {"run": 0, "fail": [(key, why)], "xpass": [], "skip": 0, "times": {},
-            "budgets": {}, "s": 0.0}
+    return {"run": 0, "fail": [(key, why)], "xpass": [], "skip": 0, "times": {}, "cpu": {},
+            "budgets": {}, "s": 0.0, "c": 0.0}
 
 
 def _pool_round(units: list, jobs: int, start: str, marks: str, results: dict) -> tuple:
@@ -248,15 +264,26 @@ def _discover(start: str, pattern: str, names: list) -> tuple:
     return tests, errors
 
 
+def _estimate(test) -> float:
+    """A test's expected seconds when no run recorded them: the budget its
+    `fixture.budget` declares (what it is expected to cost), else its tier's
+    estimate."""
+    method = getattr(test, getattr(test, "_testMethodName", ""), None)
+    declared = getattr(method, "brain_budget", None) or getattr(type(test), "brain_budget", None)
+    return declared[0] if declared else ESTIMATE[tier(test.id())]
+
+
 def _units(tests: list, prev: dict, split: float) -> list:
     """[(key, [test ids], expected seconds)], longest first."""
     by_class = {}
+    guess = {}
     for t in tests:
         cls = t.id().rsplit(".", 1)[0]
         by_class.setdefault(cls, []).append(t.id())
+        guess[t.id()] = _estimate(t)
     units = []
     for cls, ids in by_class.items():
-        est = {i: prev.get(i, ESTIMATE[tier(i)]) for i in ids}
+        est = {i: prev.get(i, guess[i]) for i in ids}
         total = sum(est.values())
         if total > split and len(ids) > 1:
             units += [(i, [i], est[i]) for i in ids]
@@ -289,8 +316,31 @@ def main(argv=None) -> int:
     pattern = "test_fast_*.py" if a.fast else "test_slow_*.py" if a.slow else a.p
     start = os.path.abspath(a.dir)
 
+    # One scratch TMPDIR for the run, removed at the end, kept short: gpg-agent
+    # socket paths must fit sun_path (104 bytes on macOS). The fixture builds
+    # its templates and its launcher once for every worker under SHARED_ENV.
+    scratch = tempfile.mkdtemp(prefix="p")
+    try:
+        return _main(a, start, pattern, scratch)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+# The fixture's (fixture.SHARED_ENV): a directory every worker of a run shares.
+SHARED_ENV = "BRAIN_TESTS_SHARED"
+
+
+def _main(a, start: str, pattern: str, scratch: str) -> int:
+    os.environ["TMPDIR"] = scratch
+    tempfile.tempdir = None
+    os.environ[SHARED_ENV] = os.path.join(scratch, "shared")
     sys.path.insert(0, start)
     tests, load_errors = _discover(start, pattern, a.names)
+    # The fixture compiles brain.py once for the whole run, here: every
+    # worker loads that code object instead of compiling it again.
+    launcher = getattr(sys.modules.get("fixture"), "_launcher", None)
+    if tests and callable(launcher):
+        launcher()
     times_file = _times_path(a.times)
     prev = {}
     if times_file and os.path.exists(times_file):
@@ -301,22 +351,13 @@ def main(argv=None) -> int:
             prev = {}
     units = _units(tests, prev, a.split)
 
-    # One scratch TMPDIR for the run, removed at the end, kept short: gpg-agent
-    # socket paths must fit sun_path (104 bytes on macOS).
-    scratch = tempfile.mkdtemp(prefix="p")
-    os.environ["TMPDIR"] = scratch
-    tempfile.tempdir = None
-
     marks = os.path.join(scratch, ".prun-units")
     os.mkdir(marks)
 
     t0 = time.perf_counter()
     jobs = max(1, min(a.j or os.cpu_count() or 2, len(units) or 1))
-    try:
-        results = _run_all([(i, k, ids) for i, (k, ids, _) in enumerate(units)],
-                           jobs, start, marks)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+    results = _run_all([(i, k, ids) for i, (k, ids, _) in enumerate(units)],
+                       jobs, start, marks)
     wall = time.perf_counter() - t0
     sys.stderr.write("\n")
 
@@ -326,6 +367,7 @@ def main(argv=None) -> int:
     xpass = [x for r in results.values() for x in r["xpass"]]
     times = {k: v for r in results.values() for k, v in r["times"].items()}
     budgets = {k: v for r in results.values() for k, v in r["budgets"].items()}
+    cpus = {k: v for r in results.values() for k, v in r["cpu"].items()}
     for t, tb in fails:
         print("=" * 70 + f"\nFAIL: {t}\n" + "-" * 70 + f"\n{tb}")
     for t in xpass:
@@ -338,23 +380,26 @@ def main(argv=None) -> int:
 
     slowest = sorted(times.items(), key=lambda kv: -kv[1])[:a.slowest]
     if slowest:
-        print(f"Slowest {len(slowest)} tests:")
+        print(f"Slowest {len(slowest)} tests (wall, CPU):")
         for k, v in slowest:
-            print(f"  {v:6.2f}s  {k}")
+            print(f"  {v:6.2f}s {cpus.get(k, 0.0):6.2f}s  {k}")
+    # Judged on CPU time (the test's process and the programs it waited for):
+    # wall time mostly measures how many other tests were running.
     factor = LOAD_FACTOR if jobs > 1 else 1.0
-    allowed = {k: factor * budgets.get(k, BUDGET[tier(k)]) for k in times}
-    over = sorted(((k, v, allowed[k]) for k, v in times.items() if v > allowed[k]),
+    allowed = {k: factor * budgets.get(k, BUDGET[tier(k)]) for k in cpus}
+    over = sorted(((k, v, allowed[k]) for k, v in cpus.items() if v > allowed[k]),
                   key=lambda x: -x[1])
     if over:
         print(f"{'FAIL' if a.strict_budget else 'warning'}: {len(over)} test(s) over their "
-              f"time budget (fast {BUDGET['fast']}s, slow {BUDGET['slow']}s, or "
+              f"time budget in CPU time (fast {BUDGET['fast']}s, slow {BUDGET['slow']}s, or "
               f"`fixture.budget`; times {factor:g} with -j{jobs}):")
         for k, v, b in over:
             print(f"  {v:6.2f}s > {b:g}s  {k}")
 
-    cpu = sum(r["s"] for r in results.values())
+    summed = sum(r["s"] for r in results.values())
+    cpu = sum(r.get("c", 0.0) for r in results.values())
     print(f"Ran {run} tests in {wall:.1f}s with -j{jobs} ({len(units)} units, "
-          f"{cpu:.1f}s summed, skipped={skip})")
+          f"{summed:.1f}s summed, {cpu:.1f}s CPU, skipped={skip})")
     if times_file and run:
         prev.update({k: round(v, 3) for k, v in times.items()})
         # Replaced, never rewritten in place: two runs at once (two checkouts,

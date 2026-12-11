@@ -372,7 +372,8 @@ class Pushes(DoCase):
     def test_the_commit_id_is_the_rebased_one_when_the_push_found_the_remote_moved(self):
         remote = self.sb.empty_repo(self.sb.root / "remote.git", bare=True)
         self.git("remote", "add", "origin", str(remote))
-        self.git("push", "-q", "origin", "main")
+        # the remote's starting point: no P1 run (it has its own tests)
+        self.git("push", "-q", "--no-verify", "origin", "main")
         other = self.sb.root / "other"
         self.sb.git(self.sb.root, "clone", "-q", str(remote), str(other), extra=self.env)
         # a clone has no identity, and git cannot make one up on a host with no domain name

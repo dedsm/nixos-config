@@ -236,7 +236,8 @@ class PostCommit(HookCase):
         self.remote = self.sb.root / "remote.git"
         self.sb.empty_repo(self.remote, bare=True)
         self.git("remote", "add", "origin", str(self.remote))
-        self.git("push", "-q", "origin", "main")
+        # the remote's starting point: no P1 run (it has its own tests)
+        self.git("push", "-q", "--no-verify", "origin", "main")
 
     def remote_head(self) -> str:
         return self.sb.run(["git", "--git-dir", self.remote, "rev-parse", "main"],
@@ -333,7 +334,9 @@ class PostCommit(HookCase):
                     return b.RunResult("ok", "", "")
                 return real_run(cmd, timeout, **kw)
             b._run = run
-        r = self.sb.brain("hook", "post-commit", extra=self.env, cwd=self.store, setup=setup)
+        # BRAIN_TEST_WARM: under BRAIN_TEST=1 the hook starts no warm otherwise
+        r = self.sb.brain("hook", "post-commit", extra={**self.env, "BRAIN_TEST_WARM": "1"},
+                          cwd=self.store, setup=setup)
         return r, started
 
     def test_a_detached_head_pushes_nothing(self):

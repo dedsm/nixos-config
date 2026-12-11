@@ -49,7 +49,8 @@ class TwoMachinesCase(SandboxCase):
             sb.git(self.a, "branch", "-m", self.BRANCH)
             sb.git(self.remote, "symbolic-ref", "HEAD", f"refs/heads/{self.BRANCH}")
         sb.git(self.a, "remote", "add", "origin", str(self.remote))
-        sb.git(self.a, "push", "-q", "-u", "origin", self.BRANCH)
+        # the remote's starting point: no P1 run (it has its own tests)
+        sb.git(self.a, "push", "-q", "--no-verify", "-u", "origin", self.BRANCH)
         self.b = sb.root / "b"
         r = sb.brain("clone", self.remote, self.b, "--key-file", sb.root / "keys" / "a.key")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

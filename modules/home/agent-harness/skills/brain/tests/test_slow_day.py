@@ -78,7 +78,8 @@ class Remote(WorkloadStore):
         bare = self.sb.root / "origin.git"
         self.sb.empty_repo(bare, bare=True)
         self.sb.git(self.store, "remote", "add", "origin", str(bare))
-        self.sb.git(self.store, "push", "-q", "-u", "origin", "main")
+        # the remote's starting point: no P1 run (it has its own tests)
+        self.sb.git(self.store, "push", "-q", "--no-verify", "-u", "origin", "main")
         self.log = self.sb.root / "git.log"
         wrapper = self.sb.root / "gitlog"
         wrapper.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_GIT_LOG"\n'

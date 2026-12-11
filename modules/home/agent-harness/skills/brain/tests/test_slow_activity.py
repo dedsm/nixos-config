@@ -602,7 +602,9 @@ class Warming(History):
         self.commit("2026-11-01")               # hooks skipped: no cache yet
         self.assertEqual(self.cache_files(), [])
         started = []
-        with mock.patch.dict(os.environ, {**self.sb.env, **self.env}, clear=True):
+        # BRAIN_TEST_WARM: under BRAIN_TEST=1 the hook starts no warm otherwise
+        env = {**self.sb.env, **self.env, "BRAIN_TEST_WARM": "1"}
+        with mock.patch.dict(os.environ, env, clear=True):
             b = load_brain()
             real_run = b._run
 
@@ -633,7 +635,8 @@ class Warming(History):
                 got.append(f.read())
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
-        env = {**self.sb.env, **self.env, "BRAIN_T_MARK": "passed-through"}
+        env = {**self.sb.env, **self.env, "BRAIN_T_MARK": "passed-through",
+               "BRAIN_TEST_WARM": "1"}
         with mock.patch.dict(os.environ, env, clear=True):
             b = load_brain()
             real = b._self_command()

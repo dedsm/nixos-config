@@ -18,6 +18,11 @@ symlink to one shim per test process, with the mode and files in a sidecar
 (`dstask.json`): macOS assesses every executable with new content on its first
 run (~130 ms), so a shim whose text named each test's files would pay that in
 every test. The sidecar's values are the defaults; the variables above win.
+
+`run_inproc(cmd, kwargs)` is `subprocess.run(cmd, **kwargs)` of an installed
+shim without the process: what a fast test's in-process CLI call runs instead
+(`Sandbox.inproc`), the same output, exit code and argv log. The `timeout` mode
+still runs the real shim, so that a timeout really elapses.
 """
 
 from __future__ import annotations
@@ -67,12 +72,16 @@ def _resolved() -> list:
         return json.load(fh)
 
 
+def _load_sidecar(shim: str) -> None:
+    sidecar = shim + ".json"
+    if os.path.exists(sidecar):
+        with open(sidecar, encoding="utf-8") as fh:
+            _CONF.update(json.load(fh))
+
+
 def main(argv: list) -> int:
     if argv[:1] == ["--shim"]:          # run through an installed shim: its sidecar
-        sidecar = argv[1] + ".json"
-        if os.path.exists(sidecar):
-            with open(sidecar, encoding="utf-8") as fh:
-                _CONF.update(json.load(fh))
+        _load_sidecar(argv[1])
         argv = argv[2:]
     log = os.environ.get("FAKE_DSTASK_ARGV")
     if log:
@@ -96,6 +105,41 @@ def main(argv: list) -> int:
         return 0
     print(f"fake_dstask: unknown FAKE_DSTASK_MODE {mode!r}", file=sys.stderr)
     return 2
+
+
+def run_inproc(cmd: list, kwargs: dict):
+    """`subprocess.run(cmd, **kwargs)` where cmd[0] is a shim `install` made:
+    main() in this process under the call's environment, its output captured.
+    None in the `timeout` mode: the caller runs the real shim."""
+    import contextlib  # noqa: PLC0415 — not on the fake's own start-up path
+    import io  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    env = kwargs.get("env")
+    saved = dict(os.environ)
+    if env is not None:
+        os.environ.clear()
+        os.environ.update(env)
+    try:
+        _CONF.clear()
+        _load_sidecar(str(cmd[0]))
+        if _setting("mode", "json") == "timeout":
+            return None
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([str(a) for a in cmd[1:]])
+    finally:
+        _CONF.clear()
+        if env is not None:
+            os.environ.clear()
+            os.environ.update(saved)
+    stdout, stderr = out.getvalue(), err.getvalue()
+    if not (kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding")):
+        stdout, stderr = stdout.encode(), stderr.encode()
+    if not (kwargs.get("capture_output") or kwargs.get("stdout") is subprocess.PIPE):
+        stdout = stderr = None
+    if kwargs.get("check") and code:
+        raise subprocess.CalledProcessError(code, cmd, stdout, stderr)
+    return subprocess.CompletedProcess(cmd, code, stdout, stderr)
 
 
 _SHIM = None

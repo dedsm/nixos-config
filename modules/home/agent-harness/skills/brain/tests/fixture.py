@@ -13,10 +13,13 @@ this process (`Sandbox.brain`; `spawn=True` for a test of the process itself).
 
 Speed (see "Writing tests" in docs/brain-skill.md, which every new test
 follows, and the meta-tests in test_fast_suite_rules.py that enforce it):
-brain.py is compiled once per process; `mkstore` builds each store variant
-once per process (a template, in a sandbox of its own) and copies it; gpg
-agents are killed only for a sandbox that used gpg. Run the suite with
-`tests/prun.py` (parallel; `--fast` for the fast tier, or name files).
+brain.py is compiled once per process, and spawned CLIs, hooks and the
+post-commit warm reuse it (`_launcher`, BRAIN_TEST_SELF); `mkstore` builds each
+store variant once (a template, in a sandbox of its own) and copies it; gpg
+agents are killed only for a sandbox that used gpg. Under `tests/prun.py`
+(parallel; `--fast` for the fast tier, or name files) the compiled code, the
+templates and the GPG keys are made once per run for every worker
+(SHARED_ENV), not once per worker process.
 """
 
 from __future__ import annotations
@@ -25,14 +28,17 @@ import atexit
 import contextlib
 import importlib.util
 import io
+import json
 import marshal
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 
@@ -76,7 +82,16 @@ INHERITED_DROP = CLOCK_VARS + (
     # for pinentry, a terminal for gpg) or forbid it (run by git): a test
     # decides that with BRAIN_TEST_PINENTRY, never the machine running it.
     "DISPLAY", "WAYLAND_DISPLAY", "GPG_TTY", "GIT_EXEC_PATH", "BRAIN_TEST_PINENTRY",
+    # The other test-only switches: a test sets them itself (BRAIN_TEST_SELF:
+    # every slow-tier sandbox, see Sandbox).
+    "BRAIN_TEST_CLOCK_BUDGET", "BRAIN_TEST_WARM", "BRAIN_TEST_SELF", "BRAIN_TESTS_SHARED",
 )
+
+# Set by tests/prun.py: a directory of this run's own (removed with the run's
+# scratch directory) where the templates and the launcher are built once for
+# every worker process, not once per process. Unset (unittest run directly):
+# once per process.
+SHARED_ENV = "BRAIN_TESTS_SHARED"
 
 
 # Programs that start (or are) a gpg-agent: a sandbox that ran one kills its
@@ -88,6 +103,15 @@ GPG_TOOLS = ("gpg", "gpg2", "gpg-agent", "gpgconf", "gpg-connect-agent", "git-cr
 # That cost lands on whichever test asks first, so tests/prun.py takes it out
 # of that test's time before judging its budget.
 setup_seconds = 0.0
+# The CPU seconds (this process and its waited-for children) of the same setup:
+# prun judges a test's budget on its CPU time, less this.
+setup_cpu = 0.0
+
+
+def cpu_seconds() -> float:
+    """CPU time so far of this process and of the children it has waited for."""
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
 
 
 _setup_depth = 0
@@ -99,8 +123,8 @@ def _setup_cost():
     (a template store compiles brain.py, probes the CLI and builds a variant on
     top of the base store): counting each would subtract the same seconds
     twice and give a test a negative time."""
-    global setup_seconds, _setup_depth
-    t0 = time.perf_counter()
+    global setup_seconds, setup_cpu, _setup_depth
+    t0, c0 = time.perf_counter(), cpu_seconds()
     _setup_depth += 1
     try:
         yield
@@ -108,6 +132,32 @@ def _setup_cost():
         _setup_depth -= 1
         if _setup_depth == 0:
             setup_seconds += time.perf_counter() - t0
+            setup_cpu += cpu_seconds() - c0
+
+
+def _shared_dir() -> Path | None:
+    d = os.environ.get(SHARED_ENV)
+    return Path(d) if d else None
+
+
+@contextlib.contextmanager
+def _built_once(path: Path):
+    """Yields True to the one process of the run that is to build `path` (a
+    directory under the shared one), False to every other: they wait on the
+    lock until it is built. A build that failed half-way (no `.built` mark)
+    is removed and redone by the next process that asks."""
+    import fcntl  # noqa: PLC0415 — POSIX only, as the suite is
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(f"{path}.lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if (path / ".built").exists():
+            yield False
+            return
+        if path.exists():
+            shutil.rmtree(path)
+        path.mkdir()
+        yield True
+        (path / ".built").write_text("", encoding="utf-8")
 
 
 _CODE = None
@@ -115,11 +165,19 @@ _CODE = None
 
 def _brain_code():
     """brain.py compiled once per test process: every load_brain() and every
-    spawned CLI reuses it instead of recompiling ~10k lines (40 ms a time)."""
+    spawned CLI reuses it instead of recompiling ~15k lines (about half a
+    second a time). In a prun run, once per run: the first process marshals
+    it into the shared launcher (`_launcher`), the others load that."""
     global _CODE
     if _CODE is None:
         with _setup_cost():
-            _CODE = compile(BRAIN_PY.read_bytes(), str(BRAIN_PY), "exec", dont_inherit=True)
+            shared = _shared_dir()
+            cached = shared / "launch" / "brain.code" if shared else None
+            if cached is not None and (cached.parent / ".built").exists():
+                _CODE = marshal.loads(cached.read_bytes())
+            else:
+                _CODE = compile(BRAIN_PY.read_bytes(), str(BRAIN_PY), "exec",
+                                dont_inherit=True)
     return _CODE
 
 
@@ -137,28 +195,47 @@ _LAUNCH = None
 
 def _launcher() -> tuple:
     """(launch.py, brain.code): the CLI's code object marshalled once per test
-    process and run as __main__ with __file__ and argv[0] = brain.py, so a
-    spawned CLI behaves as `python brain.py` without compiling it again."""
+    process (once per run under prun, in the shared directory) and run as
+    __main__ with __file__ and argv[0] = brain.py, so a spawned CLI behaves as
+    `python brain.py` without compiling it again."""
     global _LAUNCH
     if _LAUNCH is None:
-        code = _brain_code()
-        d = Path(tempfile.mkdtemp(prefix="bl"))
-        atexit.register(shutil.rmtree, d, True)
-        (d / "brain.code").write_bytes(marshal.dumps(code))
-        (d / "launch.py").write_text(
-            "def _run():\n"
-            "    import marshal, sys\n"
-            "    with open(sys.argv[1], 'rb') as f:\n"
-            "        code = marshal.load(f)\n"
-            "    sys.argv = sys.argv[2:]\n"
-            "    g = sys.modules['__main__'].__dict__\n"
-            "    for k in [k for k in g if k not in ('__name__', '__builtins__')]:\n"
-            "        del g[k]\n"
-            "    g['__file__'] = sys.argv[0]\n"
-            "    exec(code, g)\n"
-            "_run()\n", encoding="utf-8")
+        with _setup_cost():
+            shared = _shared_dir()
+            if shared is None:
+                d = Path(tempfile.mkdtemp(prefix="bl"))
+                atexit.register(shutil.rmtree, d, True)
+                _write_launcher(d)
+            else:
+                d = shared / "launch"
+                with _built_once(d) as build:
+                    if build:
+                        _write_launcher(d)
         _LAUNCH = (str(d / "launch.py"), str(d / "brain.code"))
     return _LAUNCH
+
+
+def self_command() -> str:
+    """BRAIN_TEST_SELF for a slow-tier sandbox: the launcher, so the hooks and
+    the post-commit warm a test's CLI starts (`_self_command` in brain.py,
+    honoured under BRAIN_TEST=1 only) do not compile brain.py again each."""
+    return shlex.join([PYTHON, *_launcher(), str(BRAIN_PY)])
+
+
+def _write_launcher(d: Path) -> None:
+    (d / "brain.code").write_bytes(marshal.dumps(_brain_code()))
+    (d / "launch.py").write_text(
+        "def _run():\n"
+        "    import marshal, sys\n"
+        "    with open(sys.argv[1], 'rb') as f:\n"
+        "        code = marshal.load(f)\n"
+        "    sys.argv = sys.argv[2:]\n"
+        "    g = sys.modules['__main__'].__dict__\n"
+        "    for k in [k for k in g if k not in ('__name__', '__builtins__')]:\n"
+        "        del g[k]\n"
+        "    g['__file__'] = sys.argv[0]\n"
+        "    exec(code, g)\n"
+        "_run()\n", encoding="utf-8")
 
 
 def tree_bytes(root: Path, skip=(".git",)) -> dict:
@@ -240,6 +317,44 @@ def _variant_full() -> list:
 VARIANTS = {"series": _variant_series, "full": _variant_full}
 
 
+class _InprocSubprocess:
+    """The `subprocess` module as an in-process CLI call sees it when the
+    sandbox registers programs in `Sandbox.inproc`: `run` of such a program
+    calls its function (a CompletedProcess, or None to run it for real),
+    everything else is the real module. brain.py's `_run` is unchanged around
+    it: the same timeouts, results and refusals."""
+
+    def __init__(self, fakes: dict):
+        self._fakes = fakes
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def run(self, cmd, **kwargs):
+        fake = self._fakes.get(str(cmd[0])) if cmd else None
+        result = fake(list(cmd), kwargs) if fake is not None else None
+        return result if result is not None else subprocess.run(cmd, **kwargs)
+
+
+def _template(name: str, fast: bool, build):
+    """The sandbox (its `root` and `gnupghome`) holding the template `name`,
+    which `build(sandbox)` builds into it. Once per process; under prun once
+    per run: in the shared directory, by the first process that asks, while
+    the others wait for it (`_built_once`). Per process all the same when the
+    shared path would put gpg-agent's socket past the platform's limit."""
+    shared = _shared_dir()
+    root = shared / "t" / name if shared else None
+    if root is None or len(str(root / "g" / _LONGEST_SOCKET)) >= SOCKET_PATH_MAX:
+        tsb = Sandbox(fast=fast)
+        atexit.register(tsb.close)
+        build(tsb)
+        return tsb
+    with _built_once(root) as first:
+        if first:
+            build(Sandbox(fast=fast, root=root))
+    return types.SimpleNamespace(root=root, gnupghome=root / "g")
+
+
 class Sandbox:
     """One isolated scratch environment. `env` is the base environment every
     subprocess gets; pass `extra` to add to it and `unset` to drop names.
@@ -248,10 +363,17 @@ class Sandbox:
     program (or by a test that made the CLI run one): only then does `close`
     kill the sandbox's gpg-agent."""
 
-    def __init__(self, fast: bool = False):
+    def __init__(self, fast: bool = False, root: Path | None = None):
         self.fast = fast
         self.used_gpg = False
-        self.root = Path(tempfile.mkdtemp(prefix="bt"))
+        # {program path: run(cmd, kwargs)}: what an in-process CLI call runs in
+        # this process instead of spawning that program (`_InprocSubprocess`).
+        self.inproc: dict = {}
+        if root is None:
+            self.root = Path(tempfile.mkdtemp(prefix="bt"))
+        else:                       # a shared template's (`_template`), made empty
+            self.root = root
+            root.mkdir(parents=True, exist_ok=True)
         self.home = self.root / "home"
         self.home.mkdir()
         self.gnupghome = _short_gnupghome(self.root)
@@ -279,6 +401,8 @@ class Sandbox:
                                 "tier' >&2\nexit 127\n", encoding="utf-8")
                 stub.chmod(0o755)
             env["PATH"] = f"{blocked}{os.pathsep}{env.get('PATH', '')}"
+        else:
+            env["BRAIN_TEST_SELF"] = self_command()
         self.env = env
 
     # -- processes ----------------------------------------------------------
@@ -334,6 +458,8 @@ class Sandbox:
                     time.tzset()
                 try:
                     mod = load_brain()
+                    if self.inproc:
+                        mod.subprocess = _InprocSubprocess(self.inproc)
                     if setup is not None:
                         setup(mod)
                     code = mod.main()
@@ -446,19 +572,22 @@ class Sandbox:
         `variant` names an entry of VARIANTS: that store plus the commits the
         variant adds (through the real gate), built once per process too.
 
-        Built once per process and variant (`_build_store`, in a sandbox of its
-        own, so key generation and git-crypt setup happen once) and copied
-        here: the copy differs from a fresh build only in the absolute paths
-        git's config names, which are rewritten to the copy's."""
+        Built once per process and variant, or once per run under prun
+        (`_template`; `_build_store`, in a sandbox of its own, so key
+        generation and git-crypt setup happen once) and copied here: the copy
+        differs from a fresh build only in the absolute paths git's config
+        names, which are rewritten to the copy's."""
         if variant is not None and variant not in VARIANTS:
             raise ValueError(f"unknown store variant {variant!r} (add it to VARIANTS)")
         key = (self.fast, bool(plain) and self.has_crypt(), variant)
         if key not in _TEMPLATES:
             with _setup_cost():
-                tsb = Sandbox(fast=self.fast)
-                atexit.register(tsb.close)
-                _TEMPLATES[key] = (tsb, tsb._build_store("tpl", plain, variant))
-        tsb, built = _TEMPLATES[key]
+                tname = (f"store-{'f' if key[0] else 's'}{'p' if key[1] else 'e'}-"
+                         f"{variant or 'base'}")
+                _TEMPLATES[key] = _template(
+                    tname, self.fast, lambda tsb: tsb._build_store("tpl", plain, variant))
+        tsb = _TEMPLATES[key]
+        built = tsb.root / "tpl"
         store = self.root / name
         if store.exists():
             shutil.rmtree(store)
@@ -542,54 +671,56 @@ class Sandbox:
 
     def gpg_keys(self) -> dict:
         """Throwaway GPG keys in this sandbox's GNUPGHOME, generated once per
-        process (in a sandbox of their own) and copied here; never the real
-        keyring. {name: fingerprint}:
+        process, or once per run under prun (`_template`, in a sandbox of
+        their own), and copied here; never the real keyring. {name: fingerprint}:
           main      primary (certify+sign) with an encryption subkey
           main-sign a signing-only subkey of main (a card's `user.signingkey`)
           noenc     a sign-only key with no encryption subkey
           dup-a, dup-b  two keys that share the user id dup@example.invalid"""
         if not _GPG_TEMPLATE:
             with _setup_cost():
-                tsb = Sandbox(fast=self.fast)
-                atexit.register(tsb.close)
-                tsb.used_gpg = True
-                gpg = shutil.which("gpg", path=tsb.env.get("PATH")) or "gpg"
-                quick = [gpg, "--batch", "--pinentry-mode", "loopback", "--passphrase", ""]
+                def build(tsb):
+                    tsb.used_gpg = True
+                    gpg = shutil.which("gpg", path=tsb.env.get("PATH")) or "gpg"
+                    quick = [gpg, "--batch", "--pinentry-mode", "loopback", "--passphrase", ""]
 
-                def fpr(uid, sub=False):
-                    out = tsb.run([gpg, "--batch", "--with-colons", "--list-keys", uid],
-                                  check=True).stdout.splitlines()
-                    recs = [ln.split(":") for ln in out]
-                    if sub:
-                        last = None
-                        for i, f in enumerate(recs):
-                            if f[0] == "sub" and "s" in f[11]:
-                                last = recs[i + 1][9]
-                        return last
-                    return next(f[9] for f in recs if f[0] == "fpr")
-                tsb.run([*quick, "--quick-gen-key", "Main <main@example.invalid>", "ed25519",
-                         "cert,sign", "never"], check=True)
-                keys = {"main": fpr("main@example.invalid")}
-                tsb.run([*quick, "--quick-add-key", keys["main"], "cv25519", "encr", "never"],
-                        check=True)
-                tsb.run([*quick, "--quick-add-key", keys["main"], "ed25519", "sign", "never"],
-                        check=True)
-                keys["main-sign"] = fpr("main@example.invalid", sub=True)
-                tsb.run([*quick, "--quick-gen-key", "Noenc <noenc@example.invalid>", "ed25519",
-                         "cert,sign", "never"], check=True)
-                keys["noenc"] = fpr("noenc@example.invalid")
-                for n in ("a", "b"):
-                    tsb.run([*quick, "--quick-gen-key", f"Dup {n} <dup@example.invalid>",
-                             "default", "default", "never"], check=True)
-                recs = [ln.split(":") for ln in tsb.run(
-                    [gpg, "--batch", "--with-colons", "--list-keys", "dup@example.invalid"],
-                    check=True).stdout.splitlines()]
-                prim = [recs[i + 1][9] for i, f in enumerate(recs)
-                        if f[0] == "pub" and recs[i + 1][0] == "fpr"]
-                keys["dup-a"], keys["dup-b"] = prim
-                gpgconf = shutil.which("gpgconf", path=tsb.env.get("PATH"))
-                if gpgconf:
-                    tsb.run([gpgconf, "--kill", "all"])
+                    def fpr(uid, sub=False):
+                        out = tsb.run([gpg, "--batch", "--with-colons", "--list-keys", uid],
+                                      check=True).stdout.splitlines()
+                        recs = [ln.split(":") for ln in out]
+                        if sub:
+                            last = None
+                            for i, f in enumerate(recs):
+                                if f[0] == "sub" and "s" in f[11]:
+                                    last = recs[i + 1][9]
+                            return last
+                        return next(f[9] for f in recs if f[0] == "fpr")
+                    tsb.run([*quick, "--quick-gen-key", "Main <main@example.invalid>", "ed25519",
+                             "cert,sign", "never"], check=True)
+                    keys = {"main": fpr("main@example.invalid")}
+                    tsb.run([*quick, "--quick-add-key", keys["main"], "cv25519", "encr", "never"],
+                            check=True)
+                    tsb.run([*quick, "--quick-add-key", keys["main"], "ed25519", "sign", "never"],
+                            check=True)
+                    keys["main-sign"] = fpr("main@example.invalid", sub=True)
+                    tsb.run([*quick, "--quick-gen-key", "Noenc <noenc@example.invalid>", "ed25519",
+                             "cert,sign", "never"], check=True)
+                    keys["noenc"] = fpr("noenc@example.invalid")
+                    for n in ("a", "b"):
+                        tsb.run([*quick, "--quick-gen-key", f"Dup {n} <dup@example.invalid>",
+                                 "default", "default", "never"], check=True)
+                    recs = [ln.split(":") for ln in tsb.run(
+                        [gpg, "--batch", "--with-colons", "--list-keys", "dup@example.invalid"],
+                        check=True).stdout.splitlines()]
+                    prim = [recs[i + 1][9] for i, f in enumerate(recs)
+                            if f[0] == "pub" and recs[i + 1][0] == "fpr"]
+                    keys["dup-a"], keys["dup-b"] = prim
+                    gpgconf = shutil.which("gpgconf", path=tsb.env.get("PATH"))
+                    if gpgconf:
+                        tsb.run([gpgconf, "--kill", "all"])
+                    (tsb.root / "keys.json").write_text(json.dumps(keys), encoding="utf-8")
+                tsb = _template(f"gpg-{'f' if self.fast else 's'}", self.fast, build)
+                keys = json.loads((tsb.root / "keys.json").read_text(encoding="utf-8"))
                 _GPG_TEMPLATE.append((tsb, keys))
         tsb, keys = _GPG_TEMPLATE[0]
         self.used_gpg = True

@@ -496,7 +496,8 @@ class PrePush(StoreCase):
         super().setUp()
         self.remote = self.sb.empty_repo(self.sb.root / "remote.git", bare=True)
         self.git("remote", "add", "origin", str(self.remote))
-        self.git("push", "-q", "-u", "origin", "main")
+        # the remote's starting point: no P1 run (it has its own tests)
+        self.git("push", "-q", "--no-verify", "-u", "origin", "main")
 
     def push(self, *refs):
         return self.git("push", "origin", *refs, check=False)
@@ -919,7 +920,8 @@ class UnlockedClone(StoreCase):
         super().setUp()
         self.remote = self.sb.empty_repo(self.sb.root / "remote.git", bare=True)
         self.git("remote", "add", "origin", str(self.remote))
-        self.git("push", "-q", "-u", "origin", "main")
+        # the remote's starting point: no P1 run (it has its own tests)
+        self.git("push", "-q", "--no-verify", "-u", "origin", "main")
         self.clone = self.sb.root / "c2"
         self.ok("clone", self.remote, self.clone, "--key-file", self.key, store=self.clone)
         for k, v in (("user.email", "t@example.invalid"), ("user.name", "t")):
@@ -965,7 +967,8 @@ class ConflictProcedure(StoreCase):
     def test_a_plaintext_stage_and_gits_own_message_are_refused(self):
         remote = self.sb.empty_repo(self.sb.root / "remote.git", bare=True)
         self.git("remote", "add", "origin", str(remote))
-        self.git("push", "-q", "-u", "origin", "main")
+        # the remote's starting point: no P1 run (it has its own tests)
+        self.git("push", "-q", "--no-verify", "-u", "origin", "main")
         c2 = self.sb.root / "c2"
         self.ok("clone", remote, c2, "--key-file", self.key, store=c2)
         for k, v in (("user.email", "t@example.invalid"), ("user.name", "t")):
@@ -992,8 +995,11 @@ class ConflictProcedure(StoreCase):
         r = self.git("commit", "-q", "-C", "REBASE_HEAD", check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("log.md: staged in plaintext", r.stderr)
-        # staged properly, git's own message (its `# Conflicts:` lines) is refused by G6
-        self.git("add", "log.md")
+        # staged properly, git's own message (its `# Conflicts:` lines) is refused by G6.
+        # --renormalize: the file is byte for byte what the bypass staged, so when
+        # the index was written in a later second than the file, a plain `add`
+        # trusts the stat data and keeps the plaintext (a flake under load)
+        self.git("add", "--renormalize", "log.md")
         self.assertG6Refused(self.git("commit", "--no-edit", check=False))
 
 

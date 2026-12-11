@@ -12,11 +12,12 @@ The Nix checks are `nix build .#checks.<system>.brain` (everything) and
 `.#checks.<system>.brain-fast`; a system rebuild runs no test.
 
 Every new test follows "Writing tests" in `docs/brain-skill.md`: in-process
-unless it tests the CLI boundary, stores from `Sandbox.mkstore`'s per-process
-templates, every program through the fixture, no sleeps, one behaviour per
-test, parallel-safe, within its tier's time budget. `test_fast_suite_rules.py`
-enforces what a scan can check.
+unless it tests the CLI boundary, stores from `Sandbox.mkstore`'s templates
+(built once per run under the runner), every program through the fixture, no
+sleeps, one behaviour per test, parallel-safe, within its tier's time budget.
+`test_fast_suite_rules.py` enforces what a scan can check.
 
-Time budgets are wall-clock times, which move with the machine's load, so an
-over-budget test is a warning. `--strict-budget` (fail the run on one) is for
-a run on an idle machine while tuning a test; no Nix check passes it.
+Time budgets are judged on a test's CPU time, which still moves with the
+machine's load (clock speeds, shared cores), so an over-budget test is a
+warning. `--strict-budget` (fail the run on one) is for a run on an idle
+machine while tuning a test; no Nix check passes it.
