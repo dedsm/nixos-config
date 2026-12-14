@@ -100,6 +100,7 @@
     ))
     docker-credential-gcr
     amazon-ecr-credential-helper
+    pkgs.unstable.awscli2
     jq
     yq
     fzf

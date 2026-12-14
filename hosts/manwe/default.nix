@@ -95,7 +95,6 @@
           })
           pkgs.unstable.synology-drive-client # unfree (lib/pkgs.nix)
           pkgs.unstable.ledger-live-desktop
-          pkgs.unstable.awscli2
         ];
       };
     root = ../../users/root.nix;
