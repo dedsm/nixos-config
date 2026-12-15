@@ -1,6 +1,7 @@
 // Render-snapshot harness for the pure decisions of the actions package, printed as lines: what a
 // hand-off does with the terminals herdr reports, whether ctrl-shift-s opens or closes the strip, which space is the brain's, when an edit tab is closed, the toast texts, the
-// hand-off texts and the argv the dialogs build. fixture.js is written by tests/ui/run.py.
+// hand-off texts and the argv the dialogs build. One render prints every decision table, each a block
+// headed by its name (`lines-<kind>`). fixture.js is written by tests/ui/run.py.
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { captureArgv, chipsFor, previewLine, whereLine } from "./capture.js";
@@ -32,7 +33,11 @@ const KINDS = {
 
 export default class Lines extends View {
   render(_cx) {
-    const lines = FIXTURE.cases.map((c) => `${c.name}: ${KINDS[FIXTURE.kind](c)}`);
-    return v_flex().size_full().children(lines.map((l, i) => div().id(`ln-${i}`).child(l)));
+    return v_flex().size_full().children(FIXTURE.tables.map((table) => {
+      const lines = table.cases.map((c) => `${c.name}: ${KINDS[table.kind](c)}`);
+      return v_flex().id(`lines-${table.kind}`)
+        .child(div().id("hd").child(`lines-${table.kind}`))
+        .children(lines.map((l, i) => div().id(`ln-${i}`).child(l)));
+    }));
   }
 }

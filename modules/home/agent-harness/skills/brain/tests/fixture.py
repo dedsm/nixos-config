@@ -251,6 +251,90 @@ def tree_bytes(root: Path, skip=(".git",)) -> dict:
     return out
 
 
+SCHEMAS = SKILL / "schemas"
+GOLDEN = HERE / "golden"
+_SCHEMA_CACHE: dict = {}
+
+
+def schema(name: str) -> dict:
+    """The JSON Schema of a contract, named "brain.day", "brain.day/1" or
+    "brain.day.v1.json" (major 1 when the name gives none)."""
+    if name.endswith(".json"):
+        fname = name
+    else:
+        base, _, major = name.partition("/")
+        fname = f"{base}.v{major or 1}.json"
+    if fname not in _SCHEMA_CACHE:
+        _SCHEMA_CACHE[fname] = json.loads((SCHEMAS / fname).read_text(encoding="utf-8"))
+    return _SCHEMA_CACHE[fname]
+
+
+def contract_errors(doc) -> list:
+    """Every way `doc` breaks the schema its own `schema` field names
+    ("<name>/<major>", tests/schemacheck.py); [] for a document that names no
+    contract (the notify state's integer `schema`, a list, a scalar). A
+    contract with no schema file is an error, never a pass."""
+    import schemacheck  # noqa: PLC0415 — beside this module
+    name = doc.get("schema") if isinstance(doc, dict) else None
+    if not isinstance(name, str):
+        return []
+    try:
+        sch = schema(name)
+    except FileNotFoundError:
+        return [f"$.schema: {name!r} has no schema file under schemas/"]
+    return schemacheck.check(doc, sch)
+
+
+def check_contract_output(args, stdout: str) -> None:
+    """Every JSON document a test's CLI call prints with `--json` is checked
+    against its contract's schema (`contract_errors`), whatever the test then
+    asserts: a test cannot read a document that breaks its contract."""
+    if "--json" not in map(str, args) or not stdout.strip():
+        return
+    try:
+        doc = json.loads(stdout)
+    except ValueError:
+        return                      # not a document (a refusal's text): the test's to judge
+    errors = contract_errors(doc)
+    if errors:
+        raise AssertionError(f"brain {' '.join(map(str, args))}: the output breaks "
+                             f"{doc.get('schema')}:\n  " + "\n  ".join(errors[:20]))
+
+
+def golden_norm(doc, stores=(), templates: bool = False) -> dict:
+    """`doc` as a golden document holds it: every path of `stores` written
+    `<store>` (resolved and as given), the templates directory `<templates>`
+    with `templates`, and a top-level `generated_at` as `<generated_at>`."""
+    text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    subs = {}
+    for store in stores:
+        for s in {str(Path(store).resolve()), str(store)}:
+            subs[s] = "<store>"
+    if templates:
+        for s in {str(TEMPLATES.resolve()), str(TEMPLATES)}:
+            subs[s] = "<templates>"
+    for s in sorted(subs, key=len, reverse=True):
+        text = text.replace(s, subs[s])
+    norm = json.loads(text)
+    if isinstance(norm, dict) and "generated_at" in norm:
+        norm["generated_at"] = "<generated_at>"
+    return norm
+
+
+def assert_golden(case: unittest.TestCase, name: str, doc, *, stores=(),
+                  templates: bool = False, normalise=None) -> None:
+    """`doc` (after `golden_norm`, then `normalise(norm)` when given) equals
+    tests/golden/<name>; BRAIN_UPDATE_GOLDEN=1 rewrites the file first."""
+    norm = golden_norm(doc, stores, templates)
+    if normalise is not None:
+        norm = normalise(norm)
+    path = GOLDEN / name
+    if os.environ.get("BRAIN_UPDATE_GOLDEN") == "1":
+        path.write_text(json.dumps(norm, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    case.assertTrue(path.exists(), f"{path}: missing (BRAIN_UPDATE_GOLDEN=1 writes it)")
+    case.assertEqual(json.loads(path.read_text(encoding="utf-8")), norm, name)
+
+
 def git_dates(date: str, time: str = "09:00:00", tz: str = "+01:00") -> dict:
     """Fixed author and committer dates for one commit."""
     stamp = f"{date}T{time}{tz}"
@@ -423,7 +507,9 @@ class Sandbox:
         PYTHONPATH, of signals), as does BRAIN_TEST_SPAWN=1 for a whole run.
         The slow tier spawns, unless `setup(module)` is given: it runs in
         this process, with `setup` patching the fresh module first (a fault
-        injected where no input can reach, such as an internal error)."""
+        injected where no input can reach, such as an internal error).
+        With `--json` in `args`, the printed document is checked against its
+        contract's schema (`check_contract_output`) before it is returned."""
         if setup is not None:
             if spawn:
                 raise ValueError("setup= patches this process: it cannot spawn")
@@ -431,9 +517,12 @@ class Sandbox:
         elif spawn is None:
             spawn = not self.fast or bool(os.environ.get("BRAIN_TEST_SPAWN"))
         if not spawn:
-            return self._brain_inproc(args, extra, unset, input_text, cwd, setup)
-        return self.run([PYTHON, *_launcher(), str(BRAIN_PY), *args], extra=extra, unset=unset,
-                        input_text=input_text, cwd=cwd, timeout=timeout)
+            r = self._brain_inproc(args, extra, unset, input_text, cwd, setup)
+        else:
+            r = self.run([PYTHON, *_launcher(), str(BRAIN_PY), *args], extra=extra, unset=unset,
+                         input_text=input_text, cwd=cwd, timeout=timeout)
+        check_contract_output(args, r.stdout)
+        return r
 
     def _brain_inproc(self, args, extra, unset, input_text, cwd,
                       setup=None) -> subprocess.CompletedProcess:

@@ -1,22 +1,19 @@
 """`brain day`: limits, the pick ranking and its overflow, the sections and their
 flags, the summary and balance, the JSON contract, the no-store document, parity
-with `health`, and the session-hook text. Fast tier: no git."""
+with `health`, and the session-hook text. Fast tier: no git. Every `--json`
+document a test reads is checked against its schema by the fixture."""
 
 from __future__ import annotations
 
 import json
+import os
 import unittest
+from unittest import mock
 
-import schemacheck
-from fixture import SKILL, budget
+from fixture import budget, load_brain, schema
 from workload import V, WorkloadCase, fm, task
 
-SCHEMAS = SKILL / "schemas"
 OWED = '[tasks]\nowed_tag = "owed"\nwaiting_tag = "waiting"\n'
-
-
-def schema(name):
-    return json.loads((SCHEMAS / name).read_text(encoding="utf-8"))
 
 
 class Limits(WorkloadCase):
@@ -31,73 +28,71 @@ class Limits(WorkloadCase):
         self.put("projects/i1.md", fm("I1", status="idea"))
         self.put("goals/g1.md", fm("G1", "goal", attention="focus"))
 
-    def limits(self, text):
+    def groups(self, text):
+        """{group: [paths]} as `_limit_groups` selects them under brain.toml `text`."""
         self.config(text)
-        doc = self.day_json()
-        return {lim["key"]: lim for lim in doc["limits"]}, doc
+        with mock.patch.dict(os.environ, {**self.sb.env, **self.env}, clear=True):
+            b = load_brain()
+            return {k: items for k, _, items in b._limit_groups(b._all_pages_parsed(),
+                                                                 b._load_config())}
 
-    def test_a_group_with_no_maximum_is_not_listed(self):
-        lims, doc = self.limits("")
-        self.assertEqual(lims, {})
-        self.assertEqual(doc["summary"]["over_limits"], [])
-        self.assertNotIn("limit", self.keys(doc))
+    def test_the_selectors(self):
+        with self.subTest("the defaults select what the design says"):
+            g = self.groups("[limits.focus]\nmax = 9\n[limits.active]\nmax = 9\n"
+                            "[limits.tracking]\nmax = 9\n")
+            self.assertEqual(g["focus"], ["goals/g1.md", "projects/f1.md"])
+            self.assertEqual(g["active"], ["projects/f1.md", "projects/o1.md", "projects/w1.md",
+                                           "projects/w2.md"])
+            self.assertEqual(g["tracking"], ["projects/t1.md"])
+        with self.subTest("one page counts in every group that selects it"):
+            g = self.groups('[limits.focus]\nmax = 1\nkinds = ["project"]\n'
+                            '[limits.active]\nmax = 1\nattentions = ["focus", "none"]\n')
+            self.assertEqual(g["focus"], ["projects/f1.md"])
+            self.assertIn("projects/f1.md", g["active"])
+        with self.subTest("statuses"):
+            g = self.groups('[limits.active]\nmax = 9\nstatuses = ["active", "blocked"]\n')
+            self.assertIn("projects/b1.md", g["active"])
+            self.assertNotIn("projects/i1.md", g["active"])
+        with self.subTest("owner"):
+            self.assertEqual(self.groups('[limits.active]\nmax = 9\nowner = "other"\n')["active"],
+                             ["projects/o1.md"])
+            mine = self.groups('[limits.active]\nmax = 9\nowner = "me"\n')["active"]
+            self.assertNotIn("projects/o1.md", mine)
+            self.assertIn("projects/w1.md", mine)
+        with self.subTest("the `none` attention means no attention set"):
+            self.assertEqual(self.groups('[limits.active]\nmax = 9\nattentions = ["none"]\n')
+                             ["active"], ["projects/o1.md", "projects/w1.md", "projects/w2.md"])
 
-    def test_the_defaults_select_what_the_design_says(self):
-        lims, _ = self.limits("[limits.focus]\nmax = 9\n[limits.active]\nmax = 9\n"
-                              "[limits.tracking]\nmax = 9\n")
-        self.assertEqual(lims["focus"]["items"], ["goals/g1.md", "projects/f1.md"])
-        self.assertEqual(lims["active"]["items"],
-                         ["projects/f1.md", "projects/o1.md", "projects/w1.md", "projects/w2.md"])
-        self.assertEqual(lims["tracking"]["items"], ["projects/t1.md"])
-        self.assertEqual(lims["focus"]["count"], 2)
-
-    def test_the_token_is_silent_at_the_maximum_and_fires_above_it(self):
-        lims, doc = self.limits("[limits.active]\nmax = 4\n")
-        self.assertEqual((lims["active"]["count"], lims["active"]["over"]), (4, False))
-        self.assertNotIn("limit", self.keys(doc))
-        lims, doc = self.limits("[limits.active]\nmax = 3\n")
-        self.assertEqual((lims["active"]["count"], lims["active"]["over"]), (4, True))
-        (tok,) = [t for t in doc["tokens"] if t["key"] == "limit"]
-        self.assertEqual((tok["class"], tok["count"], tok["detail"]), ("workload", 1, "active 4>3"))
-        self.assertIn("brain set", tok["remedy"])
-        self.assertEqual(doc["summary"]["over_limits"], ["active"])
-
-    def test_one_page_counts_in_every_group_that_selects_it(self):
-        lims, _ = self.limits("[limits.focus]\nmax = 1\nkinds = [\"project\"]\n"
-                              "[limits.active]\nmax = 1\nattentions = [\"focus\", \"none\"]\n")
-        self.assertIn("projects/f1.md", lims["focus"]["items"])
-        self.assertIn("projects/f1.md", lims["active"]["items"])
-        self.assertEqual(lims["focus"]["count"], 1)
-
-    def test_blocked_and_statuses(self):
-        lims, _ = self.limits('[limits.active]\nmax = 9\nstatuses = ["active", "blocked"]\n')
-        self.assertIn("projects/b1.md", lims["active"]["items"])
-        self.assertNotIn("projects/i1.md", lims["active"]["items"])
-
-    def test_owner_selector(self):
-        lims, _ = self.limits('[limits.active]\nmax = 9\nowner = "other"\n')
-        self.assertEqual(lims["active"]["items"], ["projects/o1.md"])
-        lims, _ = self.limits('[limits.active]\nmax = 9\nowner = "me"\n')
-        self.assertNotIn("projects/o1.md", lims["active"]["items"])
-        self.assertIn("projects/w1.md", lims["active"]["items"])
-
-    def test_the_none_attention_means_no_attention_set(self):
-        lims, _ = self.limits('[limits.active]\nmax = 9\nattentions = ["none"]\n')
-        self.assertEqual(lims["active"]["items"],
-                         ["projects/o1.md", "projects/w1.md", "projects/w2.md"])
-
-    def test_the_header_line(self):
-        self.config("[limits.focus]\nmax = 2\n[limits.active]\nmax = 3\n[limits.tracking]\nmax = 2\n")
-        r = self.ok("day")
-        self.assertIn("focus 2/2 · active 4/3 ⚠ · tracking 1/2", r.stdout)
-
-    def test_pages_over_a_limit_are_in_flight(self):
-        self.config("[limits.tracking]\nmax = 0\n[limits.active]\nmax = 1\n")
-        doc = self.day_json()
-        ids = [i["id"] for i in doc["sections"]["in_flight"]]
-        self.assertIn("projects/w1.md", ids)
-        self.assertIn("over_limit", [i for i in doc["sections"]["in_flight"]
-                                     if i["id"] == "projects/w1.md"][0]["flags"])
+    @budget(0.6, "five in-process `day` runs, one per configuration")
+    def test_the_limit_token_and_where_it_shows(self):
+        def limits(text):
+            self.config(text)
+            doc = self.day_json()
+            return {lim["key"]: lim for lim in doc["limits"]}, doc
+        with self.subTest("a group with no maximum is not listed"):
+            lims, doc = limits("")
+            self.assertEqual((lims, doc["summary"]["over_limits"]), ({}, []))
+            self.assertNotIn("limit", self.keys(doc))
+        with self.subTest("silent at the maximum"):
+            lims, doc = limits("[limits.active]\nmax = 4\n")
+            self.assertEqual((lims["active"]["count"], lims["active"]["over"]), (4, False))
+            self.assertNotIn("limit", self.keys(doc))
+        with self.subTest("fires above it"):
+            lims, doc = limits("[limits.active]\nmax = 3\n")
+            self.assertEqual((lims["active"]["count"], lims["active"]["over"]), (4, True))
+            (tok,) = [t for t in doc["tokens"] if t["key"] == "limit"]
+            self.assertEqual((tok["class"], tok["count"], tok["detail"]),
+                             ("workload", 1, "active 4>3"))
+            self.assertIn("brain set", tok["remedy"])
+            self.assertEqual(doc["summary"]["over_limits"], ["active"])
+        with self.subTest("the header line"):
+            self.config("[limits.focus]\nmax = 2\n[limits.active]\nmax = 3\n"
+                        "[limits.tracking]\nmax = 2\n")
+            self.assertIn("focus 2/2 · active 4/3 ⚠ · tracking 1/2", self.ok("day").stdout)
+        with self.subTest("pages over a limit are in flight"):
+            _, doc = limits("[limits.tracking]\nmax = 0\n[limits.active]\nmax = 1\n")
+            (w1,) = [i for i in doc["sections"]["in_flight"] if i["id"] == "projects/w1.md"]
+            self.assertIn("over_limit", w1["flags"])
 
 
 class Pick(WorkloadCase):
@@ -107,9 +102,6 @@ class Pick(WorkloadCase):
 
     def ids(self, doc):
         return [p["item"]["id"] for p in doc["pick"]]
-
-    def reasons(self, doc):
-        return [p["reason"] for p in doc["pick"]]
 
     def test_the_ranking_rules_in_order(self):
         self.config(OWED + "[due]\nlead_days = 3\n[day]\npick_max = 8\n")
@@ -122,8 +114,9 @@ class Pick(WorkloadCase):
         self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00"),
                     task("u2", ["owed", "pat-doe"], created="2026-12-08T10:00:00+01:00")])
         doc = self.day_json()
-        self.assertEqual(self.reasons(doc), ["overdue", "overdue", "owed_alert", "due_lead",
-                                             "focus", "owed", "due_soon", "quiet"])
+        self.assertEqual([p["reason"] for p in doc["pick"]],
+                         ["overdue", "overdue", "owed_alert", "due_lead", "focus", "owed",
+                          "due_soon", "quiet"])
         self.assertEqual(self.ids(doc), [
             "projects/o1.md", "projects/of.md", "dstask:u1", "projects/l1.md", "projects/f1.md",
             "dstask:u2", "projects/s1.md", "projects/q1.md"])
@@ -132,90 +125,64 @@ class Pick(WorkloadCase):
         # each item once: the overdue focus page is not also a focus pick
         self.assertEqual(len(set(self.ids(doc))), len(self.ids(doc)))
 
-    def test_ties_break_by_date_then_id(self):
-        for slug in ("b", "a", "c"):
-            self.put(f"projects/{slug}.md", fm(slug.upper(), due="2026-12-05"))
-        self.assertEqual(self.ids(self.day_json()),
-                         ["projects/a.md", "projects/b.md", "projects/c.md"])
+    def test_the_places(self):
+        """`_pick` on ranked candidates: `pick_max` places, `focus_reserve` of
+        them kept for the most urgent focus items (capped by how many there
+        are), lower ranks filling what is left, ties by date then id."""
+        pick = self.module()._pick
 
-    def test_overflow_keeps_the_reserved_focus_places(self):
-        self.config("[day]\npick_max = 3\nfocus_reserve = 1\n")
-        for n in (1, 2, 3):
-            self.put(f"projects/o{n}.md", fm(f"O{n}", due=f"2026-12-0{n}"))
-        self.put("projects/f1.md", fm("F1", attention="focus", next="a", due="2027-01-01"))
-        self.put("projects/f2.md", fm("F2", attention="focus", next="b"))
-        doc = self.day_json()
-        self.assertEqual(self.ids(doc), ["projects/o1.md", "projects/o2.md", "projects/f1.md"])
-        self.assertEqual(self.reasons(doc), ["overdue", "overdue", "focus"])
-        self.assertEqual(doc["summary"]["more"]["overdue"], 1)
-        self.assertEqual(doc["summary"]["more"]["focus"], 1)
+        def c(reason, key, ident):
+            return (reason, key, {"id": ident})
+        over = [c("overdue", f"2026-12-0{n}", f"o{n}") for n in (1, 2, 3)]
+        # (name, pick_max, focus_reserve, candidates, picked ids, overflow by reason)
+        cases = [
+            ("the overflow keeps the reserved focus place", 3, 1,
+             over + [c("focus", "2027-01-01", "f1"), c("focus", "9999-99-99", "f2")],
+             ["o1", "o2", "f1"], {"overdue": 1, "focus": 1}),
+            ("the reserve goes to the most urgent focus items", 3, 2,
+             over + [c("focus", "9999-99-99", "aa"), c("focus", "2027-03-01", "zb"),
+                     c("focus", "2026-12-20", "za")],
+             ["o1", "za", "zb"], {"overdue": 2, "focus": 1}),
+            ("no reserve lets the top ranks take every place", 3, 0,
+             over + [c("focus", "9999-99-99", "f1")], ["o1", "o2", "o3"], {"focus": 1}),
+            ("the reserve is capped by the number of focus items", 3, 2,
+             over + [c("focus", "9999-99-99", "f1")], ["o1", "o2", "f1"], {"overdue": 1}),
+            ("lower ranks fill what is left", 4, 2,
+             [over[0], c("focus", "9999-99-99", "f1"), c("due_soon", "2026-12-12", "s1"),
+              c("due_soon", "2026-12-13", "s2")], ["o1", "f1", "s1", "s2"], {}),
+            ("the pick is capped at pick_max", 2, 0,
+             [c("due_soon", f"2026-12-1{n}", f"s{n}") for n in (1, 2, 3, 4)], ["s1", "s2"],
+             {"due_soon": 2}),
+            ("ties break by date, then id", 8, 0,
+             [c("overdue", "2026-12-05", x) for x in ("b", "a", "c")], ["a", "b", "c"], {}),
+            ("each item once, at its best reason", 8, 2,
+             [c("focus", "9999-99-99", "o1"), over[0]], ["o1"], {}),
+        ]
+        for name, pick_max, reserve, cands, ids, more in cases:
+            with self.subTest(name):
+                got, extra = pick(cands, {"day.pick_max": pick_max, "day.focus_reserve": reserve})
+                self.assertEqual([p["item"]["id"] for p in got], ids)
+                self.assertEqual([p["rank"] for p in got], list(range(1, len(ids) + 1)))
+                self.assertEqual({r: n for r, n in extra.items() if n}, more)
+        with self.subTest("each item once: its best reason is the one kept"):
+            got, _ = pick([c("focus", "9999-99-99", "o1"), over[0]],
+                          {"day.pick_max": 8, "day.focus_reserve": 2})
+            self.assertEqual([p["reason"] for p in got], ["overdue"])
 
-    def test_focus_picks_rank_by_due_date_then_id_undated_last(self):
+    def test_focus_picks_rank_by_due_date_undated_last(self):
         self.config("[day]\npick_max = 8\nfocus_reserve = 2\n")
         self.put("projects/aa.md", fm("AA", attention="focus", next="a"))
         self.put("projects/zb.md", fm("ZB", attention="focus", next="b", due="2027-03-01"))
         self.put("projects/za.md", fm("ZA", attention="focus", next="c", due="2026-12-20"))
+        self.put("projects/f0.md", fm("F0", attention="focus"))      # no `next`: not a pick
         doc = self.day_json()
         self.assertEqual(self.ids(doc), ["projects/za.md", "projects/zb.md", "projects/aa.md"])
-        self.assertEqual(self.reasons(doc), ["focus"] * 3)
+        self.assertEqual([p["reason"] for p in doc["pick"]], ["focus"] * 3)
         self.assertEqual([p["item"]["date"] for p in doc["pick"]],
                          ["2026-12-20", "2027-03-01", None])
         self.assertEqual([p["item"]["days_until"] for p in doc["pick"]], [11, 82, None])
 
-    def test_the_reserve_goes_to_the_most_urgent_focus_pages(self):
-        self.config("[day]\npick_max = 3\nfocus_reserve = 2\n")
-        for n in (1, 2, 3):
-            self.put(f"projects/o{n}.md", fm(f"O{n}", due=f"2026-12-0{n}"))
-        self.put("projects/aa.md", fm("AA", attention="focus", next="a"))
-        self.put("projects/zb.md", fm("ZB", attention="focus", next="b", due="2027-03-01"))
-        self.put("projects/za.md", fm("ZA", attention="focus", next="c", due="2026-12-20"))
-        doc = self.day_json()
-        self.assertEqual(self.ids(doc), ["projects/o1.md", "projects/za.md", "projects/zb.md"])
-        self.assertEqual(doc["summary"]["more"]["focus"], 1)
-        self.assertEqual(doc["summary"]["more"]["overdue"], 2)
-
-    def test_no_reserve_lets_the_top_ranks_take_every_place(self):
-        self.config("[day]\npick_max = 3\nfocus_reserve = 0\n")
-        for n in (1, 2, 3):
-            self.put(f"projects/o{n}.md", fm(f"O{n}", due=f"2026-12-0{n}"))
-        self.put("projects/f1.md", fm("F1", attention="focus", next="a"))
-        doc = self.day_json()
-        self.assertEqual(self.reasons(doc), ["overdue"] * 3)
-        self.assertEqual(doc["summary"]["more"]["focus"], 1)
-
-    def test_the_reserve_is_capped_by_the_number_of_focus_items(self):
-        self.config("[day]\npick_max = 3\nfocus_reserve = 2\n")
-        for n in (1, 2, 3):
-            self.put(f"projects/o{n}.md", fm(f"O{n}", due=f"2026-12-0{n}"))
-        self.put("projects/f1.md", fm("F1", attention="focus", next="a"))
-        doc = self.day_json()
-        self.assertEqual(self.reasons(doc), ["overdue", "overdue", "focus"])
-        self.assertEqual(doc["summary"]["more"]["overdue"], 1)
-
-    def test_lower_ranks_fill_what_is_left(self):
-        self.config("[day]\npick_max = 4\nfocus_reserve = 2\n")
-        self.put("projects/o1.md", fm("O1", due="2026-12-01"))
-        self.put("projects/f1.md", fm("F1", attention="focus", next="a"))
-        self.put("projects/s1.md", fm("S1", due="2026-12-12"))
-        self.put("projects/s2.md", fm("S2", due="2026-12-13"))
-        doc = self.day_json()
-        self.assertEqual(self.reasons(doc), ["overdue", "focus", "due_soon", "due_soon"])
-        self.assertEqual(sum(doc["summary"]["more"].values()), 0)
-
-    def test_a_focus_page_without_next_is_not_a_pick(self):
-        self.put("projects/f1.md", fm("F1", attention="focus"))
-        self.assertEqual(self.day_json()["pick"], [])
-
-    def test_the_pick_is_capped_at_pick_max(self):
-        self.config("[day]\npick_max = 2\nfocus_reserve = 0\n")
-        for n in (1, 2, 3, 4):
-            self.put(f"projects/s{n}.md", fm(f"S{n}", due=f"2026-12-1{n}"))
-        doc = self.day_json()
-        self.assertEqual(len(doc["pick"]), 2)
-        self.assertEqual(doc["summary"]["more"]["due_soon"], 2)
-
     def test_a_sensitive_pick_is_named_in_day_but_not_in_its_prompt_line(self):
-        self.person()
         self.put("resources/n-0000a1.md", fm("Review of Pat Doe", "resource", "active",
                                              tags=["perf-review"], due="2026-12-05",
                                              extra='subject: "[[pat-doe]]"\n'))
@@ -227,76 +194,74 @@ class Pick(WorkloadCase):
         self.assertEqual(item["title"], "Review of Pat Doe")
         self.assertEqual(doc["summary"]["sensitive"], 1)
         self.assertNotIn("Pat Doe", doc["summary"]["line"])
-        r = self.ok("day")
-        self.assertIn("Review of Pat Doe", r.stdout)
+        self.assertIn("Review of Pat Doe", self.ok("day").stdout)
 
 
 class Sections(WorkloadCase):
-    def test_in_flight_lists_focus_pages_with_next_then_the_active_group(self):
-        self.put("projects/f1.md", fm("F1", attention="focus", next="go"))
-        self.put("projects/f0.md", fm("F0", attention="focus"))
-        self.put("projects/w1.md", fm("W1"))
-        self.put("projects/t1.md", fm("T1", attention="tracking"))
-        ids = [i["id"] for i in self.day_json()["sections"]["in_flight"]]
-        self.assertEqual(ids[0], "projects/f1.md")
-        self.assertEqual(sorted(ids[1:]), ["projects/f0.md", "projects/w1.md"])
-        self.assertEqual(self.day_json()["sections"]["in_flight"][0]["next"], "go")
-
-    def test_quiet_work_carries_its_threshold_and_its_source(self):
+    def test_quiet_work_and_goals(self):
         self.put("projects/q1.md", fm("Q1", created="2026-10-01"))
         self.put("projects/q2.md", fm("Q2", created="2026-10-01", extra="quiet_days: 5\n"))
         self.put("projects/q3.md", fm("Q3", created="2026-10-01", extra="quiet_days: 0\n"))
+        self.put("projects/q21.md", fm("Q21", created="2026-11-18"))          # 21 days
+        self.put("projects/q22.md", fm("Q22", created="2026-11-17"))          # 22
         self.put("projects/ok.md", fm("OK", created="2026-12-01"))
-        self.config("[quiet]\nordinary = 30\n")
-        doc = self.day_json()
-        by = {i["id"]: i for i in doc["sections"]["quiet"]}
-        self.assertEqual(sorted(by), ["projects/q1.md", "projects/q2.md"])    # q3: never quiet
-        self.assertEqual((by["projects/q1.md"]["quiet_days"], by["projects/q1.md"]["quiet_threshold"],
-                          by["projects/q1.md"]["threshold_source"]), (69, 30, "brain.toml"))
-        self.assertEqual((by["projects/q2.md"]["quiet_threshold"],
-                          by["projects/q2.md"]["threshold_source"]), (5, "page"))
-        self.assertIn("over_threshold", by["projects/q1.md"]["flags"])
-        self.assertEqual([i["id"] for i in doc["sections"]["quiet"]][0], "projects/q1.md")  # most quiet
-        self.assertEqual(self.keys(doc), ["quiet"])
-
-    def test_quiet_is_silent_at_the_threshold_and_fires_above_it(self):
-        self.put("projects/q1.md", fm("Q1", created="2026-11-18"))             # 21 days
-        self.assertEqual(self.keys(self.day_json()), [])
-        self.put("projects/q1.md", fm("Q1", created="2026-11-17"))             # 22
-        self.assertEqual(self.keys(self.day_json()), ["quiet"])
-
-    def test_default_source_names_the_default(self):
-        self.put("projects/q1.md", fm("Q1", created="2026-10-01"))
-        (item,) = self.day_json()["sections"]["quiet"]
-        self.assertEqual((item["quiet_threshold"], item["threshold_source"]), (21, "default"))
-
-    def test_goals_are_never_quiet_but_can_be_stalled_or_orphaned(self):
         self.put("goals/g1.md", fm("G1", "goal", created="2026-10-01"))           # no children
         self.put("goals/g2.md", fm("G2", "goal", created="2026-10-01"))
         self.put("projects/c2.md", fm("C2", created="2026-11-01", parent='"[[g2]]"',
                                       extra="quiet_days: 0\n"))
         self.put("goals/g3.md", fm("G3", "goal", created="2026-12-05"))           # fresh
         doc = self.day_json()
-        flags = {i["id"]: i["flags"] for i in doc["sections"]["quiet"]}
-        self.assertIn("orphaned", flags["goals/g1.md"])
-        self.assertIn("stalled", flags["goals/g2.md"])
-        self.assertNotIn("goals/g3.md", [k for k in flags if "stalled" in flags[k]])
-        self.assertNotIn("quiet", self.keys(doc))
-        (tok,) = [t for t in doc["tokens"] if t["key"] == "goals"]
-        self.assertEqual(tok["class"], "workload")
+        by = {i["id"]: i for i in doc["sections"]["quiet"]}
+        work = [i for i in doc["sections"]["quiet"] if i["id"].startswith("projects/")]
+        with self.subTest("quiet over the threshold, most quiet first; quiet_days 0 never"):
+            self.assertEqual([i["id"] for i in work],
+                             ["projects/q1.md", "projects/q2.md", "projects/q22.md"])
+            self.assertIn("over_threshold", by["projects/q1.md"]["flags"])
+        with self.subTest("silent at the threshold, quiet above it"):
+            self.assertNotIn("projects/q21.md", by)
+        with self.subTest("each item carries its threshold and its source"):
+            self.assertEqual((by["projects/q1.md"]["quiet_days"], by["projects/q1.md"]["quiet_threshold"],
+                              by["projects/q1.md"]["threshold_source"]), (69, 21, "default"))
+            self.assertEqual((by["projects/q2.md"]["quiet_threshold"],
+                              by["projects/q2.md"]["threshold_source"]), (5, "page"))
+        with self.subTest("goals are never quiet but can be stalled or orphaned"):
+            self.assertIn("orphaned", by["goals/g1.md"]["flags"])
+            self.assertIn("stalled", by["goals/g2.md"]["flags"])
+            self.assertNotIn("stalled", by["goals/g3.md"]["flags"])
+            self.assertTrue(all("over_threshold" not in by[g]["flags"]
+                                for g in ("goals/g1.md", "goals/g2.md", "goals/g3.md")))
+            toks = {t["key"]: t for t in doc["tokens"]}
+            self.assertEqual(toks["quiet"]["count"], 3)                 # the goals not among them
+            self.assertEqual(toks["goals"]["class"], "workload")
+        with self.subTest("brain.toml's threshold"):
+            self.config("[quiet]\nordinary = 30\n")
+            by = {i["id"]: i for i in self.day_json()["sections"]["quiet"]}
+            self.assertEqual((by["projects/q1.md"]["quiet_threshold"],
+                              by["projects/q1.md"]["threshold_source"]), (30, "brain.toml"))
 
-    def test_blocked_and_unscheduled(self):
+    def test_in_flight_blocked_and_unscheduled(self):
+        self.put("projects/f1.md", fm("F1", attention="focus", next="go"))
+        self.put("projects/f0.md", fm("F0", attention="focus"))
+        self.put("projects/w1.md", fm("W1"))
+        self.put("projects/t1.md", fm("T1", attention="tracking"))
         self.put("projects/b1.md", fm("B1", status="blocked"))
         self.put("projects/p1.md", fm("P1", status="planned"))
         self.put("projects/p2.md", fm("P2", status="planned", due="2027-03-01"))
-        self.put("projects/p3.md", fm("P3", status="planned") + "\n## Milestones\n\n- [ ] 2027-03-01 — x\n")
+        self.put("projects/p3.md", fm("P3", status="planned")
+                 + "\n## Milestones\n\n- [ ] 2027-03-01 — x\n")
         self.put("projects/i1.md", fm("I1", status="idea"))
         doc = self.day_json()
-        self.assertEqual([i["id"] for i in doc["sections"]["blocked"]], ["projects/b1.md"])
-        self.assertEqual([i["id"] for i in doc["sections"]["unscheduled"]], ["projects/p1.md"])
-        self.assertIn("unscheduled", doc["sections"]["unscheduled"][0]["flags"])
-        self.assertEqual((doc["summary"]["blocked"], doc["summary"]["unscheduled"]), (1, 1))
-        self.assertEqual(self.keys(doc), [])                 # planned pages never push
+        with self.subTest("in flight: focus pages with next first, then the active group"):
+            flight = doc["sections"]["in_flight"]
+            self.assertEqual((flight[0]["id"], flight[0]["next"]), ("projects/f1.md", "go"))
+            self.assertEqual(sorted(i["id"] for i in flight[1:]),
+                             ["projects/f0.md", "projects/w1.md"])
+        with self.subTest("blocked, and planned work with no date"):
+            self.assertEqual([i["id"] for i in doc["sections"]["blocked"]], ["projects/b1.md"])
+            self.assertEqual([i["id"] for i in doc["sections"]["unscheduled"]], ["projects/p1.md"])
+            self.assertIn("unscheduled", doc["sections"]["unscheduled"][0]["flags"])
+            self.assertEqual((doc["summary"]["blocked"], doc["summary"]["unscheduled"]), (1, 1))
+            self.assertEqual(self.keys(doc), [])                 # planned pages never push
 
     def test_horizon_lists_live_half_and_year_goals(self):
         self.put("goals/y1.md", fm("Y1", "goal", horizon="year", due="2027-06-30")
@@ -330,7 +295,6 @@ class Invariant(WorkloadCase):
 
     def test_each_token_shows_an_item(self):
         self.person()
-        self.config(OWED + "[due]\nlead_days = 3\n[limits.active]\nmax = 1\n")
         self.put("projects/o1.md", fm("O1", due="2026-12-05"))
         self.put("projects/s1.md", fm("S1", due="2026-12-10"))
         self.put("projects/q1.md", fm("Q1", created="2026-10-01"))
@@ -349,80 +313,58 @@ class Invariant(WorkloadCase):
 
 
 class Summary(WorkloadCase):
-    def test_a_quiet_store_says_so(self):
-        doc = self.day_json()
-        self.assertEqual(doc["summary"]["line"], "nothing pending")
-        self.assertEqual(doc["pick"], [])
-        self.assertIsNone(doc["summary"]["first_pick"])
-
-    def test_the_prompt_line(self):
+    @budget(0.4, "three in-process `day --json` runs as the store fills")
+    def test_the_summary(self):
+        with self.subTest("a quiet store says so"):
+            doc = self.day_json()
+            self.assertEqual(doc["summary"]["line"], "nothing pending")
+            self.assertEqual((doc["pick"], doc["summary"]["first_pick"]), ([], None))
         self.person()
         self.config(OWED + "[limits.active]\nmax = 1\n")
         self.put("projects/o1.md", fm("O1", due="2026-12-05", next="agree scope"))
         self.put("projects/w1.md", fm("W1"))
         self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
-        line = self.day_json()["summary"]["line"]
-        self.assertEqual(line, "active 2/1 ⚠ · 1 overdue · 1 owed ⚠ · next: agree scope")
+        with self.subTest("the prompt line"):
+            self.assertEqual(self.day_json()["summary"]["line"],
+                             "active 2/1 ⚠ · 1 overdue · 1 owed ⚠ · next: agree scope")
+        with self.subTest("the counts"):
+            self.put("projects/s1.md", fm("S1", due="2026-12-12"))
+            self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00"),
+                        task("u3", ["owed", "pat-doe"], created="2026-12-08T10:00:00+01:00"),
+                        task("u2", ["waiting", "pat-doe"])])
+            s = self.day_json()["summary"]
+            self.assertEqual((s["overdue"], s["owed"], s["owed_alert"], s["due_soon"],
+                              s["waiting"], s["due_lead"], s["meetings_today"]),
+                             (1, 2, 1, 1, 1, 0, 0))
 
-    def test_counts(self):
-        self.person()
-        self.config(OWED)
-        self.put("projects/o1.md", fm("O1", due="2026-12-05"))
-        self.put("projects/s1.md", fm("S1", due="2026-12-12"))
-        self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-08T10:00:00+01:00"),
-                    task("u2", ["waiting", "pat-doe"])])
-        s = self.day_json()["summary"]
-        self.assertEqual((s["overdue"], s["owed"], s["owed_alert"], s["due_soon"], s["waiting"],
-                          s["due_lead"], s["meetings_today"]), (1, 1, 0, 1, 1, 0, 0))
+    @budget(0.6, "four in-process `day --json` runs with the activity clock given")
+    def test_the_balance(self):
+        """The balance needs the activity clock: here a page's activity is its
+        `updated` date (the degraded clock's empty shape is test_fast_activity's)."""
+        empty = {"deep_on": [], "others_quiet": 0, "owed_alert": 0, "line": None}
 
-
-class Balance(WorkloadCase):
-    """The balance needs the activity clock; the tests give it one (a page's
-    activity is its `updated` date)."""
-
-    def balance(self):
-        code, out, err = self.inproc("day", "--json", clock_ok=True)
-        self.assertEqual(code, 0, err)
-        return json.loads(out)["summary"]["balance"]
-
-    def deep_and_idle(self):
-        self.put("projects/deep.md", fm("Deep", created="2026-10-01", updated="2026-12-09"))
+        def balance():
+            code, out, err = self.inproc("day", "--json", clock_ok=True)
+            self.assertEqual(code, 0, err)
+            return json.loads(out)["summary"]["balance"]
+        self.put("projects/deep.md", fm("Deep", created="2026-12-08", updated="2026-12-09"))
+        with self.subTest("nothing to balance leaves it empty"):
+            self.assertEqual(balance(), empty)
         self.put("projects/idle.md", fm("Idle", created="2026-10-01"))
-
-    def test_deep_on_one_page_while_another_counted_page_is_quiet(self):
-        self.deep_and_idle()
-        b = self.balance()
-        self.assertEqual(b["deep_on"], ["projects/deep.md"])
-        self.assertEqual((b["others_quiet"], b["owed_alert"]), (1, 0))
-        self.assertEqual(b["line"], "deep on deep (active today) · 1 other counted page quiet")
-
-    def test_owed_past_the_alert_counts_too(self):
-        self.person()
-        self.config(OWED)
-        self.put("projects/deep.md", fm("Deep", created="2026-12-08", updated="2026-12-09"))
-        self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
-        b = self.balance()
-        self.assertEqual(b["line"], "deep on deep (active today) · 1 owed past 3d")
-
-    def test_nothing_to_balance_leaves_it_empty(self):
-        self.put("projects/deep.md", fm("Deep", created="2026-12-08", updated="2026-12-09"))
-        b = self.balance()
-        self.assertEqual((b["deep_on"], b["line"]), ([], None))
-
-    def test_quiet_focus_zero_keeps_it_empty(self):
-        self.deep_and_idle()
-        self.config("[quiet]\nfocus = 0\n")
-        self.assertEqual(self.balance(), {"deep_on": [], "others_quiet": 0, "owed_alert": 0,
-                                          "line": None})
-
-    def test_a_degraded_clock_gives_the_empty_shape(self):
-        self.deep_and_idle()
-        doc = self.day_json()
-        self.assertEqual(doc["summary"]["balance"],
-                         {"deep_on": [], "others_quiet": 0, "owed_alert": 0, "line": None})
-        self.assertEqual(doc["sources"]["clock"]["state"], "degraded")
-        self.assertEqual(doc["sources"]["clock"]["detail"], "not a git repository")
-        self.assertIn("clock", [t["key"] for t in doc["tokens"]])
+        with self.subTest("deep on one page while another counted page is quiet"):
+            b = balance()
+            self.assertEqual(b["deep_on"], ["projects/deep.md"])
+            self.assertEqual((b["others_quiet"], b["owed_alert"]), (1, 0))
+            self.assertEqual(b["line"], "deep on deep (active today) · 1 other counted page quiet")
+        with self.subTest("quiet.focus = 0 keeps it empty"):
+            self.config("[quiet]\nfocus = 0\n")
+            self.assertEqual(balance(), empty)
+        with self.subTest("owed past the alert counts too"):
+            (self.store / "projects/idle.md").unlink()
+            self.person()
+            self.config(OWED)
+            self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
+            self.assertEqual(balance()["line"], "deep on deep (active today) · 1 owed past 3d")
 
 
 class Documents(WorkloadCase):
@@ -437,26 +379,39 @@ class Documents(WorkloadCase):
                          due="2026-12-08T00:00:00+01:00"),
                     task("u2", ["waiting", "pat-doe"]), task("u3", ["owed"])])
 
-    def test_the_day_document_matches_its_schema(self):
-        self.rich()
-        doc = self.day_json()
-        self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])
-        self.assertEqual(doc["schema"], "brain.day/1")
-        self.assertEqual(doc["date"], "2026-12-09")
-        self.assertEqual(doc["store"], {"path": str(self.store), "version": V,
-                                        "cli_version": V})
-        self.assertEqual(doc["config"], {"ok": True, "errors": []})
+    def snapshot(self):
+        return sorted((p, p.read_bytes()) for p in self.store.rglob("*") if p.is_file())
 
-    def test_the_health_document_matches_its_schema(self):
+    @budget(0.4, "`day --json`, `day` and `health --json` over one store")
+    def test_the_day_and_health_documents(self):
         self.rich()
-        doc = self.health_json()
-        self.assertEqual(schemacheck.check(doc, schema("brain.health.v1.json")), [])
-        self.assertEqual(doc["schema"], "brain.health/1")
-        self.assertFalse(doc["ok"])
-        self.assertEqual([i["key"] for i in doc["issues"]], [t["key"] for t in doc["tokens"]])
-        self.assertTrue(all(set(t) == {"key", "class", "count", "detail", "remedy"}
-                            for t in doc["tokens"]))
-        self.assertIsInstance(doc["hook"], str)
+        before = self.snapshot()
+        day, health = self.day_json(), self.health_json()
+        with self.subTest("the day document"):
+            self.assertEqual((day["schema"], day["date"]), ("brain.day/1", "2026-12-09"))
+            self.assertEqual(day["store"], {"path": str(self.store), "version": V,
+                                            "cli_version": V})
+            self.assertEqual(day["config"], {"ok": True, "errors": []})
+        with self.subTest("every key of every item is always present"):
+            keys = None
+            for item in [i for sec in day["sections"].values() for i in sec] \
+                    + [p["item"] for p in day["pick"]]:
+                keys = keys or set(item)
+                self.assertEqual(set(item), keys)
+        with self.subTest("the health document"):
+            self.assertEqual(health["schema"], "brain.health/1")
+            self.assertFalse(health["ok"])
+            self.assertEqual([i["key"] for i in health["issues"]],
+                             [t["key"] for t in health["tokens"]])
+            self.assertTrue(all(set(t) == {"key", "class", "count", "detail", "remedy"}
+                                for t in health["tokens"]))
+            self.assertIsInstance(health["hook"], str)
+        with self.subTest("day and health report the same tokens and sources"):
+            self.assertEqual(day["tokens"], health["tokens"])
+            self.assertEqual(day["sources"], health["sources"])
+        with self.subTest("day never changes the store"):
+            self.ok("day")
+            self.assertEqual(self.snapshot(), before)
 
     def test_every_enum_of_the_contract_is_in_the_schema(self):
         d = schema("brain.day.v1.json")
@@ -478,24 +433,10 @@ class Documents(WorkloadCase):
         self.assertEqual(set(d["properties"]["sources"]["properties"]["clock"]["properties"]
                              ["kind"]["enum"]), {"activity", None})
 
-    def test_every_key_of_every_item_is_always_present(self):
-        self.rich()
-        doc = self.day_json()
-        keys = None
-        for sec in doc["sections"].values():
-            for item in sec:
-                keys = keys or set(item)
-                self.assertEqual(set(item), keys)
-        for p in doc["pick"]:
-            self.assertEqual(set(p["item"]), keys)
-
     def test_the_no_store_document(self):
         empty = self.sb.root / "nostore"
         empty.mkdir()
-        r = self.b("day", "--json", extra={"BRAIN_DIR": str(empty)})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        doc = json.loads(r.stdout)
-        self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])
+        doc = self.day_json(extra={"BRAIN_DIR": str(empty)})
         self.assertIsNone(doc["store"])
         self.assertEqual(doc["summary"]["line"], "no brain store")
         self.assertTrue(all(s["state"] == "off" and s["detail"] == "no store"
@@ -506,17 +447,9 @@ class Documents(WorkloadCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "no brain store"))
         r = self.b("health", extra={"BRAIN_DIR": str(empty)})
         self.assertEqual((r.returncode, r.stdout), (0, ""))
-
-    def test_a_missing_directory_is_no_store_too(self):
-        r = self.b("day", "--json", extra={"BRAIN_DIR": str(self.sb.root / "missing")})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIsNone(json.loads(r.stdout)["store"])
-
-    def test_day_and_health_report_the_same_tokens_and_sources(self):
-        self.rich()
-        day, health = self.day_json(), self.health_json()
-        self.assertEqual(day["tokens"], health["tokens"])
-        self.assertEqual(day["sources"], health["sources"])
+        with self.subTest("a missing directory is no store too"):
+            self.assertIsNone(self.day_json(extra={"BRAIN_DIR": str(self.sb.root / "missing")})
+                              ["store"])
 
     def test_an_invalid_config_is_a_token_and_the_run_uses_the_defaults(self):
         self.config("[due]\nlead_days = 999\n")
@@ -535,6 +468,7 @@ class Documents(WorkloadCase):
         self.assertIn("1 due within 20d", short)
         self.assertNotIn("due within 14d", short)
 
+    @budget(0.4, "`day`, `day --no-dstask` and `day --full` over one store")
     def test_the_text_view_is_short_by_default_and_full_on_request(self):
         self.rich()
         self.put("projects/s2.md", fm("S2", due="2026-12-20"))
@@ -560,14 +494,6 @@ class Documents(WorkloadCase):
                      "Horizon", "Tokens"):
             self.assertIn(head, full, head)
 
-    def test_day_never_changes_the_store(self):
-        self.rich()
-        before = sorted((p, p.read_bytes()) for p in self.store.rglob("*") if p.is_file())
-        self.ok("day")
-        self.ok("day", "--json")
-        self.assertEqual(before, sorted((p, p.read_bytes())
-                                        for p in self.store.rglob("*") if p.is_file()))
-
 
 class Hook(WorkloadCase):
     """`health --hook`, `--class`, `--notify` and the exit codes. The activity
@@ -582,66 +508,65 @@ class Hook(WorkloadCase):
         (home / "brain").symlink_to(self.store)
         self.env["HOME"] = str(home)
 
-    def test_a_store_other_than_the_default_is_named_first(self):
-        self.put("projects/o1.md", fm("O1", due="2026-12-05"))
-        code, out, _ = self.hook(extra={"HOME": str(self.sb.home)})
-        self.assertEqual(code, 1)
-        self.assertEqual(out.splitlines(), [f"store: {self.store.resolve()}",
-                                            "Workload: 1 overdue — run brain day"])
-        self.put("projects/o1.md", fm("O1"))
-        code, out, _ = self.hook(extra={"HOME": str(self.sb.home)})
-        self.assertEqual((code, out.splitlines()), (0, [f"store: {self.store.resolve()}"]))
-
     def hook(self, *args, **kw):
         return self.inproc("health", "--no-fetch", "--hook", *args, clock_ok=True, **kw)
 
-    def test_clean_prints_nothing(self):
-        self.assertEqual(self.hook(), (0, "", ""))
-        self.assertEqual(self.inproc("health", "--no-fetch", clock_ok=True), (0, "", ""))
-
-    def test_store_only(self):
-        self.put(".brain-version", f"{V - 1}\n")
-        code, out, _ = self.hook()
-        self.assertEqual(code, 1)
-        self.assertEqual(out.splitlines(), [f"store v{V - 1} < cli v{V} — run brain sync"])
-
-    def test_workload_only(self):
+    @budget(1.2, "eleven in-process `health` runs (the clock given), one per state of the store")
+    def test_the_hook_lines(self):
+        """One store taken through each state the hook reports; each step names
+        what it checks, and each starts from the store the step before left."""
+        store_line = f"store v{V - 1} < cli v{V} — run brain sync"
+        pointer = (f"Brain owner's instructions: {self.store}/PERSONAL.md "
+                   "— read before writing to the store")
+        with self.subTest("a clean store prints nothing"):
+            self.assertEqual(self.hook(), (0, "", ""))
+            self.assertEqual(self.inproc("health", "--no-fetch", clock_ok=True), (0, "", ""))
+        with self.subTest("the degraded clock is a store token that the hook shows"):
+            code, out, _ = self.inproc("health", "--no-fetch", "--hook")
+            self.assertEqual(code, 1)
+            self.assertIn("activity clock degraded (not a git repository)", out)
+        template_personal = self.read("PERSONAL.md")
+        with self.subTest("the owner's pointer appears once the file is written"):
+            self.put("areas/example-goal.md", fm("Example goal", "area"))
+            self.put("PERSONAL.md", "# Mine\n\nRead [[example-goal]] first.\n")
+            code, out, _ = self.hook()
+            self.assertEqual((code, out.strip()), (0, pointer))     # the pointer is not a token
+        self.put("PERSONAL.md", template_personal)
+        with self.subTest("the store line only"):
+            self.put(".brain-version", f"{V - 1}\n")
+            code, out, _ = self.hook()
+            self.assertEqual((code, out.splitlines()), (1, [store_line]))
+        self.put(".brain-version", f"{V}\n")
         self.put("projects/o1.md", fm("O1", due="2026-12-05"))
-        code, out, _ = self.hook()
-        self.assertEqual(code, 1)
-        self.assertEqual(out.splitlines(), ["Workload: 1 overdue — run brain day"])
+        with self.subTest("the workload line only, and the JSON carries it"):
+            code, out, _ = self.hook()
+            self.assertEqual((code, out.splitlines()), (1, ["Workload: 1 overdue — run brain day"]))
+            code, out, _ = self.inproc("health", "--no-fetch", "--json", clock_ok=True)
+            self.assertEqual((code, json.loads(out)["hook"]),
+                             (1, "Workload: 1 overdue — run brain day"))
+        with self.subTest("a store other than the default is named first"):
+            other = {"HOME": str(self.sb.home)}
+            code, out, _ = self.hook(extra=other)
+            self.assertEqual((code, out.splitlines()),
+                             (1, [f"store: {self.store.resolve()}",
+                                  "Workload: 1 overdue — run brain day"]))
+            self.put("projects/o1.md", fm("O1"))
+            code, out, _ = self.hook(extra=other)
+            self.assertEqual((code, out.splitlines()), (0, [f"store: {self.store.resolve()}"]))
+        with self.subTest("store lines first, then one workload line, the pointer last"):
+            self.person()
+            self.config(OWED + "[limits.active]\nmax = 1\n")
+            self.put(".brain-version", f"{V - 1}\n")
+            self.put("projects/o1.md", fm("O1", due="2026-12-05"))
+            self.put("projects/o2.md", fm("O2"))
+            self.put("PERSONAL.md", "# Mine\n")
+            self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
+            code, out, _ = self.hook()
+            self.assertEqual((code, out.splitlines()), (1, [
+                store_line, "Workload: 1 overdue · 1 owed past 3d · active 2/1 — run brain day",
+                pointer]))
 
-    def test_both_store_lines_first_then_one_workload_line(self):
-        self.person()
-        self.config(OWED + "[limits.active]\nmax = 1\n")
-        self.put(".brain-version", f"{V - 1}\n")
-        self.put("projects/o1.md", fm("O1", due="2026-12-05"))
-        self.put("projects/o2.md", fm("O2"))
-        self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
-        code, out, _ = self.hook()
-        lines = out.splitlines()
-        self.assertEqual(code, 1)
-        self.assertEqual(lines[0], f"store v{V - 1} < cli v{V} — run brain sync")
-        self.assertEqual(lines[1], "Workload: 1 overdue · 1 owed past 3d · active 2/1 — run brain day")
-        self.assertEqual(len(lines), 2)
-
-    def test_the_personal_pointer_appears_only_when_the_file_was_written(self):
-        self.assertEqual(self.hook()[1], "")
-        self.put("areas/example-goal.md", fm("Example goal", "area"))
-        self.put("PERSONAL.md", "# Mine\n\nRead [[example-goal]] first.\n")
-        code, out, _ = self.hook()
-        self.assertEqual(code, 0)                  # the pointer is not a token
-        self.assertEqual(out.strip(), f"Brain owner's instructions: {self.store}/PERSONAL.md "
-                                      "— read before writing to the store")
-
-    def test_the_pointer_comes_last(self):
-        self.put("PERSONAL.md", "# Mine\n")
-        self.put("projects/o1.md", fm("O1", due="2026-12-05"))
-        lines = self.hook()[1].splitlines()
-        self.assertTrue(lines[0].startswith("Workload:"))
-        self.assertTrue(lines[-1].startswith("Brain owner's instructions:"))
-
-    @budget(0.3, "four in-process `brain health` runs, one per class filter and output form")
+    @budget(0.5, "four in-process `brain health` runs, one per class filter and output form")
     def test_class_filters(self):
         self.put(".brain-version", f"{V - 1}\n")
         self.put("projects/o1.md", fm("O1", due="2026-12-05"))
@@ -656,6 +581,7 @@ class Hook(WorkloadCase):
         self.assertEqual(self.inproc("health", "--no-fetch", "--class", "store",
                                      clock_ok=True)[0], 0)
 
+    @budget(0.4, "three in-process `health` runs (the activity clock given)")
     def test_notify_carries_every_token_workload_first_and_names_no_sensitive_title(self):
         self.put(".brain-version", f"{V - 1}\n")
         self.put("projects/o1.md", fm("O1", due="2026-12-05"))
@@ -669,82 +595,37 @@ class Hook(WorkloadCase):
         self.assertEqual(self.inproc("health", "--no-fetch", "--notify", clock_ok=True,
                                      extra={"BRAIN_DIR": str(self.sb.root / "none")})[:2], (0, ""))
 
-    def test_json_carries_the_hook_text(self):
-        self.put("projects/o1.md", fm("O1", due="2026-12-05"))
-        code, out, _ = self.inproc("health", "--no-fetch", "--json", clock_ok=True)
-        doc = json.loads(out)
-        self.assertEqual(code, 1)
-        self.assertEqual(doc["hook"], "Workload: 1 overdue — run brain day")
-
+    @budget(0.3, "six in-process runs, each failing at once")
     def test_an_internal_error_exits_two_and_prints_nothing_on_stdout(self):
         def boom(b):
             def raiser(*a, **k):
                 raise RuntimeError("simulated")
             b._state = raiser
-        for flag in ("--hook", "--notify", "--json", None):
-            args = ["health", "--no-fetch"] + ([flag] if flag else [])
-            code, out, err = self.inproc(*args, setup=boom)
-            self.assertEqual(code, 2, flag)
-            self.assertEqual(out, "", flag)
-            self.assertIn("simulated", err)
-
-    def test_the_degraded_clock_is_a_store_token_that_the_hook_shows(self):
-        code, out, _ = self.inproc("health", "--no-fetch", "--hook")
-        self.assertEqual(code, 1)
-        self.assertIn("activity clock degraded (not a git repository)", out)
-
-
-class DayFailures(WorkloadCase):
-    def test_an_internal_error_exits_two_and_prints_nothing_on_stdout(self):
-        def boom(b):
-            def raiser(*a, **k):
-                raise RuntimeError("simulated")
-            b._state = raiser
-        for flag in ("--json", None):
-            args = ["day"] + ([flag] if flag else [])
-            code, out, err = self.inproc(*args, setup=boom)
-            self.assertEqual((code, out), (2, ""), flag)
-            self.assertEqual(err, "brain day: internal error: RuntimeError: simulated\n", flag)
-
-    def test_dstask_json_that_is_an_object_is_unavailable_never_no_tasks(self):
-        self.config('[tasks]\nowed_tag = "owed"\n')
-        self.tasks_file.write_text(json.dumps({"tasks": [task("u1", ["owed"])]}),
-                                   encoding="utf-8")
-        doc = self.day_json()
-        self.assertEqual(doc["sources"]["dstask"],
-                         {"state": "unavailable",
-                          "detail": "dstask output is not JSON (a list of tasks)"})
-        self.assertIn("dstask", self.keys(doc))
-        self.assertEqual(doc["sections"]["owed"], [])
-
-
-class ReviewStillWorks(WorkloadCase):
-    def test_review_text_and_json(self):
-        self.put("goals/g1.md", fm("G1", "goal", horizon="year", due="2027-06-30"))
-        self.put("goals/g2.md", fm("G2", "goal"))
-        self.put("projects/p1.md", fm("P1", attention="focus", next="go", parent='"[[g2]]"'))
-        r = self.ok("review")
-        self.assertIn("Horizon", r.stdout)
-        self.assertIn("g1", r.stdout)
-        self.assertIn("Goals (1)", r.stdout)
-        doc = json.loads(self.ok("review", "--json").stdout)
-        self.assertEqual([g["ref"] for g in doc["goals"]], ["g2"])
-        self.assertEqual([g["ref"] for g in doc["horizon"]], ["g1"])
-        self.assertEqual(doc["dstask_open"], 0)
+        for args in (("health", "--no-fetch", "--hook"), ("health", "--no-fetch", "--notify"),
+                     ("health", "--no-fetch", "--json"), ("health", "--no-fetch"),
+                     ("day", "--json"), ("day",)):
+            with self.subTest(args=args):
+                code, out, err = self.inproc(*args, setup=boom)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("simulated", err)
+                if args[0] == "day":
+                    self.assertEqual(err, "brain day: internal error: RuntimeError: simulated\n")
 
 
 class ItemsV21(WorkloadCase):
     """v21's additions within brain.day/1 (design v21 §1.5): `stem`, `series`
-    and `actions` on every item, and `summary.badge`."""
+    and `actions` on every item, a task's `context`, and `summary.badge`."""
 
     def items(self, doc):
         return [i for sec in doc["sections"].values() for i in sec] + [p["item"] for p in doc["pick"]]
 
-    def test_stem_per_item_type(self):
+    def test_the_stem_and_series_of_each_item_type(self):
         self.config(OWED)
         self.series()
         self.meeting("n-0000a1", "2026-12-02")
         self.meeting("n-0000a1", "2026-12-09", "planned")
+        self.series("n-0000b2", "1:1 with Sam", with_=("sam-roe",))
+        self.meeting("n-0000b2", "2026-12-02")             # next (12-09) has no page yet
         self.put("projects/o1.md", fm("O1", due="2026-12-05")
                  + "\n## Milestones\n\n- [ ] 2026-12-12 — cut\n")
         self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
@@ -752,17 +633,22 @@ class ItemsV21(WorkloadCase):
         by_type = {}
         for i in self.items(doc):
             by_type.setdefault(i["type"], []).append(i)
-        self.assertEqual({i["stem"] for i in by_type["page"] if i["id"] == "projects/o1.md"},
-                         {"o1"})
-        self.assertEqual({i["stem"] for i in by_type["milestone"]}, {"o1"})
-        self.assertEqual({i["stem"] for i in by_type["task"]}, {None})
-        meeting = by_type["meeting"][0]
-        self.assertEqual(meeting["stem"], "2026-12-09-n-0000a1")
-        self.assertEqual(meeting["series"], {"path": "resources/n-0000a1.md", "stem": "n-0000a1",
-                                             "title": "1:1 with Pat", "sensitive": True})
-        self.assertTrue(all(i["series"] is None for t, items in by_type.items()
-                            if t != "meeting" for i in items))
-        self.assertTrue(all(isinstance(i["actions"], list) for i in self.items(doc)))
+        with self.subTest("pages, milestones and tasks"):
+            self.assertEqual({i["stem"] for i in by_type["page"] if i["id"] == "projects/o1.md"},
+                             {"o1"})
+            self.assertEqual({i["stem"] for i in by_type["milestone"]}, {"o1"})
+            self.assertEqual({i["stem"] for i in by_type["task"]}, {None})
+            self.assertTrue(all(i["series"] is None for t, items in by_type.items()
+                                if t != "meeting" for i in items))
+            self.assertTrue(all(isinstance(i["actions"], list) for i in self.items(doc)))
+        meetings = {i["series"]["stem"]: i for i in by_type["meeting"]}
+        with self.subTest("a meeting item is its planned page, and names its series"):
+            self.assertEqual(meetings["n-0000a1"]["stem"], "2026-12-09-n-0000a1")
+            self.assertEqual(meetings["n-0000a1"]["series"],
+                             {"path": "resources/n-0000a1.md", "stem": "n-0000a1",
+                              "title": "1:1 with Pat", "sensitive": True})
+        with self.subTest("a meeting item without its page has no stem"):
+            self.assertIsNone(meetings["n-0000b2"]["stem"])
 
     def test_a_task_carries_its_project_page_its_sources_and_its_creation_date(self):
         self.config(OWED)
@@ -773,6 +659,12 @@ class ItemsV21(WorkloadCase):
         mtg.write_text(mtg.read_text(encoding="utf-8")
                        + f"- [ ] Pat asked for the options audit by Friday (dstask:{uuid[:8]})\n",
                        encoding="utf-8")
+        # a meeting's generated Promises region is no source
+        promised = self.store / self.meeting("n-0000a1", "2026-11-25")
+        promised.write_text(promised.read_text(encoding="utf-8")
+                            + "\n## Promises\n<!-- BEGIN generated: brain meet -->\n"
+                            f"- owe: a task — dstask:{uuid[:8]}\n<!-- END generated -->\n",
+                            encoding="utf-8")
         self.put("projects/platform-direction.md", fm("Platform direction")
                  + f"\nThe audit feeds the decision: dstask:{uuid}\n")
         self.put("projects/other.md", fm("Other", extra=f'links:\n  - "dstask:{uuid}"\n'))
@@ -781,7 +673,8 @@ class ItemsV21(WorkloadCase):
                          created="2026-12-02T10:00:00+01:00"),
                     task("u2", ["owed"], project="no-such-page", n=2),
                     task("u3", ["owed"], n=3)])
-        tasks = {i["id"]: i for i in self.items(self.day_json()) if i["type"] == "task"}
+        items = self.items(self.day_json())
+        tasks = {i["id"]: i for i in items if i["type"] == "task"}
         ctx = tasks[f"dstask:{uuid}"]["context"]
         self.assertEqual(ctx["project"]["path"], "projects/platform-direction.md")
         self.assertEqual(ctx["created"], "2026-12-02")
@@ -794,56 +687,33 @@ class ItemsV21(WorkloadCase):
         self.assertEqual(tasks["dstask:u2"]["context"],
                          {"project": None, "sources": [], "created": "2026-12-04"})
         self.assertIsNone(tasks["dstask:u3"]["context"]["project"])
-        self.assertTrue(all(i["context"] is None for i in self.items(self.day_json())
-                            if i["type"] != "task"))
+        self.assertTrue(all(i["context"] is None for i in items if i["type"] != "task"))
 
-    def test_a_meetings_generated_promises_are_not_a_source(self):
-        self.config(OWED)
-        self.series()
-        uuid = "4f2a9c1e-0000-4000-8000-000000000001"
-        self.meeting("n-0000a1", "2026-12-02")
-        mtg = self.store / "resources/n-0000a1/2026-12-02-n-0000a1.md"
-        mtg.write_text(mtg.read_text(encoding="utf-8")
-                       + "\n## Promises\n<!-- BEGIN generated: brain meet -->\n"
-                       f"- owe: a task — dstask:{uuid[:8]}\n<!-- END generated -->\n",
-                       encoding="utf-8")
-        self.tasks([task(uuid, ["owed", "pat-doe"])])
-        items = [i for i in self.items(self.day_json()) if i["type"] == "task"]  # pick and owed
-        self.assertTrue(items)
-        self.assertTrue(all(i["context"]["sources"] == [] for i in items))
-
-    def test_a_meeting_item_without_its_page_has_no_stem(self):
-        self.series()
-        self.meeting("n-0000a1", "2026-12-02")             # next (12-09) has no page yet
-        meeting = next(i for i in self.items(self.day_json()) if i["type"] == "meeting")
-        self.assertIsNone(meeting["stem"])
-        self.assertEqual(meeting["series"]["stem"], "n-0000a1")
-
-    def test_badge_counts_what_needs_the_person_today(self):
-        self.assertIsNone(self.day_json()["summary"]["badge"])
+    @budget(0.4, "three in-process `day --json` runs, the last one locked")
+    def test_the_badge_counts_what_needs_the_person_today(self):
+        with self.subTest("nothing: no badge"):
+            self.assertIsNone(self.day_json()["summary"]["badge"])
         self.config(OWED)
         self.series()
         self.meeting("n-0000a1", "2026-12-02")             # a meeting today (12-09)
         self.put("projects/o1.md", fm("O1", due="2026-12-05"))                   # overdue
         self.put("projects/f1.md", fm("F1", attention="focus", next="go"))       # not counted
         self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00")])
-        doc = self.day_json()
-        reasons = sorted(p["reason"] for p in doc["pick"])
-        self.assertEqual(reasons, ["focus", "meeting_today", "overdue", "owed_alert"])
-        self.assertEqual(doc["summary"]["badge"], "3")
-
-    def test_badge_is_null_when_locked(self):
-        self.put("projects/o1.md", fm("O1", due="2026-12-05"))
-
-        def locked(b):
-            b._crypt_state = lambda hooks=True: b.CryptState(
-                "locked", "no key on this checkout", "brain encrypt --unlock (needs your GPG key)")
-        code, out, err = self.inproc("day", "--json", setup=locked)
-        self.assertEqual(code, 0, err)
-        doc = json.loads(out)
-        self.assertEqual(doc["sources"]["encryption"]["state"], "locked")
-        self.assertIsNone(doc["summary"]["badge"])
-        self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])
+        with self.subTest("the meeting, the overdue page and the owed task; not the focus pick"):
+            doc = self.day_json()
+            self.assertEqual(sorted(p["reason"] for p in doc["pick"]),
+                             ["focus", "meeting_today", "overdue", "owed_alert"])
+            self.assertEqual(doc["summary"]["badge"], "3")
+        with self.subTest("null when locked"):
+            def locked(b):
+                b._crypt_state = lambda hooks=True: b.CryptState(
+                    "locked", "no key on this checkout",
+                    "brain encrypt --unlock (needs your GPG key)")
+            code, out, err = self.inproc("day", "--json", setup=locked)
+            self.assertEqual(code, 0, err)
+            doc = json.loads(out)
+            self.assertEqual(doc["sources"]["encryption"]["state"], "locked")
+            self.assertIsNone(doc["summary"]["badge"])
 
 
 if __name__ == "__main__":

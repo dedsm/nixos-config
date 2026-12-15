@@ -1,19 +1,24 @@
 """Performance reviews and evidence (design D2): the evidence line format and the
 one-page-per-subject rule, `brain evidence`, `brain perf` (window, collection,
 `--write`, `--new`), review cycles and the `review_missing` token, and the `day`
-Prepare section. Fast tier: no git."""
+Prepare section. Fast tier: no git. That `meet`, `evidence` and `perf --write`
+leave an ordinary commit (no trailer) is test_slow_series.Carry's meet-commit
+test."""
 
 from __future__ import annotations
 
 import datetime
 import json
-import re
+import os
 import unittest
+from unittest import mock
 
+from fixture import budget
 from workload import SeriesCase, fm, task
 
 OWED = '[tasks]\nowed_tag = "owed"\nwaiting_tag = "waiting"\n'
 BODY = ("\n## What is judged\n\n## Assessment\n\n## Evidence\n\n## Outcome\n\n")
+NEUTRAL_PATH = r"^resources/n-[0-9a-hjkmnp-tv-z]{6}\.md$"
 
 
 class ReviewCase(SeriesCase):
@@ -42,6 +47,10 @@ class ReviewCase(SeriesCase):
         r = self.ok("perf", ref, "--json", *args, extra={"BRAIN_TODAY": day})
         return json.loads(r.stdout)
 
+    def remove(self, *rels):
+        for rel in rels:
+            (self.store / rel).unlink(missing_ok=True)
+
 
 class EvidenceFormat(ReviewCase):
     def test_the_line_format(self):
@@ -56,37 +65,32 @@ class EvidenceFormat(ReviewCase):
                      "- 2026-12-20 — a — [[x]] — [[y]]"):
             self.assertFalse(ok("_evidence_line_ok", line), line)
 
-    def test_a_page_with_a_badly_formed_line_is_found(self):
-        self.evidence_page(lines=["- 2026-12-20 — fine", "- yesterday — not a date"])
-        code, err = self.check()
-        self.assertIn("resources/evidence-self.md", err)
-        self.assertIn("evidence line", err)
-
-    def test_comments_in_the_section_are_ignored(self):
-        self.put("resources/evidence-self.md", fm("E", "resource", tags=["evidence"])
-                 + "\n## Evidence\n\n<!-- - 2026-01-01 — a form example -->\n- 2026-12-20 — real\n")
-        self.assertEqual(self.check()[1].count("evidence line"), 0)
-
-    def test_two_evidence_pages_for_one_subject_are_an_error(self):
-        self.evidence_page("evidence-a")
-        self.evidence_page("evidence-b")
-        code, err = self.check()
-        self.assertEqual(code, 1)
-        self.assertIn("two evidence pages for the same subject", err)
-        self.assertIn("evidence-a", err)
-        self.assertIn("evidence-b", err)
-
-    def test_own_evidence_with_subject_me_and_without_one_are_the_same_subject(self):
-        self.evidence_page("evidence-a")
-        self.put("resources/evidence-b.md", fm("E", "resource", tags=["evidence"],
-                                               extra="subject: me\n") + "\n## Evidence\n")
-        self.assertEqual(self.check()[0], 1)
-
-    def test_one_page_each_for_different_subjects_is_fine(self):
-        self.evidence_page("evidence-self")
-        self.evidence_page("n-0000e1", subject="pat-doe")
-        self.evidence_page("n-0000e2", subject="sam-roe")
-        self.assertEqual(self.check()[0], 0, self.check()[1])
+    def test_check_judges_the_lines_and_one_page_per_subject(self):
+        with self.subTest("a badly formed line is found; a comment in the section is not read"):
+            self.put("resources/evidence-self.md", fm("E", "resource", tags=["evidence"])
+                     + "\n## Evidence\n\n<!-- - 2026-01-01 — a form example -->\n"
+                       "<!-- - yesterday — a commented bad line -->\n"
+                       "- 2026-12-20 — fine\n- yesterday — not a date\n")
+            code, err = self.check()
+            self.assertIn("resources/evidence-self.md", err)
+            self.assertEqual(err.count("evidence line"), 1, err)
+        self.remove("resources/evidence-self.md")
+        with self.subTest("two pages for one subject (none and `me` are the same one)"):
+            self.evidence_page("evidence-a")
+            self.put("resources/evidence-b.md", fm("E", "resource", tags=["evidence"],
+                                                   extra="subject: me\n") + "\n## Evidence\n")
+            code, err = self.check()
+            self.assertEqual(code, 1)
+            self.assertIn("two evidence pages for the same subject", err)
+            self.assertIn("evidence-a", err)
+            self.assertIn("evidence-b", err)
+        self.remove("resources/evidence-a.md", "resources/evidence-b.md")
+        with self.subTest("one page each for different subjects is fine"):
+            self.evidence_page("evidence-self")
+            self.evidence_page("n-0000e1", subject="pat-doe")
+            self.evidence_page("n-0000e2", subject="sam-roe")
+            code, err = self.check()
+            self.assertEqual(code, 0, err)
 
 
 class EvidenceVerb(ReviewCase):
@@ -96,66 +100,52 @@ class EvidenceVerb(ReviewCase):
         self.evidence_page("n-0000e1", subject="pat-doe")
 
     def ev(self, *args, day="2026-12-20"):
-        r = self.b("evidence", *args, extra={"BRAIN_TODAY": day})
-        return r
+        return self.ok("evidence", *args, extra={"BRAIN_TODAY": day})
 
-    def test_a_line_is_prepended_to_the_own_page_dated_today(self):
-        r = self.ev("shipped the memo")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip().splitlines()[-1], "resources/evidence-self.md")
-        self.ev("second", day="2026-12-21")
-        lines = [ln for ln in self.read("resources/evidence-self.md").splitlines()
-                 if ln.startswith("- ")]
-        self.assertEqual(lines, ["- 2026-12-21 — second", "- 2026-12-20 — shipped the memo"])
+    def own_lines(self):
+        return [ln for ln in self.read("resources/evidence-self.md").splitlines()
+                if ln.startswith("- ")]
 
-    def test_page_from_and_date_options(self):
-        self.ev("ran the incident review", "--page", "example-area", "--from", "pat-doe",
-                "--date", "2026-12-15")
-        self.assertIn("- 2026-12-15 — ran the incident review — [[example-area]] "
-                      "(from [[pat-doe]])", self.read("resources/evidence-self.md"))
+    def test_a_line_is_prepended_to_the_page_its_subject_names(self):
+        with self.subTest("your own page, dated today, newest first"):
+            r = self.ev("shipped the memo")
+            self.assertEqual(r.stdout.strip().splitlines()[-1], "resources/evidence-self.md")
+            self.ev("second", day="2026-12-21")
+            self.assertEqual(self.own_lines(), ["- 2026-12-21 — second",
+                                                "- 2026-12-20 — shipped the memo"])
+        with self.subTest("--page, --from and --date"):
+            self.ev("ran the incident review", "--page", "example-area", "--from", "pat-doe",
+                    "--date", "2026-12-15")
+            self.assertEqual(self.own_lines()[0], "- 2026-12-15 — ran the incident review — "
+                                                  "[[example-area]] (from [[pat-doe]])")
+        with self.subTest("a person's page is found by its subject field, not its name"):
+            r = self.ev("pat-doe", "owned the migration")
+            self.assertEqual(r.stdout.strip().splitlines()[-1], "resources/n-0000e1.md")
+            self.assertIn("- 2026-12-20 — owned the migration", self.read("resources/n-0000e1.md"))
+            self.assertNotIn("owned the migration", self.read("resources/evidence-self.md"))
+        with self.subTest("the result passes check"):
+            code, err = self.check()
+            self.assertEqual(code, 0, err)
+        with self.subTest("the section is inserted after the title when missing"):
+            self.put("resources/evidence-self.md", fm("E", "resource", tags=["evidence"])
+                     + "\n# E\n\nSome intro.\n")
+            self.ev("first")
+            self.assertRegex(self.read("resources/evidence-self.md"),
+                             r"# E\n\n## Evidence\n\n- 2026-12-20 — first\n")
 
-    def test_the_subject_picks_the_page_by_its_field_not_its_name(self):
-        r = self.ev("pat-doe", "owned the migration")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip().splitlines()[-1], "resources/n-0000e1.md")
-        self.assertIn("- 2026-12-20 — owned the migration", self.read("resources/n-0000e1.md"))
-        self.assertNotIn("owned the migration", self.read("resources/evidence-self.md"))
-
-    def test_the_section_is_inserted_after_the_title_when_missing(self):
-        self.put("resources/evidence-self.md", fm("E", "resource", tags=["evidence"])
-                 + "\n# E\n\nSome intro.\n")
-        self.ev("first")
-        self.assertRegex(self.read("resources/evidence-self.md"),
-                         r"# E\n\n## Evidence\n\n- 2026-12-20 — first\n")
-
-    def test_a_subject_without_an_evidence_page_says_how_to_make_one(self):
-        self.refused("evidence", "sam-roe", "x", extra={"BRAIN_TODAY": "2026-12-20"},
-                     says=["no evidence page for sam-roe",
-                           "brain new resource --evidence --subject sam-roe"])
-
-    def test_bad_input_is_refused(self):
-        for args, says in ((["   "], "evidence needs some text"),
+    def test_refusals_write_nothing(self):
+        for args, says in ((["sam-roe", "x"], ["no evidence page for sam-roe",
+                                               "brain new resource --evidence --subject sam-roe"]),
+                           (["   "], "evidence needs some text"),
                            (["a", "--date", "yesterday"], "--date 'yesterday' is not YYYY-MM-DD"),
                            (["a", "--page", "no-such-page"], "no-such-page"),
                            (["a", "--from", "example-area"], "example-area"),
                            (["line one\nline two"], "one line without [[links]]")):
-            self.refused("evidence", *args, says=says, extra={"BRAIN_TODAY": "2026-12-20"})
-
-    def test_the_result_passes_check(self):
-        self.ev("shipped the memo", "--page", "example-area")
-        self.assertEqual(self.check()[0], 0, self.check()[1])
+            with self.subTest(repr(args)):
+                self.refused("evidence", *args, says=says, extra={"BRAIN_TODAY": "2026-12-20"})
 
 
 class Cycles(ReviewCase):
-    def test_the_next_cycle_date_is_the_smallest_anchor_plus_k_cycles_not_before_today(self):
-        d = datetime.date
-        f = lambda a, c, t: self.call("_next_cycle_date", d.fromisoformat(a), c, d.fromisoformat(t))
-        self.assertEqual(f("2026-01-05", "6m", "2026-12-09"), d(2027, 1, 5))
-        self.assertEqual(f("2026-01-05", "6m", "2027-01-05"), d(2027, 1, 5))
-        self.assertEqual(f("2026-01-05", "6m", "2026-01-01"), d(2026, 1, 5))
-        self.assertEqual(f("2026-12-07", "2w", "2026-12-09"), d(2026, 12, 21))
-        self.assertEqual(f("2026-01-31", "1m", "2026-03-01"), d(2026, 3, 31))     # from the anchor, not iterated
-
     def hook_finishes(self):
         """The session hook returns with its line (exit 1: something to say,
         here at least the fast tier's degraded clock), never an internal error."""
@@ -163,128 +153,137 @@ class Cycles(ReviewCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertTrue(r.stdout.strip())
 
-    def test_a_cycle_that_does_not_advance_is_refused_never_looped(self):
-        d = datetime.date
-        for bad in ("0m", "0w", "0d", "", "6y"):
-            with self.assertRaises(ValueError, msg=bad):
-                self.call("_next_cycle_date", d(2026, 6, 15), bad, d(2026, 12, 9))
-
-    def test_a_zero_cycle_in_brain_toml_is_a_config_error_and_readers_finish(self):
-        self.config('[reviews]\ncycle = "0m"\nanchor = 2026-06-15\n')
-        r = self.b("config", "--check")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reviews.cycle", r.stdout + r.stderr)
-        self.hook_finishes()
-        # Even a cycle that got past validation is skipped by the reader, not looped on.
-        mod = self.module()
-        cfg = mod._default_config()
-        cfg.values.update({"reviews.cycle": "0m", "reviews.anchor": datetime.date(2026, 6, 15)})
-        import os
-        from unittest import mock
-        with mock.patch.dict(os.environ, {**self.sb.env, **self.env}, clear=True):
-            self.assertEqual(mod._review_cycles([], cfg, mod._RefIndex([])), [])
-
-    def test_a_zero_review_cycle_on_a_person_is_a_check_error_and_readers_finish(self):
-        self.put("resources/pat-doe.md", fm("Pat", "resource", tags=["person"],
-                                            extra="review_cycle: 0w\nreview_anchor: 2026-06-15\n"))
-        code, err = self.check()
-        self.assertEqual(code, 1)
-        self.assertIn("resources/pat-doe.md: review_cycle", err)
-        self.assertEqual(self.b("day", "--json").returncode, 0)
-        self.hook_finishes()
-
     def declare(self, lead=14, anchor="2026-01-05"):
         self.config(f'[reviews]\ncycle = "6m"\nanchor = {anchor}\nlead_days = {lead}\n')
 
     def tokens(self, day):
         return self.keys(self.health_json(extra={"BRAIN_TODAY": day}))
 
-    def test_nothing_fires_until_a_cycle_is_declared(self):
-        self.assertNotIn("review_missing", self.tokens("2027-01-01"))
+    def test_the_next_cycle_date(self):
+        d = datetime.date
+        f = lambda a, c, t: self.call("_next_cycle_date", d.fromisoformat(a), c, d.fromisoformat(t))
+        with self.subTest("the smallest anchor plus k cycles not before today"):
+            self.assertEqual(f("2026-01-05", "6m", "2026-12-09"), d(2027, 1, 5))
+            self.assertEqual(f("2026-01-05", "6m", "2027-01-05"), d(2027, 1, 5))
+            self.assertEqual(f("2026-01-05", "6m", "2026-01-01"), d(2026, 1, 5))
+            self.assertEqual(f("2026-12-07", "2w", "2026-12-09"), d(2026, 12, 21))
+            self.assertEqual(f("2026-01-31", "1m", "2026-03-01"), d(2026, 3, 31))  # from the anchor, not iterated
+        with self.subTest("a cycle that does not advance is refused, never looped"):
+            for bad in ("0m", "0w", "0d", "", "6y"):
+                with self.assertRaises(ValueError, msg=bad):
+                    self.call("_next_cycle_date", d(2026, 6, 15), bad, d(2026, 12, 9))
 
-    def test_it_fires_inside_the_lead_when_no_review_page_covers_the_date(self):
-        self.declare()
-        self.assertNotIn("review_missing", self.tokens("2026-12-09"))        # 27 days out
-        self.assertIn("review_missing", self.tokens("2026-12-25"))           # 11 days out
-        self.assertIn("review_missing", self.tokens("2027-01-05"))           # on the day
+    def test_a_zero_cycle_is_an_error_and_readers_finish(self):
+        with self.subTest("in brain.toml: a config error"):
+            self.config('[reviews]\ncycle = "0m"\nanchor = 2026-06-15\n')
+            r = self.b("config", "--check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("reviews.cycle", r.stdout + r.stderr)
+            self.hook_finishes()
+        with self.subTest("a zero cycle past validation is skipped by the reader"):
+            mod = self.module()
+            cfg = mod._default_config()
+            cfg.values.update({"reviews.cycle": "0m", "reviews.anchor": datetime.date(2026, 6, 15)})
+            with mock.patch.dict(os.environ, {**self.sb.env, **self.env}, clear=True):
+                self.assertEqual(mod._review_cycles([], cfg, mod._RefIndex([])), [])
+        self.config("")
+        with self.subTest("on a person page: a check error"):
+            self.put("resources/pat-doe.md", fm("Pat", "resource", tags=["person"],
+                                                extra="review_cycle: 0w\nreview_anchor: 2026-06-15\n"))
+            code, err = self.check()
+            self.assertEqual(code, 1)
+            self.assertIn("resources/pat-doe.md: review_cycle", err)
+            self.assertEqual(self.b("day", "--json").returncode, 0)
+            self.hook_finishes()
 
-    def test_a_review_page_within_half_a_cycle_covers_it(self):
-        self.declare()
-        self.review("review-a", due="2027-01-08")
-        self.assertNotIn("review_missing", self.tokens("2026-12-25"))
+    @budget(0.5, "eleven health reads and one day read over five store set-ups")
+    def test_review_missing(self):
+        """The token fires within `lead_days` of the next cycle date when no
+        perf-review page of that subject is due within half a cycle of it."""
+        reviews = ("review-a", "n-0000b1", "n-0000b2")
+        for name, config, person_cycle, pages, expected in (
+                ("nothing fires until a cycle is declared", "", False, (),
+                 {"2027-01-01": False}),
+                ("it fires inside the lead (27 days out, 11 days out, on the day)", None, False, (),
+                 {"2026-12-09": False, "2026-12-25": True, "2027-01-05": True}),
+                ("a review page within half a cycle covers it", None, False,
+                 (("review-a", "2027-01-08", "planned", None),), {"2026-12-25": False}),
+                ("a review page further than half a cycle does not", None, False,
+                 (("review-a", "2026-09-30", "planned", None),), {"2026-12-25": True}),
+                ("a review's status does not matter", None, False,
+                 (("review-a", "2027-01-08", "done", None),), {"2026-12-25": False}),
+                ("a report's cycle is not covered by your own review", "[reviews]\nlead_days = 14\n",
+                 True, (("n-0000b1", "2027-01-08", "planned", None),), {"2026-12-25": True}),
+                ("a report's cycle is covered by a review with them as subject",
+                 "[reviews]\nlead_days = 14\n", True,
+                 (("n-0000b2", "2027-01-08", "planned", "pat-doe"),), {"2026-12-25": False})):
+            with self.subTest(name):
+                self.remove(*(f"resources/{r}.md" for r in reviews))
+                if config is None:
+                    self.declare()
+                else:
+                    self.config(config)
+                self.person("pat-doe", extra="review_cycle: 6m\nreview_anchor: 2026-01-05\n"
+                            if person_cycle else "")
+                for slug, due, status, subject in pages:
+                    self.review(slug, due=due, status=status, subject=subject)
+                for day, fires in expected.items():
+                    self.assertEqual("review_missing" in self.tokens(day), fires, day)
+        with self.subTest("a person without their own cycle is not prepared for"):
+            self.remove(*(f"resources/{r}.md" for r in reviews))
+            self.person("pat-doe")
+            self.declare()
+            self.review("review-a", due="2027-01-08")
+            doc = self.day_json(extra={"BRAIN_TODAY": "2026-12-25"})
+            self.assertEqual([i for i in doc["sections"]["prepare"] if i["type"] == "review"
+                              and "n-" in i["id"]], [])
 
-    def test_a_review_page_further_than_half_a_cycle_does_not(self):
-        self.declare()
-        self.review("review-a", due="2026-09-30")
-        self.assertIn("review_missing", self.tokens("2026-12-25"))
+    def test_the_prepare_section(self):
+        with self.subTest("a missing review, its token counted"):
+            self.declare()
+            doc = self.day_json(extra={"BRAIN_TODAY": "2026-12-25"})
+            (item,) = doc["sections"]["prepare"]
+            self.assertEqual((item["type"], item["date"], item["days_until"]),
+                             ("review", "2027-01-05", 11))
+            self.assertFalse(item["sensitive"])
+            (tok,) = [t for t in doc["tokens"] if t["key"] == "review_missing"]
+            self.assertEqual((tok["class"], tok["count"]), ("workload", 1))
+        self.config("")
+        with self.subTest("open reviews within the lead and no further"):
+            self.review("review-near", due="2026-12-20")
+            self.review("review-far", due="2027-01-08")
+            self.review("review-done", due="2026-12-12", status="done")
+            ids = [i["id"] for i in self.day_json()["sections"]["prepare"]]
+            self.assertEqual(ids, ["resources/review-near.md"])
+            self.config("[reviews]\nlead_days = 40\n")
+            ids = sorted(i["id"] for i in self.day_json()["sections"]["prepare"])
+            self.assertEqual(ids, ["resources/review-far.md", "resources/review-near.md"])
+        self.config("")
+        self.remove("resources/review-near.md", "resources/review-far.md")
+        with self.subTest("a report's review is sensitive"):
+            self.review("n-0000b2", due="2026-12-20", subject="pat-doe")
+            (item,) = self.day_json()["sections"]["prepare"]
+            self.assertTrue(item["sensitive"])
+            self.assertEqual(item["type"], "review")
 
-    def test_a_reviews_status_does_not_matter(self):
-        self.declare()
-        self.review("review-a", due="2027-01-08", status="done")
-        self.assertNotIn("review_missing", self.tokens("2026-12-25"))
-
-    def test_a_report_review_is_judged_per_subject(self):
-        self.put("resources/pat-doe.md", fm("Pat", "resource", tags=["person"],
-                                            extra="review_cycle: 6m\nreview_anchor: 2026-01-05\n"))
-        self.config("[reviews]\nlead_days = 14\n")
-        self.review("n-0000b1", due="2027-01-08")                            # own review: not Pat's
-        self.assertIn("review_missing", self.tokens("2026-12-25"))
-        self.review("n-0000b2", due="2027-01-08", subject="pat-doe")
-        self.assertNotIn("review_missing", self.tokens("2026-12-25"))
-
-    def test_a_person_without_their_own_cycle_is_not_reviewed(self):
-        self.declare()
-        self.review("review-a", due="2027-01-08")
-        self.assertNotIn("review_missing", self.tokens("2026-12-25"))
-        doc = self.day_json(extra={"BRAIN_TODAY": "2026-12-25"})
-        self.assertEqual([i for i in doc["sections"]["prepare"] if i["type"] == "review"
-                          and "n-" in i["id"]], [])
-
-    def test_the_prepare_section_shows_the_missing_review_and_its_token_count(self):
-        self.declare()
-        doc = self.day_json(extra={"BRAIN_TODAY": "2026-12-25"})
-        (item,) = doc["sections"]["prepare"]
-        self.assertEqual((item["type"], item["date"], item["days_until"]), ("review", "2027-01-05", 11))
-        self.assertFalse(item["sensitive"])
-        (tok,) = [t for t in doc["tokens"] if t["key"] == "review_missing"]
-        self.assertEqual((tok["class"], tok["count"]), ("workload", 1))
-
-    def test_the_prepare_section_lists_reviews_within_the_lead_and_no_further(self):
-        self.review("review-near", due="2026-12-20")
-        self.review("review-far", due="2027-01-08")
-        self.review("review-done", due="2026-12-12", status="done")
-        ids = [i["id"] for i in self.day_json()["sections"]["prepare"]]
-        self.assertEqual(ids, ["resources/review-near.md"])
-        self.config("[reviews]\nlead_days = 40\n")
-        ids = sorted(i["id"] for i in self.day_json()["sections"]["prepare"])
-        self.assertEqual(ids, ["resources/review-far.md", "resources/review-near.md"])
-
-    def test_a_report_review_in_prepare_is_sensitive(self):
-        self.review("n-0000b2", due="2026-12-20", subject="pat-doe")
-        (item,) = self.day_json()["sections"]["prepare"]
-        self.assertTrue(item["sensitive"])
-        self.assertEqual(item["type"], "review")
-
-    def test_new_creates_the_page_the_cycle_asks_for_and_the_token_goes(self):
-        self.declare()
-        r = self.b("perf", "--new", extra={"BRAIN_TODAY": "2026-12-25"})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        path = r.stdout.strip().splitlines()[-1]
-        self.assertEqual(path, "resources/review-2027-01-05.md")
-        self.assertIn("due: 2027-01-05", self.read(path))
-        self.assertNotIn("review_missing", self.tokens("2026-12-25"))
-
-    def test_new_for_a_person_picks_a_neutral_id_and_needs_a_declared_cycle(self):
-        self.refused("perf", "--new", "sam-roe", says="no review cycle declared",
-                     extra={"BRAIN_TODAY": "2026-12-25"})
-        self.put("resources/sam-roe.md", fm("Sam", "resource", tags=["person"],
-                                            extra="review_cycle: 6m\nreview_anchor: 2026-01-05\n"))
-        r = self.b("perf", "--new", "sam-roe", extra={"BRAIN_TODAY": "2026-12-25"})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        path = r.stdout.strip().splitlines()[-1]
-        self.assertRegex(path, r"^resources/n-[0-9a-hjkmnp-tv-z]{6}\.md$")
-        self.assertIn('subject: "[[sam-roe]]"', self.read(path))
-        self.assertIn("due: 2027-01-05", self.read(path))
+    def test_perf_new_creates_the_page_the_cycle_asks_for(self):
+        day = {"BRAIN_TODAY": "2026-12-25"}
+        with self.subTest("your own: a readable path, and the token goes"):
+            self.declare()
+            r = self.ok("perf", "--new", extra=day)
+            path = r.stdout.strip().splitlines()[-1]
+            self.assertEqual(path, "resources/review-2027-01-05.md")
+            self.assertIn("due: 2027-01-05", self.read(path))
+            self.assertNotIn("review_missing", self.tokens("2026-12-25"))
+        with self.subTest("a person needs a declared cycle"):
+            self.refused("perf", "--new", "sam-roe", says="no review cycle declared", extra=day)
+        with self.subTest("a person's review gets a neutral ID"):
+            self.person("sam-roe", extra="review_cycle: 6m\nreview_anchor: 2026-01-05\n")
+            r = self.ok("perf", "--new", "sam-roe", extra=day)
+            path = r.stdout.strip().splitlines()[-1]
+            self.assertRegex(path, NEUTRAL_PATH)
+            for line in ('subject: "[[sam-roe]]"', "due: 2027-01-05"):
+                self.assertIn(line, self.read(path))
 
 
 class Perf(ReviewCase):
@@ -294,39 +293,40 @@ class Perf(ReviewCase):
         self.evidence_page(lines=["- 2026-12-20 — shipped the memo — [[example-area]]",
                                   "- 2026-11-01 — an earlier thing"])
 
-    def test_the_window_runs_from_the_evidence_pages_creation_to_the_due_date(self):
-        self.review(created="2026-12-03")
-        doc = self.perf_json("review-example")
-        self.assertEqual(doc["window"], {"from": "2026-12-01", "from_exclusive": False,
-                                         "to": "2027-01-08"})
-        self.assertEqual([e["date"] for e in doc["evidence"]], ["2026-12-20"])
+    def test_the_window(self):
+        with self.subTest("from the evidence page's creation to the due date"):
+            self.review(created="2026-12-03")
+            doc = self.perf_json("review-example")
+            self.assertEqual(doc["window"], {"from": "2026-12-01", "from_exclusive": False,
+                                             "to": "2027-01-08"})
+            self.assertEqual([e["date"] for e in doc["evidence"]], ["2026-12-20"])
+        with self.subTest("from the previous review of the same subject, exclusive"):
+            self.review("review-prev", due="2026-12-10", status="done")
+            self.review("n-0000b1", due="2026-11-20", subject="pat-doe")     # another subject
+            doc = self.perf_json("review-example")
+            self.assertEqual(doc["window"], {"from": "2026-12-10", "from_exclusive": True,
+                                             "to": "2027-01-08"})
+        self.remove("resources/review-prev.md", "resources/n-0000b1.md")
+        with self.subTest("without an evidence page, from the review page's creation"):
+            self.remove("resources/evidence-self.md")
+            doc = self.perf_json("review-example")
+            self.assertEqual(doc["window"]["from"], "2026-12-03")
 
-    def test_without_an_evidence_page_the_review_pages_creation_starts_it(self):
-        (self.store / "resources/evidence-self.md").unlink()
-        self.review(created="2026-12-03")
-        doc = self.perf_json("review-example")
-        self.assertEqual(doc["window"]["from"], "2026-12-03")
+    def test_refusals_write_nothing(self):
+        self.put("resources/review-nodue.md", fm("R", "resource", "planned",
+                                                 tags=["perf-review"]) + BODY)
+        self.review("review-done", status="done")
+        day = {"BRAIN_TODAY": "2027-01-05"}
+        for args, says in (
+                (["review-nodue"], ["no due date", "brain set review-nodue due YYYY-MM-DD"]),
+                (["review-nodue", "--write"], ["no due date", "brain set review-nodue due YYYY-MM-DD"]),
+                (["example-area"], "is not a perf-review page"),
+                (["example-area", "--write"], "is not a perf-review page"),
+                (["review-done", "--write"], "is done")):
+            with self.subTest(" ".join(args)):
+                self.refused("perf", *args, says=says, extra=day)
 
-    def test_the_previous_review_of_the_same_subject_ends_where_this_one_starts(self):
-        self.review("review-prev", due="2026-12-10", status="done")
-        self.review("n-0000b1", due="2026-11-20", subject="pat-doe")         # another subject
-        self.review()
-        doc = self.perf_json("review-example")
-        self.assertEqual(doc["window"], {"from": "2026-12-10", "from_exclusive": True,
-                                         "to": "2027-01-08"})
-
-    def test_a_review_needs_a_due_date(self):
-        self.put("resources/review-example.md", fm("R", "resource", "planned",
-                                                   tags=["perf-review"]) + BODY)
-        for args in (["review-example"], ["review-example", "--write"]):
-            self.refused("perf", *args, says=["no due date",
-                                              "brain set review-example due YYYY-MM-DD"])
-
-    def test_a_page_that_is_not_a_review_is_refused(self):
-        for args in (["example-area"], ["example-area", "--write"]):
-            self.refused("perf", *args, says="is not a perf-review page")
-
-    def test_pages_under_the_parent_that_moved_in_the_window_are_collected(self):
+    def test_the_work_pages_under_the_parent_and_their_log_entries(self):
         self.review()
         self.put("projects/p1.md", fm("P1", started="2026-12-10", parent="[[example-area]]"))
         self.put("projects/p2.md", fm("P2", status="done", finished="2026-12-18",
@@ -334,25 +334,23 @@ class Perf(ReviewCase):
         self.put("projects/p3.md", fm("P3", started="2026-10-10", parent="[[example-area]]"))
         self.put("goals/g1.md", fm("G1", "goal", parent="[[example-area]]")
                  + "\n## Milestones\n- [x] a\n- [ ] b\n")
-        self.put("log.md", "# Log\n\n- 2026-12-12 — worked on [[p1]]\n- 2026-10-01 — old [[p3]]\n")
-        doc = self.perf_json("review-example")
-        pages = {p["path"]: p for p in doc["pages"]}
-        self.assertEqual(sorted(pages), ["goals/g1.md", "projects/p1.md", "projects/p2.md"])
-        self.assertEqual(pages["goals/g1.md"]["milestones"], [1, 2])
-        self.assertEqual(pages["projects/p2.md"]["finished"], "2026-12-18")
-        self.assertEqual([e["path"] for e in doc["log"]], ["projects/p1.md"])
-
-    def test_log_entries_rotated_into_log_archive_are_collected_too(self):
-        self.review()
-        self.put("projects/p1.md", fm("P1", started="2026-12-10", parent="[[example-area]]"))
-        self.put("log.md", "# Log\n\n- 2026-12-20 — shipped [[p1]]\n")
+        self.put("log.md", "# Log\n\n- 2026-12-20 — shipped [[p1]]\n- 2026-10-01 — old [[p3]]\n")
         self.put("log-archive/2026.md", "# Log archive — 2026\n\n- 2026-12-11 — began [[p1]]\n"
                                         "- 2026-10-01 — before the window [[p1]]\n")
         doc = self.perf_json("review-example")
-        self.assertEqual([(e["date"], e["text"]) for e in doc["log"]],
-                         [("2026-12-20", "shipped [[p1]]"), ("2026-12-11", "began [[p1]]")])
+        pages = {p["path"]: p for p in doc["pages"]}
+        with self.subTest("pages that started or finished in the window, with milestones"):
+            self.assertEqual(sorted(pages), ["goals/g1.md", "projects/p1.md", "projects/p2.md"])
+            self.assertEqual(pages["goals/g1.md"]["milestones"], [1, 2])
+            self.assertEqual(pages["projects/p2.md"]["finished"], "2026-12-18")
+        with self.subTest("log entries in the window, from log.md and log-archive/"):
+            self.assertEqual([(e["date"], e["path"], e["text"]) for e in doc["log"]],
+                             [("2026-12-20", "projects/p1.md", "shipped [[p1]]"),
+                              ("2026-12-11", "projects/p1.md", "began [[p1]]")])
 
-    def test_owed_tasks_resolved_in_the_window_are_kept_and_open_late_ones_are_late(self):
+    def test_owed_tasks_through_both_dstask_commands(self):
+        """Through the real shim process: the argv it receives is the reader's."""
+        self.real_dstask()
         self.review()
         self.tasks([task("u1", ["owed", "pat-doe"], created="2026-12-01T10:00:00+01:00",
                          summary="still open"),
@@ -364,22 +362,19 @@ class Perf(ReviewCase):
         old.update(status="resolved", resolved="2026-10-22T10:00:00+01:00")
         self.resolved([done, old])
         doc = self.perf_json("review-example")
-        self.assertEqual([t["summary"] for t in doc["tasks"]["kept"]], ["kept promise"])
-        self.assertEqual([t["summary"] for t in doc["tasks"]["late"]], ["still open"])
-        self.assertEqual(doc["tasks"]["state"], "ok")
-
-    def test_dstask_is_read_through_both_commands_with_the_context_bypass(self):
-        self.real_dstask()          # the argv the real process receives
-        self.review()
-        self.perf_json("review-example")
-        calls = [json.loads(ln) for ln in self.argv_log.read_text().splitlines()]
-        self.assertIn(["show-open", "--"], calls)
-        self.assertIn(["show-resolved", "--"], calls)
+        with self.subTest("resolved in the window are kept, open past the threshold are late"):
+            self.assertEqual([t["summary"] for t in doc["tasks"]["kept"]], ["kept promise"])
+            self.assertEqual([t["summary"] for t in doc["tasks"]["late"]], ["still open"])
+            self.assertEqual(doc["tasks"]["state"], "ok")
+        with self.subTest("show-open and show-resolved, with the context bypass"):
+            calls = [json.loads(ln) for ln in self.argv_log.read_text().splitlines()]
+            self.assertIn(["show-open", "--"], calls)
+            self.assertIn(["show-resolved", "--"], calls)
 
     def test_unavailable_dstask_is_said_never_an_empty_list(self):
         self.review()
         self.use_dstask("exit1")
-        r = self.ok("perf", "review-example", "--write", extra={"BRAIN_TODAY": "2027-01-05"})
+        self.ok("perf", "review-example", "--write", extra={"BRAIN_TODAY": "2027-01-05"})
         text = self.read("resources/review-example.md")
         self.assertRegex(text, r"dstask unavailable \(.+\) on 2027-01-05")
         self.assertNotIn("Kept:", text)
@@ -402,25 +397,29 @@ class Perf(ReviewCase):
         self.assertEqual([t["summary"] for t in doc["tasks"]["owed"]], ["for pat"])
         self.assertEqual([t["summary"] for t in doc["tasks"]["waiting"]], ["from pat"])
 
-    def test_read_only_without_write(self):
+    def test_perf_prints_and_write_keeps_one_region_under_the_evidence_heading(self):
         self.review()
+        day = {"BRAIN_TODAY": "2027-01-05"}
         before = self.read("resources/review-example.md")
-        r = self.ok("perf", "review-example", extra={"BRAIN_TODAY": "2027-01-05"})
-        self.assertIn("shipped the memo", r.stdout)
-        self.assertEqual(self.read("resources/review-example.md"), before)
-
-    def test_write_puts_a_region_under_the_evidence_heading_and_replaces_it_next_time(self):
-        self.review()
-        self.ok("perf", "review-example", "--write", extra={"BRAIN_TODAY": "2027-01-05"})
-        text = self.read("resources/review-example.md")
-        self.assertRegex(text, r"## Evidence\n\n<!-- BEGIN generated: brain perf — [^\n]*-->\n")
-        self.assertIn("shipped the memo", text)
-        self.assertLess(text.index("BEGIN generated"), text.index("## Outcome"))
-        self.evidence_page(lines=["- 2026-12-28 — new thing", "- 2026-12-20 — shipped the memo"])
-        self.ok("perf", "review-example", "--write", extra={"BRAIN_TODAY": "2027-01-06"})
-        again = self.read("resources/review-example.md")
-        self.assertEqual(again.count("BEGIN generated"), 1)
-        self.assertIn("new thing", again)
+        with self.subTest("without --write it prints and writes nothing"):
+            r = self.ok("perf", "review-example", extra=day)
+            self.assertIn("shipped the memo", r.stdout)
+            self.assertEqual(self.read("resources/review-example.md"), before)
+        with self.subTest("--write puts the region under ## Evidence, before ## Outcome"):
+            self.ok("perf", "review-example", "--write", extra=day)
+            text = self.read("resources/review-example.md")
+            self.assertRegex(text, r"## Evidence\n\n<!-- BEGIN generated: brain perf — [^\n]*-->\n")
+            self.assertIn("shipped the memo", text)
+            self.assertLess(text.index("BEGIN generated"), text.index("## Outcome"))
+        with self.subTest("the written page passes check"):
+            code, err = self.check(day="2027-01-05")
+            self.assertEqual(code, 0, err)
+        with self.subTest("the next --write replaces the region"):
+            self.evidence_page(lines=["- 2026-12-28 — new thing", "- 2026-12-20 — shipped the memo"])
+            self.ok("perf", "review-example", "--write", extra={"BRAIN_TODAY": "2027-01-06"})
+            again = self.read("resources/review-example.md")
+            self.assertEqual(again.count("BEGIN generated"), 1)
+            self.assertIn("new thing", again)
 
     def test_write_inserts_the_heading_before_outcome_and_else_at_the_end(self):
         self.review(body="\n## Assessment\n\n## Outcome\n\nx\n")
@@ -432,24 +431,6 @@ class Perf(ReviewCase):
         text = self.read("resources/review-example.md")
         self.assertTrue(text.rstrip().endswith("<!-- END generated -->"))
         self.assertIn("## Evidence", text[text.index("only this"):])
-
-    def test_write_refuses_a_done_review(self):
-        self.review(status="done")
-        self.refused("perf", "review-example", "--write", says="is done",
-                     extra={"BRAIN_TODAY": "2027-01-05"})
-
-    def test_the_written_page_passes_check(self):
-        self.review()
-        self.ok("perf", "review-example", "--write", extra={"BRAIN_TODAY": "2027-01-05"})
-        code, err = self.check(day="2027-01-05")
-        self.assertEqual(code, 0, err)
-
-
-class CommitsHaveNoTrailer(ReviewCase):
-    def test_the_writers_print_paths_for_an_ordinary_commit(self):
-        self.series("n-0000a1")
-        r = self.ok("meet", "pat-doe", extra={"BRAIN_TODAY": "2026-12-16"})
-        self.assertNotIn("Brain-Mechanical", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

@@ -292,82 +292,81 @@ def mod_sources() -> list:
 
 
 class Scanner(unittest.TestCase):
-    """The scan finds what it claims to find."""
+    """The scan finds what it claims to find: one snippet that breaks each rule and
+    one that keeps it."""
 
-    def hits(self, src, name="x.js"):
-        return scan_source(name, src)
+    # (rule, file name, source, the lines it reports: [] for none, None for "some")
+    SNIPPETS = [
+        ("sort over items", "x.js", "rows.sort((a, b) => 1);", None),
+        ("filter over items", "x.js", "rows.filter(Boolean)", None),
+        ("reduce over items", "x.js", "rows.reduce(f, 0)", None),
+        ("Date", "x.js", "new Date()", None),
+        ("daysBetween", "x.js", "daysBetween(a, b)", None),
+        ("localStorage", "x.js", "localStorage.getItem(k)", None),
+        ("reading a store file", "x.js", "await readTextFile(p)", None),
+        ("require", "x.js", "require('x')", None),
+        ("dynamic import", "x.js", "import('./x.js')", None),
+        ("eval", "x.js", "eval(src)", None),
+        ("call rules skip strings and comments", "x.js",
+         'const a = "rows.sort(x) and Date"; // .filter( Date\n'
+         '/* localStorage */ const b = `Date ${1}`;', []),
+        ("a template expression is code", "x.js", "const a = `x ${rows.sort(f)} y`;", None),
+        *((f"literal {lit!r}", "x.js", f'const s = "{lit}";', None)
+          for lit in ("active", "person", "projects", "project", "overdue", "open")),
+        ("a word that is no literal", "x.js", 'const s = "next ";', []),
+        ("a view id outside the registry", "x.js", 'const v = "today";', None),
+        ("a module view id outside the registry", "x.js", "const v = 'module:x';", None),
+        ("a view id in the registry", "registry.js", 'const v = "today";', []),
+        *((f"store path {text!r}", "x.js", f'const p = "{text}";', None)
+          for text in ("raw/inbox.md", "~/brain", "/Users/x/brain", ".brain-version",
+                       "modules/a.toml")),
+        ("an import that leaves the folder", "x.js", 'import x from "../other/x.js";', None),
+        ("an import of another package", "x.js", 'import fs from "fs/promises";', None),
+        ("herdr's exec outside data.js", "x.js", 'import { exec } from "herdr";', None),
+        ("herdr's hc renamed outside data.js", "x.js", 'import { hc as run } from "herdr";', None),
+        ("herdr's exec in data.js", "data.js", 'import { exec } from "herdr";', []),
+        ("the allowed imports", "x.js",
+         'import { div } from "gpui-kit";\nimport { a } from "./a.js";', []),
+        ("--force", "x.js", 'hc(["send", "--force", t, "x"])', None),
+        ("setShared outside state.js", "x.js", 'setShared("brain.focus", x)', None),
+        ("the listed shared keys in state.js", "state.js",
+         'setShared("brain.focus", x); shared("brain.tabs")', []),
+        ("an unlisted shared key", "state.js", 'setShared("brain.other", x)', None),
+        ("a shared key that is not a literal", "state.js", "setShared(key, x)", None),
+        ("an action key outside handoffs.js", "view.js", 'const k = "tick";', None),
+        ("an action key in handoffs.js", "handoffs.js", 'const k = "process_inbox";', []),
+        ("the allow markers cover their lines only", "ui.js",
+         '// scan-allow-begin:tone\nconst t = { active: 1, x: "blocked" };\n'
+         '// scan-allow-end:tone\nconst u = "blocked";', [4]),
+        ("a marker with no ALLOW entry", "ui.js",
+         "// scan-allow-begin:nope\n// scan-allow-end:nope\n", None),
+        ("a marker never closed", "ui.js", "// scan-allow-begin:tone\n", None),
+        ("the line of a hit after a comment and a template", "x.js",
+         "a = 'x';\n/* c\n d */ b = `p${q.sort(1)}r`;\nc", [3]),
+    ]
 
-    def test_each_call_rule_fires(self):
-        for snippet in ("rows.sort((a, b) => 1);", "rows.filter(Boolean)", "rows.reduce(f, 0)",
-                        "new Date()", "daysBetween(a, b)", "localStorage.getItem(k)",
-                        "await readTextFile(p)", "require('x')", "import('./x.js')"):
-            with self.subTest(snippet):
-                self.assertTrue(self.hits(snippet), snippet)
+    def test_each_rule_on_a_snippet_that_breaks_it_and_one_that_keeps_it(self):
+        for rule, name, src, lines in self.SNIPPETS:
+            with self.subTest(rule):
+                hits = scan_source(name, src)
+                if lines is None:
+                    self.assertTrue(hits, f"{rule}: no hit in {src!r}")
+                else:
+                    self.assertEqual([int(h.split(":")[1]) for h in hits], lines, hits)
 
-    def test_strings_and_comments_do_not_trigger_call_rules(self):
-        self.assertEqual(self.hits('const a = "rows.sort(x) and Date"; // .filter( Date\n'
-                                   '/* localStorage */ const b = `Date ${1}`;'), [])
-
-    def test_a_template_expression_is_code(self):
-        self.assertTrue(self.hits("const a = `x ${rows.sort(f)} y`;"))
-
-    def test_literals_for_statuses_tags_buckets_and_kinds(self):
-        for lit in ("active", "blocked", "person", "series", "projects", "project", "archive",
-                    "overdue", "owed_alert", "quiet", "open", "struck", "ok"):
-            with self.subTest(lit):
-                self.assertTrue(self.hits(f'const s = "{lit}";'))
-
-    def test_view_ids_only_in_the_registry(self):
-        self.assertTrue(self.hits('const v = "today";'))
-        self.assertTrue(self.hits("const v = 'module:x';"))
-        self.assertEqual(scan_source("registry.js", 'const v = "today";'), [])
-
-    def test_store_paths(self):
-        for text in ("raw/inbox.md", "~/brain", "/Users/x/brain", ".brain-version", "modules/a.toml"):
-            self.assertTrue(self.hits(f'const p = "{text}";'), text)
-
-    def test_imports(self):
-        self.assertTrue(self.hits('import x from "../other/x.js";'))
-        self.assertTrue(self.hits('import fs from "fs/promises";'))
-        self.assertTrue(self.hits('import { exec } from "herdr";'))
-        self.assertEqual(scan_source("data.js", 'import { exec } from "herdr";'), [])
-        self.assertEqual(self.hits('import { div } from "gpui-kit";\nimport { a } from "./a.js";'), [])
-        self.assertTrue(self.hits('import { hc as run } from "herdr";'))
-
-    def test_force(self):
-        self.assertTrue(self.hits('hc(["send", "--force", t, "x"])'))
-
-    def test_shared_only_in_state_js_with_listed_keys(self):
-        self.assertTrue(self.hits('setShared("brain.focus", x)'))
-        self.assertEqual(scan_source("state.js", 'setShared("brain.focus", x); shared("brain.tabs")'), [])
-        self.assertTrue(scan_source("state.js", 'setShared("brain.other", x)'))
-        self.assertTrue(scan_source("state.js", "setShared(key, x)"))
-
-    def test_the_allow_markers(self):
-        body = ("// scan-allow-begin:tone\nconst t = { active: 1, x: \"blocked\" };\n"
-                "// scan-allow-end:tone\nconst u = \"blocked\";")
-        used: set = set()
-        out = scan_source("ui.js", body, used)
-        self.assertEqual([h.split(":")[1] for h in out], ["4"])
-        self.assertEqual(used, {("ui.js", "tone")})
-        self.assertTrue(scan_source("ui.js", "// scan-allow-begin:nope\n// scan-allow-end:nope\n"))
-        self.assertTrue(scan_source("ui.js", "// scan-allow-begin:tone\n"))
-
-    def test_the_lexer_keeps_offsets_and_lines(self):
+    def test_the_lexer_keeps_offsets_and_lines_and_the_markers_count_as_used(self):
         src = "a = 'x';\n/* c\n d */ b = `p${q.sort(1)}r`;\nc"
         code, strings, comments = lex(src)
         self.assertEqual(len(code), len(src))
         self.assertEqual(code.count("\n"), src.count("\n"))
         self.assertEqual([s[2] for s in strings], ["x", "p", "r"])
-        self.assertEqual(scan_source("x.js", src)[0].split(":")[1], "3")
+        used: set = set()
+        scan_source("ui.js", "// scan-allow-begin:tone\nconst t = 1;\n// scan-allow-end:tone\n",
+                    used)
+        self.assertEqual(used, {("ui.js", "tone")})
 
 
 class ModSource(unittest.TestCase):
-    def test_the_sources_exist(self):
-        names = {p.name for p in mod_sources()}
-        for need in ("data.js", "state.js", "registry.js", "view.js", "main.js", "plan.js"):
-            self.assertIn(need, names)
-
     def test_no_source_breaks_a_rule(self):
         used: set = set()
         found = []
@@ -375,20 +374,6 @@ class ModSource(unittest.TestCase):
             found += scan_source(path.name, path.read_text(encoding="utf-8"), used)
         self.assertEqual(found, [])
         self.assertEqual(used, set(ALLOW), "an ALLOW entry no source uses")
-
-    def test_file_names_are_unique_across_the_mod_folders(self):
-        """assemble.py puts common/ next to a mod's own files: no name may collide."""
-        common = {p.name for p in (MOD / "common").glob("*.js")}
-        for d in MODS:
-            self.assertEqual(common & {p.name for p in (MOD / d).glob("*.js")}, set(), d)
-
-    def test_every_mod_has_a_main_and_a_valid_mod_json(self):
-        for d in MODS:
-            self.assertTrue((MOD / d / "main.js").is_file(), d)
-            meta = json.loads((MOD / d / "mod.json").read_text(encoding="utf-8"))
-            self.assertEqual(meta["place"], "none", d)
-        brain = json.loads((MOD / "brain" / "mod.json").read_text(encoding="utf-8"))
-        self.assertTrue(brain["focusable"])
 
     def test_the_palette_has_exactly_open_capture_and_session(self):
         """mod.json cannot be conditional, so no feature-specific entry (design §2.7); the lean build
@@ -404,10 +389,25 @@ class ModSource(unittest.TestCase):
                                    "brain-session": ("mod.open", {"name": "brain-session"})})
 
     def test_the_mod_folders_are_the_ones_the_scan_covers(self):
-        """A mod folder added without joining the scan would escape every rule above."""
-        have = {p.name for p in MOD.iterdir() if p.is_dir() and (p / "main.js").is_file()}
-        self.assertEqual(have, set(MODS))
-
+        with self.subTest("a mod folder added without joining the scan would escape every rule"):
+            have = {p.name for p in MOD.iterdir() if p.is_dir() and (p / "main.js").is_file()}
+            self.assertEqual(have, set(MODS))
+        with self.subTest("the sources exist"):
+            names = {p.name for p in mod_sources()}
+            for need in ("data.js", "state.js", "registry.js", "view.js", "main.js", "plan.js"):
+                self.assertIn(need, names)
+        with self.subTest("file names are unique across the mod folders"):
+            # assemble.py puts common/ next to a mod's own files: no name may collide
+            common = {p.name for p in (MOD / "common").glob("*.js")}
+            for d in MODS:
+                self.assertEqual(common & {p.name for p in (MOD / d).glob("*.js")}, set(), d)
+        with self.subTest("every mod has a main and a valid mod.json"):
+            for d in MODS:
+                self.assertTrue((MOD / d / "main.js").is_file(), d)
+                meta = json.loads((MOD / d / "mod.json").read_text(encoding="utf-8"))
+                self.assertEqual(meta["place"], "none", d)
+            brain = json.loads((MOD / "brain" / "mod.json").read_text(encoding="utf-8"))
+            self.assertTrue(brain["focusable"])
 
 def string_literals(src: str) -> list:
     return [text for _off, _ln, text in lex(src)[1]]
@@ -448,19 +448,10 @@ class ActionRules(unittest.TestCase):
         used = [t for t in string_literals(self.sources()["capture.js"]) if "{" in t]
         self.assertEqual(sorted(set(used)), ["{module}", "{text}", "{title}"])
 
-    def action_keys(self) -> set:
-        text = (SKILL / "brain.py").read_text(encoding="utf-8")
-        keys = set(re.findall(r'_action\(\s*"(\w+)"', text)) | set(re.findall(r'_handoff_action\(\s*"(\w+)"', text))
-        keys |= set(load_brain().HANDOFFS)
-        return keys
-
     def test_action_and_hand_off_keys_are_literals_only_in_handoffs_js(self):
-        """Enforced by scan_source (so the allow markers apply); here, that it fires and that the set
-        is the real one."""
+        """Enforced by scan_source (so the allow markers apply; Scanner shows it fires); here, that
+        the set is the real one."""
         self.assertTrue({"done", "tick", "drop", "process_inbox", "open", "start"} <= action_keys())
-        self.assertTrue(scan_source("view.js", 'const k = "tick";'))
-        self.assertEqual(scan_source("handoffs.js", 'const k = "process_inbox";'), [])
-        self.assertEqual(scan_source("view.js", 'const k = "next ";'), [])
 
     def test_every_hand_off_the_mod_names_is_a_brain_template(self):
         text = (MOD / "common" / "handoffs.js").read_text(encoding="utf-8")

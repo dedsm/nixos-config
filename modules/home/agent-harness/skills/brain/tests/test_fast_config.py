@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
 import shutil
-import tempfile
+import sys
 import unittest
-from pathlib import Path
+from unittest import mock
 
 from fixture import TEMPLATES, SandboxCase, load_brain, quiet, tclock
 
@@ -22,91 +23,128 @@ def cfg_of(b, brain=None, local=None, store=STORE):
     return b._config_from_texts(brain, local, store)
 
 
+def local(body, store=STORE):
+    """local.toml text: a `[stores."<store>"…]` table, `body` its suffix."""
+    return f'[stores."{store}"{body}'
+
+
+REFUSED = ""      # a `_check_value` row that only needs some refusal
+
+
 class Registry(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.b = load_brain()
 
-    def test_every_default_is_valid(self):
-        for ck in self.b.ALL_CONFIG_KEYS:
-            if ck.default is None:
-                continue
-            self.assertIsNone(self.b._check_value(ck, ck.default), ck.key)
-
-    def test_keys_are_unique_and_documented(self):
+    def test_every_key(self):
+        """Unique and documented, a valid default, and its validator refusing
+        a wrong type, an out-of-bounds integer and anything off its choices."""
         keys = [ck.key for ck in self.b.ALL_CONFIG_KEYS]
         self.assertEqual(len(keys), len(set(keys)))
-        for ck in self.b.ALL_CONFIG_KEYS:
-            self.assertTrue(ck.doc.strip(), ck.key)
-
-    def test_no_encrypt_keys(self):
-        # The encryption scope is fixed (GITATTRIBUTES): nothing about it is
-        # configurable, and an [encrypt] table is an unknown table.
-        self.assertFalse([k for k in self.b.CONFIG_BY_KEY if k.startswith("encrypt.")])
-        c = cfg_of(self.b, '[encrypt]\nscope = ["projects"]\n')
-        self.assertEqual(c.errors, [f"{self.b.BRAIN_TOML}: encrypt: unknown table"])
-
-    def test_a_wrong_type_is_refused_for_every_key(self):
         wrong = {"int": "x", "bool": 1, "str": 5, "list": "x", "date": "2026-12-01"}
-        for ck in self.b.ALL_CONFIG_KEYS:
-            why = self.b._check_value(ck, wrong[ck.type])
-            self.assertIsNotNone(why, ck.key)
-            self.assertIn("expected", why, ck.key)
-
-    def test_a_boolean_is_not_an_integer(self):
-        ck = self.b.CONFIG_BY_KEY["limits.focus.max"]
-        self.assertEqual(self.b._check_value(ck, True), "expected integer, got boolean")
-        self.assertEqual(self.b._check_value(ck, 1.5), "expected integer, got float")
-
-    def test_int_bounds_are_inclusive_and_enforced(self):
-        for ck in self.b.ALL_CONFIG_KEYS:
-            if ck.type != "int":
-                continue
-            lo, hi = ck.valid["lo"], ck.valid["hi"]
-            self.assertIsNone(self.b._check_value(ck, lo), ck.key)
-            self.assertIsNone(self.b._check_value(ck, hi), ck.key)
-            self.assertIn("must be between", self.b._check_value(ck, lo - 1), ck.key)
-            self.assertIn("must be between", self.b._check_value(ck, hi + 1), ck.key)
-
-    def test_choice_and_subset_keys_refuse_anything_else(self):
-        for ck in self.b.ALL_CONFIG_KEYS:
-            if "choices" in ck.valid:
-                self.assertIsNotNone(self.b._check_value(ck, "nope"), ck.key)
-                for c in ck.valid["choices"]:
-                    self.assertIsNone(self.b._check_value(ck, c), ck.key)
-            if "subset" in ck.valid:
-                self.assertIsNotNone(self.b._check_value(ck, ["nope"]), ck.key)
-                self.assertIsNotNone(self.b._check_value(ck, [3]), ck.key)
-                if ck.valid.get("nonempty"):
-                    self.assertEqual(self.b._check_value(ck, []), "must not be empty", ck.key)
-
-    def test_patterns(self):
         v = self.b._check_value
-        at = self.b.CONFIG_BY_KEY["notify.at"]
-        for good in ("00:00", "09:30", "23:59"):
-            self.assertIsNone(v(at, good), good)
-        for bad in ("24:00", "9:30", "10:60", "10:00 ", ""):
-            self.assertIsNotNone(v(at, bad), bad)
-        tag = self.b.CONFIG_BY_KEY["tasks.owed_tag"]
-        self.assertIsNone(v(tag, ""))                  # empty = off
-        self.assertIsNone(v(tag, "owed.me-1"))
-        self.assertIsNotNone(v(tag, "has space"))
-        cyc = self.b.CONFIG_BY_KEY["reviews.cycle"]
-        self.assertIsNone(v(cyc, "6m"))
-        self.assertIsNotNone(v(cyc, "6"))
-        self.assertIsNotNone(v(cyc, "m6"))
+        for ck in self.b.ALL_CONFIG_KEYS:
+            with self.subTest(ck.key):
+                self.assertTrue(ck.doc.strip())
+                if ck.default is not None:
+                    self.assertIsNone(v(ck, ck.default))
+                self.assertIn("expected", v(ck, wrong[ck.type]) or "")
+                if ck.type == "int":
+                    lo, hi = ck.valid["lo"], ck.valid["hi"]
+                    self.assertIsNone(v(ck, lo))
+                    self.assertIsNone(v(ck, hi))
+                    self.assertIn("must be between", v(ck, lo - 1))
+                    self.assertIn("must be between", v(ck, hi + 1))
+                if "choices" in ck.valid:
+                    self.assertIsNotNone(v(ck, "nope"))
+                    for c in ck.valid["choices"]:
+                        self.assertIsNone(v(ck, c))
+                if "subset" in ck.valid:
+                    self.assertIsNotNone(v(ck, ["nope"]))
+                    self.assertIsNotNone(v(ck, [3]))
+                    if ck.valid.get("nonempty"):
+                        self.assertEqual(v(ck, []), "must not be empty")
 
-    def test_extra_fields_may_not_shadow_a_builtin_field(self):
-        ck = self.b.CONFIG_BY_KEY["schema.extra_fields"]
-        self.assertIsNone(self.b._check_value(ck, ["alias_of"]))
-        self.assertIn("already a built-in field", self.b._check_value(ck, ["title"]))
-        self.assertIn("already a built-in field", self.b._check_value(ck, ["quiet_days"]))
-        self.assertIn("does not match", self.b._check_value(ck, ["Bad-Name"]))
+    def test_values(self):
+        """(key, value, None for accepted, else a fragment of the refusal)."""
+        rows = [
+            ("limits.focus.max", True, "expected integer, got boolean"),   # not an integer
+            ("limits.focus.max", 1.5, "expected integer, got float"),
+            *(("notify.at", good, None) for good in ("00:00", "09:30", "23:59")),
+            *(("notify.at", bad, REFUSED) for bad in ("24:00", "9:30", "10:60", "10:00 ", "")),
+            ("tasks.owed_tag", "", None),                                # empty = off
+            ("tasks.owed_tag", "owed.me-1", None),
+            ("tasks.owed_tag", "has space", REFUSED),
+            ("reviews.cycle", "6m", None),
+            ("reviews.cycle", "6", REFUSED),
+            ("reviews.cycle", "m6", REFUSED),
+            ("schema.extra_fields", ["alias_of"], None),
+            ("schema.extra_fields", ["title"], "already a built-in field"),
+            ("schema.extra_fields", ["quiet_days"], "already a built-in field"),
+            ("schema.extra_fields", ["Bad-Name"], "does not match"),
+        ]
+        for key, value, want in rows:
+            with self.subTest(key=key, value=value):
+                why = self.b._check_value(self.b.CONFIG_BY_KEY[key], value)
+                if want is None:
+                    self.assertIsNone(why)
+                else:
+                    self.assertIsNotNone(why)
+                    self.assertIn(want, why)
 
-    def test_the_sources_of_the_machine_layer(self):
+    def test_key_sets(self):
+        # The encryption scope is fixed (GITATTRIBUTES): nothing about it is
+        # configurable (an [encrypt] table is an unknown table: Parsing).
+        self.assertFalse([k for k in self.b.CONFIG_BY_KEY if k.startswith("encrypt.")])
         self.assertEqual(set(self.b.MACHINE_KEYS),
                          {"tasks.enabled", "session.agent", "notify.enabled", "notify.days",
                           "notify.at", "notify.repeat"})
+
+
+# (behaviour, brain.toml text, a regex for each of its errors, in order)
+BRAIN_ERRORS = [
+    ("max = true is not a number", "[limits.focus]\nmax = true\n",
+     [r"^brain\.toml: limits\.focus\.max: expected integer, got boolean$"]),
+    ("a quoted date is not a date", '[reviews]\ncycle = "1y"\nanchor = "2026-01-05"\n',
+     [r'reviews\.cycle: "1y" does not match', r"reviews\.anchor: expected a TOML date"]),
+    ("a datetime is not a date", '[reviews]\ncycle = "6m"\nanchor = 2026-01-05T10:00:00\n',
+     [r"reviews\.anchor"]),
+    ("an unknown table with a suggestion", "[limit.focus]\nmax = 2\n",
+     [r"unknown table.*did you mean 'limits'\?"]),
+    ("an unknown key with a suggestion", "[quiet]\nordinry = 5\n",
+     [r"quiet\.ordinry: unknown key — did you mean 'quiet\.ordinary'\?"]),
+    ("an unknown nested key with a suggestion", "[limits.focus]\nmaxx = 5\n",
+     [r"did you mean 'limits\.focus\.max'\?"]),
+    ("an unknown table without a near name", "[zzz]\nx = 1\n",
+     [r"zzz: unknown table(?!.*did you mean)"]),
+    ("an [encrypt] table is unknown", '[encrypt]\nscope = ["projects"]\n',
+     [r"^brain\.toml: encrypt: unknown table$"]),
+    ("a table where a value goes", "[quiet.focus]\nx = 1\n",
+     [r"quiet\.focus: expected integer, got table"]),
+    ("a value where a table goes", "limits = 3\n", [r"limits: expected a table, got integer"]),
+    ("every error is reported, not just the first",
+     "[quiet]\nfocus = -1\nordinary = 400\n[due]\nlead_days = 999\n",
+     [r"quiet\.focus", r"quiet\.ordinary", r"due\.lead_days"]),
+    ("a parse error carries its line and column", "a = 1\nb = \n", [r"^brain\.toml:2:5: "]),
+    ("a duplicate key carries its line", "x = 1\nx = 2\n", [r"^brain\.toml:2:\d+: "]),
+    *((f"an error at the end of the document is on the last line ({text!r})", text,
+       [r"^brain\.toml:1:9: "]) for text in ("oops = [\n", "oops = [", "oops = [\n\n\n")),
+    ("the owed and waiting tags must differ", '[tasks]\nowed_tag = "x"\nwaiting_tag = "x"\n',
+     [r"tasks\.owed_tag: must differ from tasks\.waiting_tag"]),
+    ("distinct owed and waiting tags", '[tasks]\nowed_tag = "x"\nwaiting_tag = "y"\n', []),
+    ("an owed tag alone", '[tasks]\nowed_tag = "x"\n', []),
+    ("a review cycle needs an anchor", '[reviews]\ncycle = "6m"\n',
+     [r"reviews\.anchor: set it if and only if"]),
+    ("a review anchor needs a cycle", "[reviews]\nanchor = 2026-01-05\n",
+     [r"reviews\.anchor: set it if and only if"]),
+    ("a review cycle and anchor", '[reviews]\ncycle = "6m"\nanchor = 2026-01-05\n', []),
+    ("the focus reserve must not exceed the pick maximum", "[day]\npick_max = 1\n",
+     [r"day\.focus_reserve: must not exceed day\.pick_max"]),
+    ("a focus reserve equal to the pick maximum", "[day]\npick_max = 2\nfocus_reserve = 2\n", []),
+    ("no focus reserve", "[day]\npick_max = 3\nfocus_reserve = 0\n", []),
+    ("tasks.enabled is a machine key", "[tasks]\nenabled = false\n",
+     [r"tasks\.enabled: not a store key"]),
+]
 
 
 class Parsing(unittest.TestCase):
@@ -114,263 +152,172 @@ class Parsing(unittest.TestCase):
     def setUpClass(cls):
         cls.b = load_brain()
 
-    def test_no_file_is_every_default(self):
-        c = cfg_of(self.b)
-        self.assertTrue(c.ok)
-        for ck in self.b.ALL_CONFIG_KEYS:
-            self.assertEqual(c[ck.key], ck.default)
-            self.assertEqual(c.source(ck.key), "default")
+    def test_values_and_their_sources(self):
+        with self.subTest("no file is every default"):
+            c = cfg_of(self.b)
+            self.assertTrue(c.ok)
+            for ck in self.b.ALL_CONFIG_KEYS:
+                self.assertEqual((c[ck.key], c.source(ck.key)), (ck.default, "default"), ck.key)
+        with self.subTest("a valid value is read and attributed"):
+            c = cfg_of(self.b, "[quiet]\nordinary = 10\n")
+            self.assertTrue(c.ok)
+            self.assertEqual((c["quiet.ordinary"], c.source("quiet.ordinary")), (10, "brain.toml"))
+            self.assertEqual((c["quiet.focus"], c.source("quiet.focus")), (21, "default"))
+        with self.subTest("an unquoted date is a date"):
+            c = cfg_of(self.b, '[reviews]\ncycle = "6m"\nanchor = 2026-01-05\n')
+            self.assertEqual(c["reviews.anchor"], datetime.date(2026, 1, 5))
+        with self.subTest("an invalid file contributes nothing"):
+            c = cfg_of(self.b, "[quiet]\nfocus = 5\nordinary = true\n")
+            self.assertEqual((c["quiet.focus"], c.source("quiet.focus")), (21, "default"))
+            self.assertEqual(cfg_of(self.b, "[limits.focus]\nmax = true\n")["limits.focus.max"], 0)
 
-    def test_a_valid_value_is_read_and_attributed(self):
-        c = cfg_of(self.b, "[quiet]\nordinary = 10\n")
-        self.assertTrue(c.ok)
-        self.assertEqual((c["quiet.ordinary"], c.source("quiet.ordinary")), (10, "brain.toml"))
-        self.assertEqual((c["quiet.focus"], c.source("quiet.focus")), (21, "default"))
-
-    def test_max_true_is_not_a_number(self):
-        c = cfg_of(self.b, "[limits.focus]\nmax = true\n")
-        self.assertEqual(c.errors, ["brain.toml: limits.focus.max: expected integer, got boolean"])
-        self.assertEqual(c["limits.focus.max"], 0)
-
-    def test_a_quoted_date_fails_and_an_unquoted_one_passes(self):
-        bad = cfg_of(self.b, '[reviews]\ncycle = "1y"\nanchor = "2026-01-05"\n')
-        self.assertTrue(any("reviews.anchor: expected a TOML date" in e for e in bad.errors),
-                        bad.errors)
-        good = cfg_of(self.b, '[reviews]\ncycle = "6m"\nanchor = 2026-01-05\n')
-        self.assertEqual(good.errors, [])
-        self.assertEqual(good["reviews.anchor"], datetime.date(2026, 1, 5))
-
-    def test_a_datetime_is_not_a_date(self):
-        c = cfg_of(self.b, '[reviews]\ncycle = "6m"\nanchor = 2026-01-05T10:00:00\n')
-        self.assertTrue(any("reviews.anchor" in e for e in c.errors), c.errors)
-
-    def test_unknown_table_and_key_with_suggestions(self):
-        c = cfg_of(self.b, "[limit.focus]\nmax = 2\n")
-        self.assertEqual(len(c.errors), 1)
-        self.assertIn("unknown table", c.errors[0])
-        self.assertIn("did you mean 'limits'?", c.errors[0])
-        c = cfg_of(self.b, "[quiet]\nordinry = 5\n")
-        self.assertIn("quiet.ordinry: unknown key — did you mean 'quiet.ordinary'?", c.errors[0])
-        c = cfg_of(self.b, "[limits.focus]\nmaxx = 5\n")
-        self.assertIn("did you mean 'limits.focus.max'?", c.errors[0])
-        c = cfg_of(self.b, "[zzz]\nx = 1\n")
-        self.assertIn("zzz: unknown table", c.errors[0])
-        self.assertNotIn("did you mean", c.errors[0])
-
-    def test_a_table_where_a_value_goes_and_the_reverse(self):
-        c = cfg_of(self.b, "[quiet.focus]\nx = 1\n")
-        self.assertIn("quiet.focus: expected integer, got table", c.errors[0])
-        c = cfg_of(self.b, "limits = 3\n")
-        self.assertIn("limits: expected a table, got integer", c.errors[0])
-
-    def test_every_error_is_reported_not_just_the_first(self):
-        c = cfg_of(self.b, "[quiet]\nfocus = -1\nordinary = 400\n[due]\nlead_days = 999\n")
-        self.assertEqual(len(c.errors), 3)
-
-    def test_an_invalid_file_contributes_nothing(self):
-        c = cfg_of(self.b, "[quiet]\nfocus = 5\nordinary = true\n")
-        self.assertEqual(c["quiet.focus"], 21)
-        self.assertEqual(c.source("quiet.focus"), "default")
-
-    def test_parse_errors_carry_line_and_column(self):
-        c = cfg_of(self.b, "a = 1\nb = \n")
-        self.assertRegex(c.errors[0], r"^brain\.toml:2:5: ")
-        c = cfg_of(self.b, "x = 1\nx = 2\n")
-        self.assertRegex(c.errors[0], r"^brain\.toml:2:\d+: ")
-
-    def test_an_error_at_the_end_of_the_document_is_placed_on_the_last_line(self):
-        for text in ("oops = [\n", "oops = [", "oops = [\n\n\n"):
-            c = cfg_of(self.b, text)
-            self.assertRegex(c.errors[0], r"^brain\.toml:1:9: ", text)
-
-    def test_cross_key_rules(self):
-        both = cfg_of(self.b, '[tasks]\nowed_tag = "x"\nwaiting_tag = "x"\n')
-        self.assertIn("tasks.owed_tag: must differ from tasks.waiting_tag", both.errors[0])
-        self.assertEqual(cfg_of(self.b, '[tasks]\nowed_tag = "x"\nwaiting_tag = "y"\n').errors, [])
-        self.assertEqual(cfg_of(self.b, '[tasks]\nowed_tag = "x"\n').errors, [])
-        # anchor if and only if cycle
-        self.assertIn("reviews.anchor: set it if and only if", cfg_of(
-            self.b, '[reviews]\ncycle = "6m"\n').errors[0])
-        self.assertIn("reviews.anchor: set it if and only if", cfg_of(
-            self.b, "[reviews]\nanchor = 2026-01-05\n").errors[0])
-        self.assertEqual(cfg_of(self.b, '[reviews]\ncycle = "6m"\nanchor = 2026-01-05\n').errors, [])
-        # focus_reserve <= pick_max
-        self.assertIn("day.focus_reserve: must not exceed day.pick_max", cfg_of(
-            self.b, "[day]\npick_max = 1\n").errors[0])
-        self.assertEqual(cfg_of(self.b, "[day]\npick_max = 2\nfocus_reserve = 2\n").errors, [])
-        self.assertEqual(cfg_of(self.b, "[day]\npick_max = 3\nfocus_reserve = 0\n").errors, [])
-
-    def test_tasks_enabled_is_a_machine_key(self):
-        c = cfg_of(self.b, "[tasks]\nenabled = false\n")
-        self.assertIn("tasks.enabled: not a store key", c.errors[0])
+    def test_errors(self):
+        for name, text, want in BRAIN_ERRORS:
+            with self.subTest(name):
+                errors = cfg_of(self.b, text).errors
+                self.assertEqual(len(errors), len(want), errors)
+                for error, pattern in zip(errors, want):
+                    self.assertRegex(error, pattern)
 
 
-class MachineLayer(unittest.TestCase):
+# (behaviour, brain.toml, local.toml, the store, what to expect). Expectations:
+# `values` {key: value or (value, source)}; `local` a regex for each of
+# local_errors, in order (default: none); `ok`, `notes` (regexes), `warnings`,
+# and `errors` (brain.toml's: True for some, else the list).
+MACHINE = [
+    ("notify keys override and are attributed",
+     '[notify]\nat = "09:00"\ndays = ["tue"]\n', local('.notify]\nat = "08:00"\n'), STORE,
+     {"values": {"notify.at": ("08:00", "local.toml"), "notify.days": (["tue"], "brain.toml")},
+      "ok": True}),
+    ("tasks.enabled comes from local.toml", None, local(".tasks]\nenabled = false\n"), STORE,
+     {"values": {"tasks.enabled": (False, "local.toml")}}),
+    ("only machine keys are allowed, and brain.toml is not blamed",
+     None, local(".limits.focus]\nmax = 1\n"), STORE,
+     {"local": [r"limits\.focus\.max.*not a machine key"],
+      "values": {"limits.focus.max": (0, "default")}, "errors": []}),
+    ("a machine value is validated like any other", None, local('.notify]\nat = "25:00"\n'),
+     STORE, {"local": [r"local\.toml: notify\.at:"]}),
+    ("a machine value has its type", None, local(".notify]\nenabled = 1\n"), STORE,
+     {"local": [r"expected boolean, got integer"]}),
+    ("another store's valid table applies nothing here, and only `config` says so",
+     None, local('.notify]\nat = "08:00"\n', store="/other"), STORE,
+     {"values": {"notify.at": "10:00"}, "ok": True, "notes": [r"no \[stores\."],
+      "warnings": []}),
+    ("another store's invalid value is an error",
+     None, local('.notify]\nat = "25:99"\n', store="/other"), STORE,
+     {"ok": False, "local": [r'stores\."/other": notify\.at:']}),
+    ("another store's non-machine key is an error",
+     None, local(".limits.focus]\nmax = 3\n", store="/other"), STORE,
+     {"local": [r"not a machine key"]}),
+    ("another store's unknown key is an error",
+     None, local(".notify]\nbogus = 1\n", store="/other"), STORE, {"local": [r"unknown key"]}),
+    ("another store's broken table does not discard this one's",
+     None, local('.notify]\nenabled = false\n') + '\n[stores."/other".notify]\nat = "9:30"\n',
+     STORE, {"values": {"notify.enabled": (False, "local.toml")}, "ok": False,
+             "local": [r'stores\."/other": notify\.at:']}),
+    ("an unknown top-level table does not discard this store's table",
+     None, local('.notify]\nenabled = false\n') + "\n[stuff]\nx = 1\n", STORE,
+     {"values": {"notify.enabled": False}, "local": [r"stuff: unknown table"]}),
+    ("a problem in this store's table discards the whole table",
+     None, local('.notify]\nenabled = false\nat = "9:30"\n'), STORE,
+     {"values": {"notify.enabled": (True, "default")}, "local": [r"notify\.at"]}),
+    ("a bad brain.toml does not discard local.toml",
+     "[notify]\nbogus = 1\n", local('.notify]\nenabled = false\n'), STORE,
+     {"values": {"notify.enabled": (False, "local.toml")}, "errors": True}),
+    *((f"a store path must be absolute ({path})", None,
+       local(".tasks]\nenabled = false\n", store=path), STORE,
+       {"local": [r"not an absolute path"]}) for path in ("~/brain", "relative/path")),
+    ("a relative store path's table is still validated",
+     None, local(".limits.focus]\nmax = 3\n", store="relative/path"), STORE,
+     {"local": [r"not an absolute path", r"not a machine key"]}),
+    ("a trailing slash still matches", None, local('.notify]\nat = "08:00"\n', STORE + "/"),
+     STORE, {"values": {"notify.at": ("08:00", "local.toml")}, "notes": []}),
+    ("two tables for one store are an error",
+     None, f'[stores."{STORE}".notify]\nat = "08:00"\n[stores."{STORE}/".notify]\nat = "09:00"\n',
+     STORE, {"local": [r"names the same store"], "values": {"notify.at": "10:00"}}),
+    ("an unknown top-level table", None, "[stuff]\nx = 1\n", STORE,
+     {"local": [r"^local\.toml: stuff: unknown table"]}),
+    ("a parse error carries its line and column", None, "oops = [\n", STORE,
+     {"local": [r"^local\.toml:1:9: "]}),
+    ("a bad local file does not discard brain.toml",
+     "[quiet]\nfocus = 5\n", local(".limits.focus]\nmax = 1\n"), STORE,
+     {"values": {"quiet.focus": (5, "brain.toml")}, "local": [r"not a machine key"]}),
+]
+
+
+class MachineLayer(SandboxCase):
     @classmethod
     def setUpClass(cls):
         cls.b = load_brain()
 
-    def local(self, body, store=STORE):
-        return f'[stores."{store}"{body}'
+    def expect(self, c, want):
+        for key, value in want.get("values", {}).items():
+            if isinstance(value, tuple):
+                self.assertEqual((c[key], c.source(key)), value, key)
+            else:
+                self.assertEqual(c[key], value, key)
+        self.assertEqual(len(c.local_errors), len(want.get("local", [])), c.local_errors)
+        for error, pattern in zip(c.local_errors, want.get("local", [])):
+            self.assertRegex(error, pattern)
+        if "ok" in want:
+            self.assertEqual(c.ok, want["ok"])
+        if "notes" in want:
+            self.assertEqual(len(c.notes), len(want["notes"]), c.notes)
+            for note, pattern in zip(c.notes, want["notes"]):
+                self.assertRegex(note, pattern)
+        if "warnings" in want:
+            self.assertEqual(c.warnings, want["warnings"])
+        if want.get("errors") is True:
+            self.assertTrue(c.errors)
+        elif "errors" in want:
+            self.assertEqual(c.errors, want["errors"])
 
-    def test_notify_keys_override_and_are_attributed(self):
-        c = cfg_of(self.b, "[notify]\nat = \"09:00\"\ndays = [\"tue\"]\n",
-                   self.local('.notify]\nat = "08:00"\n'))
-        self.assertEqual((c["notify.at"], c.source("notify.at")), ("08:00", "local.toml"))
-        self.assertEqual((c["notify.days"], c.source("notify.days")), (["tue"], "brain.toml"))
-        self.assertTrue(c.ok)
-
-    def test_tasks_enabled_comes_from_local_toml(self):
-        c = cfg_of(self.b, None, self.local(".tasks]\nenabled = false\n"))
-        self.assertEqual((c["tasks.enabled"], c.source("tasks.enabled")), (False, "local.toml"))
-
-    def test_only_machine_keys_are_allowed(self):
-        c = cfg_of(self.b, None, self.local(".limits.focus]\nmax = 1\n"))
-        self.assertEqual(len(c.local_errors), 1)
-        self.assertIn("not a machine key", c.local_errors[0])
-        self.assertIn("limits.focus.max", c.local_errors[0])
-        self.assertEqual(c["limits.focus.max"], 0)
-        self.assertEqual(c.errors, [])       # brain.toml is not blamed
-
-    def test_machine_values_are_validated_like_any_other(self):
-        c = cfg_of(self.b, None, self.local('.notify]\nat = "25:00"\n'))
-        self.assertIn("local.toml: notify.at:", c.local_errors[0])
-        c = cfg_of(self.b, None, self.local(".notify]\nenabled = 1\n"))
-        self.assertIn("expected boolean, got integer", c.local_errors[0])
-
-    def test_another_stores_valid_table_applies_nothing_here(self):
-        c = cfg_of(self.b, None, self.local('.notify]\nat = "08:00"\n', store="/other"))
-        self.assertEqual(c["notify.at"], "10:00")
-        self.assertTrue(c.ok)
-        self.assertEqual(len(c.notes), 1)          # `brain config` says nothing matched
-        self.assertIn("no [stores.", c.notes[0])
-        self.assertEqual(c.warnings, [])           # but `brain check` stays quiet
-
-    def test_another_stores_invalid_value_is_an_error(self):
-        c = cfg_of(self.b, None, self.local('.notify]\nat = "25:99"\n', store="/other"))
-        self.assertFalse(c.ok)
-        self.assertIn('stores."/other": notify.at:', c.local_errors[0])
-
-    def test_another_stores_non_machine_key_is_an_error(self):
-        c = cfg_of(self.b, None, self.local(".limits.focus]\nmax = 3\n", store="/other"))
-        self.assertIn("not a machine key", c.local_errors[0])
-        c = cfg_of(self.b, None, self.local(".notify]\nbogus = 1\n", store="/other"))
-        self.assertIn("unknown key", c.local_errors[0])
-
-    def test_another_stores_broken_table_does_not_discard_this_ones(self):
-        body = (self.local('.notify]\nenabled = false\n')
-                + '\n[stores."/other".notify]\nat = "9:30"\n')
-        c = cfg_of(self.b, None, body)
-        self.assertEqual((c["notify.enabled"], c.source("notify.enabled")), (False, "local.toml"))
-        self.assertFalse(c.ok)                       # still reported
-        self.assertIn('stores."/other": notify.at:', c.local_errors[0])
-        c = cfg_of(self.b, None, self.local('.notify]\nenabled = false\n') + "\n[stuff]\nx = 1\n")
-        self.assertEqual(c["notify.enabled"], False)
-
-    def test_a_problem_in_this_stores_table_discards_the_whole_table(self):
-        c = cfg_of(self.b, None, self.local('.notify]\nenabled = false\nat = "9:30"\n'))
-        self.assertEqual((c["notify.enabled"], c.source("notify.enabled")), (True, "default"))
-
-    def test_a_bad_brain_toml_does_not_discard_local_toml(self):
-        c = cfg_of(self.b, "[notify]\nbogus = 1\n", self.local('.notify]\nenabled = false\n'))
-        self.assertEqual((c["notify.enabled"], c.source("notify.enabled")), (False, "local.toml"))
-        self.assertTrue(c.errors)
-
-    def test_a_store_path_must_be_absolute(self):
-        for path in ("~/brain", "relative/path"):
-            c = cfg_of(self.b, None, self.local(".tasks]\nenabled = false\n", store=path))
-            self.assertIn("not an absolute path", c.local_errors[0])
-        # Its contents are still validated.
-        c = cfg_of(self.b, None, self.local(".limits.focus]\nmax = 3\n", store="relative/path"))
-        self.assertEqual(len(c.local_errors), 2)
-        self.assertIn("not a machine key", c.local_errors[1])
-
-    def test_a_trailing_slash_still_matches(self):
-        c = cfg_of(self.b, None, self.local('.notify]\nat = "08:00"\n', store=STORE + "/"))
-        self.assertEqual((c["notify.at"], c.source("notify.at")), ("08:00", "local.toml"))
-        self.assertEqual(c.notes, [])
+    def test_layers(self):
+        for name, brain, local_text, store, want in MACHINE:
+            with self.subTest(name):
+                self.expect(cfg_of(self.b, brain, local_text, store), want)
 
     def test_a_symlinked_path_matches_its_target(self):
-        with tempfile.TemporaryDirectory() as d:
-            real = Path(d) / "real"
-            real.mkdir()
-            (Path(d) / "link").symlink_to(real)
-            c = cfg_of(self.b, None, self.local('.notify]\nat = "08:00"\n',
-                                                store=str(Path(d) / "link")),
-                       store=str(real))
-            self.assertEqual(c.source("notify.at"), "local.toml")
-
-    def test_two_tables_for_one_store_are_an_error(self):
-        body = (f'[stores."{STORE}".notify]\nat = "08:00"\n'
-                f'[stores."{STORE}/".notify]\nat = "09:00"\n')
-        c = cfg_of(self.b, None, body)
-        self.assertIn("names the same store", c.local_errors[0])
-        self.assertEqual(c["notify.at"], "10:00")
-
-    def test_unknown_top_level_table_and_parse_error(self):
-        c = cfg_of(self.b, None, "[stuff]\nx = 1\n")
-        self.assertIn("local.toml: stuff: unknown table", c.local_errors[0])
-        c = cfg_of(self.b, None, "oops = [\n")
-        self.assertRegex(c.local_errors[0], r"^local\.toml:1:9: ")
-
-    def test_a_bad_local_file_does_not_discard_brain_toml(self):
-        c = cfg_of(self.b, "[quiet]\nfocus = 5\n", self.local(".limits.focus]\nmax = 1\n"))
-        self.assertEqual((c["quiet.focus"], c.source("quiet.focus")), (5, "brain.toml"))
+        real = self.sb.root / "real"
+        real.mkdir()
+        (self.sb.root / "link").symlink_to(real)
+        c = cfg_of(self.b, None, local('.notify]\nat = "08:00"\n', store=str(self.sb.root / "link")),
+                   store=str(real))
+        self.assertEqual(c.source("notify.at"), "local.toml")
 
 
 class NoTomllib(SandboxCase):
-    def setUp(self):
-        super().setUp()
-        stub = self.sb.root / "py39"
-        stub.mkdir()
-        (stub / "tomllib.py").write_text(
-            'raise ImportError("tomllib is not available (simulated python 3.9)")\n',
-            encoding="utf-8")
-        self.extra = {"PYTHONPATH": str(stub), **tclock(DAY)}
-        self.store = self.sb.root / "s"
-        shutil.copytree(TEMPLATES, self.store)
-        self.extra["BRAIN_DIR"] = str(self.store)
-
-    def brain(self, *args, **kw):
-        """A real interpreter: the PYTHONPATH stub must reach the import system."""
-        return self.sb.brain(*args, spawn=True, **kw)
+    """Without tomllib (python before 3.11) a store with a config file stops
+    loudly, never on the defaults. In this process, with `import tomllib`
+    failing; test_fast_py39 runs a real interpreter with a PYTHONPATH stub."""
 
     def test_an_import_failure_is_a_loud_error_never_defaults(self):
         b = load_brain()
-        stub_dir = str(self.sb.root / "py39")
-        import sys
-        sys.path.insert(0, stub_dir)
-        try:
-            sys.modules.pop("tomllib", None)
+        with mock.patch.dict(sys.modules, {"tomllib": None}):
             with self.assertRaises(b.ConfigUnavailable) as cm:
                 b._config_from_texts("[quiet]\nfocus = 5\n")
-        finally:
-            sys.path.remove(stub_dir)
-            sys.modules.pop("tomllib", None)
         self.assertIn("tomllib is not importable", str(cm.exception))
 
-    def test_check_names_the_problem(self):
-        r = self.brain("check", extra=self.extra)
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("tomllib is not importable", r.stderr)
-        self.assertNotIn("Traceback", r.stderr)
-
-    def test_config_and_health_do_not_default_silently(self):
-        r = self.brain("config", extra=self.extra)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("tomllib is not importable", r.stderr)
-        r = self.brain("health", "--no-fetch", extra=self.extra)
-        self.assertIn("tomllib is not importable", r.stdout)
-
-    def test_review_stops_instead_of_using_defaults(self):
-        r = self.brain("review", extra=self.extra)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("tomllib is not importable", r.stderr)
-
-    def test_a_store_without_any_config_file_still_works(self):
-        (self.store / "brain.toml").unlink()
-        r = self.brain("check", extra=self.extra)
-        self.assertEqual(r.returncode, 0, r.stderr)
+    def test_every_reader_stops_and_a_store_without_config_works(self):
+        store = self.sb.root / "s"
+        shutil.copytree(TEMPLATES, store)
+        env = {"BRAIN_DIR": str(store), **tclock(DAY)}
+        # (argv, exit code, the stream that names the problem)
+        for argv, code, stream in ((["check"], 1, "stderr"), (["config"], 1, "stderr"),
+                                   (["health", "--no-fetch"], None, "stdout"),
+                                   (["review"], 1, "stderr")):
+            with self.subTest(argv):
+                with mock.patch.dict(sys.modules, {"tomllib": None}):
+                    r = self.sb.brain(*argv, extra=env, spawn=False)
+                if code is not None:
+                    self.assertEqual(r.returncode, code, r.stderr)
+                self.assertIn("tomllib is not importable", getattr(r, stream))
+                self.assertNotIn("Traceback", r.stderr)
+        with self.subTest("a store without any config file still works"):
+            (store / "brain.toml").unlink()
+            with mock.patch.dict(sys.modules, {"tomllib": None}):
+                r = self.sb.brain("check", extra=env, spawn=False)
+            self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class Scaffold(SandboxCase):
@@ -378,21 +325,24 @@ class Scaffold(SandboxCase):
         super().setUp()
         self.b = load_brain()
 
-    def test_the_template_is_byte_equal_to_defaults(self):
-        self.assertEqual((TEMPLATES / "brain.toml").read_text(encoding="utf-8"),
-                         self.b._scaffold_text())
-
-    def test_the_cli_prints_the_same(self):
+    def test_the_template_and_config_defaults_are_the_scaffold(self):
+        template = (TEMPLATES / "brain.toml").read_text(encoding="utf-8")
+        self.assertEqual(template, self.b._scaffold_text())
+        with self.subTest("sync's template is this one, also run from the repo"):
+            with mock.patch.dict(os.environ):
+                os.environ.pop("BRAIN_TEMPLATE_DIR", None)
+                tpl = self.b.template_dir()
+            self.assertEqual((tpl / "brain.toml").read_text(encoding="utf-8"), template)
+            with mock.patch.dict(os.environ, {"BRAIN_TEMPLATE_DIR": str(self.sb.root)}):
+                self.assertEqual(self.b.template_dir(), self.sb.root)
         r = self.sb.brain("config", "--defaults")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, (TEMPLATES / "brain.toml").read_text(encoding="utf-8"))
+        self.assertEqual(r.stdout, template)
 
-    def test_every_line_is_commented_out(self):
-        for ln in self.b._scaffold_text().splitlines():
-            self.assertTrue(not ln.strip() or ln.startswith("#"), ln)
-
-    def test_every_key_and_its_default_appear(self):
+    def test_every_key_and_its_default_appear_commented_out(self):
         text = self.b._scaffold_text()
+        for ln in text.splitlines():
+            self.assertTrue(not ln.strip() or ln.startswith("#"), ln)
         for ck in self.b.CONFIG_KEYS:
             name = ck.key.rpartition(".")[2]
             want = "(unset)" if ck.default is None else self.b._fmt_default(ck.default)
@@ -401,34 +351,33 @@ class Scaffold(SandboxCase):
         self.assertNotIn("tasks.enabled", text)
         self.assertNotIn("enabled = true\n# tasks", text)
 
-    def test_uncommented_it_is_valid_and_changes_nothing(self):
+    def test_the_scaffold_changes_nothing(self):
         """The scaffold is the defaults, so writing every line out must be
         indistinguishable from having no file: the design's own test."""
-        lines = []
-        for ln in self.b._scaffold_text().splitlines():
-            if re.match(r"# \[[a-z_.]+\]$", ln) or re.match(r"# [a-z_]+ = ", ln):
-                if "(unset)" in ln:
-                    continue
-                lines.append(ln[2:])
-        text = "\n".join(lines) + "\n"
-        c = self.b._config_from_texts(text)
-        self.assertEqual(c.errors, [], text)
-        for ck in self.b.CONFIG_KEYS:
-            if ck.default is not None:
-                self.assertEqual(c[ck.key], ck.default, ck.key)
-        bare = self.b._config_from_texts(None)
-        self.assertEqual(c.values, bare.values)
-
-    def test_a_fresh_store_behaves_like_no_file(self):
-        store = self.sb.root / "s"
-        shutil.copytree(TEMPLATES, store)
-        env = {"BRAIN_DIR": str(store), **tclock(DAY)}
-        with_file = self.sb.brain("config", "--json", extra=env)
-        (store / "brain.toml").unlink()
-        without = self.sb.brain("config", "--json", extra=env)
-        self.assertEqual(with_file.returncode, 0, with_file.stderr)
-        self.assertEqual(json.loads(with_file.stdout), json.loads(without.stdout))
-        self.assertEqual(self.sb.brain("config", "--check", extra=env).returncode, 0)
+        with self.subTest("uncommented, it is valid and every default"):
+            lines = []
+            for ln in self.b._scaffold_text().splitlines():
+                if re.match(r"# \[[a-z_.]+\]$", ln) or re.match(r"# [a-z_]+ = ", ln):
+                    if "(unset)" in ln:
+                        continue
+                    lines.append(ln[2:])
+            text = "\n".join(lines) + "\n"
+            c = self.b._config_from_texts(text)
+            self.assertEqual(c.errors, [], text)
+            for ck in self.b.CONFIG_KEYS:
+                if ck.default is not None:
+                    self.assertEqual(c[ck.key], ck.default, ck.key)
+            self.assertEqual(c.values, self.b._config_from_texts(None).values)
+        with self.subTest("a fresh store's config is the same as no file"):
+            store = self.sb.root / "s"
+            shutil.copytree(TEMPLATES, store)
+            env = {"BRAIN_DIR": str(store), **tclock(DAY)}
+            with_file = self.sb.brain("config", "--json", extra=env)
+            (store / "brain.toml").unlink()
+            without = self.sb.brain("config", "--json", extra=env)
+            self.assertEqual(with_file.returncode, 0, with_file.stderr)
+            self.assertEqual(json.loads(with_file.stdout), json.loads(without.stdout))
+            self.assertEqual(self.sb.brain("config", "--check", extra=env).returncode, 0)
 
 
 class ConfigVerb(SandboxCase):
@@ -441,57 +390,59 @@ class ConfigVerb(SandboxCase):
     def b(self, *args, extra=None):
         return self.sb.brain(*args, extra={**self.env, **(extra or {})})
 
-    def test_the_table_lists_every_key_with_value_and_source(self):
-        r = self.b("config")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stdout, r"(?m)^limits\.focus\.max +0 +default$")
-        self.assertRegex(r.stdout, r"(?m)^quiet\.ordinary +21 +default$")
-        self.assertRegex(r.stdout, r'(?m)^limits\.focus\.kinds +\["goal", "initiative", "project"\] +default$')
-        self.assertRegex(r.stdout, r"(?m)^reviews\.anchor +\(unset\) +default$")
-        for ck in load_brain().ALL_CONFIG_KEYS:
-            self.assertRegex(r.stdout, rf"(?m)^{re.escape(ck.key)} ", ck.key)
+    def brain_toml(self, text):
+        (self.store / "brain.toml").write_text(text, encoding="utf-8")
 
-    def test_builtin_values_are_shown_as_not_configurable(self):
-        out = self.b("config").stdout
-        self.assertRegex(out, r"(?m)^log\.max_lines / log\.keep_entries +400 / 150 +built-in \(not configurable\)$")
-        self.assertRegex(out, r"(?m)^inbox\.age_days +3 +built-in \(not configurable\)$")
-        self.assertRegex(out, r"(?m)^page\.oversize_lines +300 +built-in \(not configurable\)$")
-        self.assertRegex(out, r"(?m)^snooze\.days +30 +built-in \(not configurable\)$")
-        self.assertRegex(out, r"(?m)^encryption scope +every file but \.gitattributes, "
-                              r"\.gitignore, \.git-crypt/ +built-in \(not configurable\)$")
+    def test_the_table(self):
+        with self.subTest("every key with its value and source, and the built-in values"):
+            r = self.b("config")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = r.stdout
+            self.assertRegex(out, r"(?m)^limits\.focus\.max +0 +default$")
+            self.assertRegex(out, r"(?m)^quiet\.ordinary +21 +default$")
+            self.assertRegex(out, r'(?m)^limits\.focus\.kinds +\["goal", "initiative", "project"\] +default$')
+            self.assertRegex(out, r"(?m)^reviews\.anchor +\(unset\) +default$")
+            for ck in load_brain().ALL_CONFIG_KEYS:
+                self.assertRegex(out, rf"(?m)^{re.escape(ck.key)} ", ck.key)
+            self.assertRegex(out, r"(?m)^log\.max_lines / log\.keep_entries +400 / 150 +built-in \(not configurable\)$")
+            self.assertRegex(out, r"(?m)^inbox\.age_days +3 +built-in \(not configurable\)$")
+            self.assertRegex(out, r"(?m)^page\.oversize_lines +300 +built-in \(not configurable\)$")
+            self.assertRegex(out, r"(?m)^snooze\.days +30 +built-in \(not configurable\)$")
+            self.assertRegex(out, r"(?m)^encryption scope +every file but \.gitattributes, "
+                                  r"\.gitignore, \.git-crypt/ +built-in \(not configurable\)$")
+        with self.subTest("brain.toml values show their source"):
+            self.brain_toml("[quiet]\nordinary = 10\n")
+            out = self.b("config").stdout
+            self.assertRegex(out, r"(?m)^quiet\.ordinary +10 +brain\.toml$")
+            self.assertRegex(out, r"(?m)^quiet\.focus +21 +default$")
+        with self.subTest("an invalid file shows the defaults and says so"):
+            self.brain_toml("[quiet]\nfocus = 5\nordinary = true\n")
+            r = self.b("config")
+            self.assertEqual(r.returncode, 1)
+            self.assertRegex(r.stdout, r"(?m)^quiet\.focus +21 +default$")
+            self.assertIn("quiet.ordinary: expected integer", r.stderr)
 
-    def test_brain_toml_values_show_their_source(self):
-        (self.store / "brain.toml").write_text("[quiet]\nordinary = 10\n", encoding="utf-8")
-        out = self.b("config").stdout
-        self.assertRegex(out, r"(?m)^quiet\.ordinary +10 +brain\.toml$")
-        self.assertRegex(out, r"(?m)^quiet\.focus +21 +default$")
-
-    def test_local_toml_wins_for_machine_keys(self):
+    def test_check_and_local_toml(self):
+        with self.subTest("check exit codes"):
+            self.assertEqual(self.b("config", "--check").returncode, 0)
+            self.brain_toml("[limits.focus]\nmax = true\n")
+            r = self.b("config", "--check")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("limits.focus.max: expected integer", r.stderr)
+            self.brain_toml("")
         cfg_dir = self.sb.root / "config" / "brain"
         cfg_dir.mkdir(parents=True)
-        (cfg_dir / "local.toml").write_text(
-            f'[stores."{self.store}".notify]\nat = "08:00"\n', encoding="utf-8")
-        self.assertRegex(self.b("config").stdout, r"(?m)^notify\.at +08:00 +local\.toml$")
-        (cfg_dir / "local.toml").write_text(
-            f'[stores."{self.store}".limits.focus]\nmax = 1\n', encoding="utf-8")
-        r = self.b("config", "--check")
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(quiet(r.stderr).count("not a machine key"), 1)
-
-    def test_check_exit_codes(self):
-        self.assertEqual(self.b("config", "--check").returncode, 0)
-        (self.store / "brain.toml").write_text("[limits.focus]\nmax = true\n", encoding="utf-8")
-        r = self.b("config", "--check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("limits.focus.max: expected integer", r.stderr)
-
-    def test_an_invalid_file_shows_defaults_and_says_so(self):
-        (self.store / "brain.toml").write_text("[quiet]\nfocus = 5\nordinary = true\n",
-                                               encoding="utf-8")
-        r = self.b("config")
-        self.assertEqual(r.returncode, 1)
-        self.assertRegex(r.stdout, r"(?m)^quiet\.focus +21 +default$")
-        self.assertIn("quiet.ordinary: expected integer", r.stderr)
+        with self.subTest("local.toml wins for machine keys"):
+            (cfg_dir / "local.toml").write_text(
+                f'[stores."{self.store}".notify]\nat = "08:00"\n', encoding="utf-8")
+            self.assertRegex(self.b("config").stdout, r"(?m)^notify\.at +08:00 +local\.toml$")
+        for table in ("limits.focus]\nmax = 1", "quiet]\nfocus = 1"):
+            with self.subTest(f"local.toml cannot move {table.split(']')[0]}"):
+                (cfg_dir / "local.toml").write_text(f'[stores."{self.store}".{table}\n',
+                                                    encoding="utf-8")
+                r = self.b("config", "--check")
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(quiet(r.stderr).count("not a machine key"), 1)
 
     def test_json(self):
         data = json.loads(self.b("config", "--json").stdout)
@@ -501,12 +452,10 @@ class ConfigVerb(SandboxCase):
         self.assertEqual(by["notify.at"]["overridable_by"], "local.toml")
         self.assertEqual(data["errors"], [])
         self.assertTrue(data["builtin"])
-
-    def test_json_dates_are_iso(self):
-        (self.store / "brain.toml").write_text(
-            '[reviews]\ncycle = "6m"\nanchor = 2026-01-05\n', encoding="utf-8")
-        by = {k["key"]: k for k in json.loads(self.b("config", "--json").stdout)["keys"]}
-        self.assertEqual(by["reviews.anchor"]["value"], "2026-01-05")
+        with self.subTest("dates are ISO"):
+            self.brain_toml('[reviews]\ncycle = "6m"\nanchor = 2026-01-05\n')
+            by = {k["key"]: k for k in json.loads(self.b("config", "--json").stdout)["keys"]}
+            self.assertEqual(by["reviews.anchor"]["value"], "2026-01-05")
 
 
 class PageChain(SandboxCase):
@@ -514,16 +463,21 @@ class PageChain(SandboxCase):
     ordinary 10, and an area carries quiet_days 30."""
 
     TABLE = [
-        # (own attention, own quiet_days, flag, threshold, source starts with)
-        ("focus", None, None, 5, "brain.toml quiet.focus"),
-        (None, None, None, 30, "ancestor areas/example-area.md"),
-        (None, "0", None, 0, "page"),
-        ("focus", "2", None, 2, "page"),
-        (None, "9", None, 9, "page"),
-        ("tracking", None, None, 21, "default quiet.tracking"),
-        ("focus", "2", 7, 7, "flag"),
-        (None, None, 7, 7, "flag"),
-        (None, "0", 7, 7, "flag"),
+        # (own attention, own quiet_days, flag, status, threshold, source starts
+        # with, the chain's labels when the row checks them)
+        ("focus", None, None, "active", 5, "brain.toml quiet.focus", None),
+        (None, None, None, "active", 30, "ancestor areas/example-area.md",
+         ["brain.toml quiet.ordinary", "ancestor areas/example-area.md"]),
+        (None, "0", None, "active", 0, "page", None),
+        ("focus", "2", None, "active", 2, "page", ["brain.toml quiet.focus", "page"]),
+        (None, "9", None, "active", 9, "page", None),
+        ("tracking", None, None, "active", 21, "default quiet.tracking", None),
+        ("focus", "2", 7, "active", 7, "flag", None),
+        (None, None, 7, "active", 7, "flag", None),
+        (None, "0", 7, "active", 7, "flag", None),
+        # A blocked page answers to quiet.blocked alone; a flag still wins.
+        (None, "5", None, "blocked", 0, "default quiet.blocked", None),
+        (None, "5", 3, "blocked", 3, "flag", None),
     ]
 
     def setUp(self):
@@ -534,16 +488,14 @@ class PageChain(SandboxCase):
                                                encoding="utf-8")
         self.env = {"BRAIN_DIR": str(self.store), **tclock(DAY)}
 
-    def write(self, rel, title, kind, extra=""):
+    def write(self, rel, title, kind, extra="", status="active"):
         p = self.store / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(f"---\ntitle: {title}\nkind: {kind}\nstatus: active\nowner: me\n"
+        p.write_text(f"---\ntitle: {title}\nkind: {kind}\nstatus: {status}\nowner: me\n"
                      f"created: 2026-11-01\nupdated: 2026-11-01\n{extra}---\n\n# {title}\n",
                      encoding="utf-8")
 
-    def resolve(self, attention, own, flag, status="active"):
-        import os
-        from unittest import mock
+    def write_project(self, attention, own, status="active"):
         extra = ""
         if attention:
             extra += f"attention: {attention}\n"
@@ -551,49 +503,30 @@ class PageChain(SandboxCase):
             extra += f"quiet_days: {own}\n"
         self.write("areas/example-area.md", "Area", "area", "quiet_days: 30\n")
         self.write("projects/project-x.md", "Project X", "project",
-                   f"parent: \"[[example-area]]\"\n{extra}")
-        if status != "active":
-            p = self.store / "projects/project-x.md"
-            p.write_text(p.read_text(encoding="utf-8").replace("status: active",
-                                                               f"status: {status}"),
-                         encoding="utf-8")
+                   f"parent: \"[[example-area]]\"\n{extra}", status=status)
+
+    def resolved(self, slugs, flag=None):
+        """{slug: _resolve_field(page, "quiet_days")} over the store as it is."""
         with mock.patch.dict(os.environ, self.env):
             b = load_brain()
             cfg = b._load_config()
             pages = [pg for pg in b._pages_at("worktree") if pg.has_fm]
-            page = next(pg for pg in pages if pg.slug == "project-x")
-            return b._resolve_field(page, "quiet_days", cfg, b._RefIndex(pages), flag=flag)
+            by = {pg.slug: pg for pg in pages}
+            idx = b._RefIndex(pages)
+            return {s: b._resolve_field(by[s], "quiet_days", cfg, idx, flag=flag) for s in slugs}
 
     def test_worked_table(self):
-        for attention, own, flag, want, source in self.TABLE:
-            r = self.resolve(attention, own, flag)
-            self.assertEqual(r.value, want, (attention, own, flag, r))
-            self.assertTrue(r.source.startswith(source), (attention, own, flag, r.source))
-            self.assertEqual(r.never, want == 0 and r.source != "flag")
-
-    def test_a_blocked_page_answers_to_quiet_blocked_alone(self):
-        r = self.resolve(None, "5", None, status="blocked")
-        self.assertEqual((r.value, r.source), (0, "default quiet.blocked"))
-        self.assertTrue(r.never)
-        self.assertEqual(self.resolve(None, "5", 3, status="blocked").value, 3)
-
-    def test_the_chain_lists_each_layer_and_marks_the_winner(self):
-        r = self.resolve("focus", "2", None)
-        labels = [lb for lb, _, _ in r.chain]
-        self.assertEqual(labels, ["brain.toml quiet.focus", "page"])
-        self.assertEqual([hit for _, _, hit in r.chain], [False, True])
-        r = self.resolve(None, None, None)
-        self.assertEqual([lb for lb, _, _ in r.chain],
-                         ["brain.toml quiet.ordinary", "ancestor areas/example-area.md"])
-
-    def test_local_toml_cannot_move_quiet(self):
-        cfg_dir = self.sb.root / "config" / "brain"
-        cfg_dir.mkdir(parents=True)
-        (cfg_dir / "local.toml").write_text(
-            f'[stores."{self.store}".quiet]\nfocus = 1\n', encoding="utf-8")
-        r = self.sb.brain("config", "--check", extra=self.env)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("not a machine key", r.stderr)
+        for attention, own, flag, status, want, source, chain in self.TABLE:
+            with self.subTest(attention=attention, own=own, flag=flag, status=status):
+                self.write_project(attention, own, status)
+                r = self.resolved(["project-x"], flag)["project-x"]
+                self.assertEqual(r.value, want, r)
+                self.assertTrue(r.source.startswith(source), r.source)
+                self.assertEqual(r.never, want == 0 and r.source != "flag")
+                if chain is not None:
+                    self.assertEqual([lb for lb, _, _ in r.chain], chain)
+                    self.assertEqual([hit for _, _, hit in r.chain],
+                                     [False] * (len(chain) - 1) + [True])
 
     def test_the_nearest_ancestor_wins(self):
         self.write("areas/example-area.md", "Area", "area", "quiet_days: 30\n")
@@ -605,19 +538,11 @@ class PageChain(SandboxCase):
                    "parent: \"[[project-x]]\"\nquiet_days: 3\n")
         self.write("projects/project-z.md", "Project Z", "project",
                    "parent: \"[[project-y]]\"\n")
-        import os
-        from unittest import mock
-        with mock.patch.dict(os.environ, self.env):
-            b = load_brain()
-            pages = [pg for pg in b._pages_at("worktree") if pg.has_fm]
-            by = {pg.slug: pg for pg in pages}
-            idx = b._RefIndex(pages)
-            cfg = b._load_config()
-            self.assertEqual(b._resolve_field(by["project-x"], "quiet_days", cfg, idx).value, 30)
-            self.assertEqual(b._resolve_field(by["project-z"], "quiet_days", cfg, idx).value, 3)
+        r = self.resolved(["project-x", "project-z"])
+        self.assertEqual((r["project-x"].value, r["project-z"].value), (30, 3))
 
     def test_config_page_prints_the_chain(self):
-        self.resolve("focus", "2", None)
+        self.write_project("focus", "2")
         r = self.sb.brain("config", "--page", "project-x", extra=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertRegex(r.stdout, r"(?m)^page +projects/project-x\.md$")
@@ -646,70 +571,61 @@ class QuietUsesTheThresholds(SandboxCase):
                 f"---\ntitle: {slug}\nkind: project\nstatus: {status}\nowner: me\n"
                 f"created: 2026-11-24\nupdated: 2026-11-24\nverified: 2026-11-24\n"
                 f"started: 2026-11-24\n{extra}---\n\n# x\n", encoding="utf-8")   # 15 days quiet
-        (self.store / "brain.toml").write_text("[quiet]\nfocus = 10\nordinary = 20\n",
-                                               encoding="utf-8")
+        self.brain_toml("[quiet]\nfocus = 10\nordinary = 20\n")
 
-    def quiet_refs(self, *args):
+    def brain_toml(self, text):
+        (self.store / "brain.toml").write_text(text, encoding="utf-8")
+
+    def review(self, *args):
         r = self.sb.brain("review", "--json", *args, extra=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        return sorted(p["slug"] for p in json.loads(r.stdout)["quiet"])
+        return json.loads(r.stdout)
 
-    def test_each_page_against_its_own_threshold(self):
-        self.assertEqual(self.quiet_refs(), ["p-focus"])
+    def health_issues(self, *args):
+        r = self.sb.brain("health", "--no-fetch", "--json", *args, extra=self.env)
+        return {i["key"]: i["detail"] for i in json.loads(r.stdout)["issues"]}
 
-    def test_the_flag_overrides_everything(self):
-        self.assertEqual(self.quiet_refs("--stale", "14"),
-                         ["p-blocked", "p-focus", "p-never", "p-plain"])
-        self.assertEqual(self.quiet_refs("--stale", "20"), [])
+    def test_each_page_against_its_own_threshold_unless_a_flag_says(self):
+        for flag, want in (((), ["p-focus"]),
+                           (("--stale", "14"), ["p-blocked", "p-focus", "p-never", "p-plain"]),
+                           (("--stale", "20"), [])):
+            with self.subTest(review=flag):
+                self.assertEqual(sorted(p["slug"] for p in self.review(*flag)["quiet"]), want)
+        for flag, want in (((), "1 gone quiet"), (("--stale", "14"), "4 gone quiet >14d")):
+            with self.subTest(health=flag):
+                self.assertEqual(self.health_issues(*flag).get("quiet"), want)
 
-    def test_health_counts_the_same(self):
-        r = self.sb.brain("health", "--no-fetch", "--json", extra=self.env)
-        data = json.loads(r.stdout)
-        quiet_issue = [i for i in data["issues"] if i["key"] == "quiet"]
-        self.assertEqual([i["detail"] for i in quiet_issue], ["1 gone quiet"])
-        r = self.sb.brain("health", "--no-fetch", "--json", "--stale", "14", extra=self.env)
-        quiet_issue = [i for i in json.loads(r.stdout)["issues"] if i["key"] == "quiet"]
-        self.assertEqual([i["detail"] for i in quiet_issue], ["4 gone quiet >14d"])
-
-    def test_goal_stall_threshold_is_configurable(self):
-        for slug, kind in (("g1", "goal"),):
-            (self.store / "goals" / f"{slug}.md").write_text(
-                f"---\ntitle: {slug}\nkind: {kind}\nstatus: active\nowner: me\ncreated: 2026-11-24\n"
-                f"updated: 2026-11-24\nverified: 2026-11-24\nstarted: 2026-11-24\ndue: 2026-12-31\n"
-                f"---\n\n# x\n", encoding="utf-8")
+    def test_the_goal_stall_and_verify_grace_thresholds(self):
+        (self.store / "goals" / "g1.md").write_text(
+            "---\ntitle: g1\nkind: goal\nstatus: active\nowner: me\ncreated: 2026-11-24\n"
+            "updated: 2026-11-24\nverified: 2026-11-24\nstarted: 2026-11-24\ndue: 2026-12-31\n"
+            "---\n\n# x\n", encoding="utf-8")
         for stall, flagged in ((14, True), (30, False)):
-            (self.store / "brain.toml").write_text(f"[quiet]\ngoal_stall = {stall}\n",
-                                                   encoding="utf-8")
-            data = json.loads(self.sb.brain("review", "--json", extra=self.env).stdout)
-            goal = next(g for g in data["goals"] if g["slug"] == "g1")
-            self.assertEqual(goal["stalled"], flagged, stall)
-
-    def test_verify_grace_days_hold_back_new_pages(self):
+            with self.subTest(goal_stall=stall):
+                self.brain_toml(f"[quiet]\ngoal_stall = {stall}\n")
+                goal = next(g for g in self.review()["goals"] if g["slug"] == "g1")
+                self.assertEqual(goal["stalled"], flagged)
         (self.store / "projects" / "p-new.md").write_text(
             "---\ntitle: New\nkind: project\nstatus: active\nowner: me\ncreated: 2026-12-07\n"
             "updated: 2026-12-07\nstarted: 2026-12-07\n---\n\n# x\n", encoding="utf-8")
-        unverified = lambda: sorted(  # noqa: E731
-            p["slug"] for p in json.loads(
-                self.sb.brain("review", "--json", extra=self.env).stdout)["unverified"])
-        self.assertEqual(unverified(), ["p-new"])                 # grace 0: at once
-        (self.store / "brain.toml").write_text("[verify]\ngrace_days = 2\n", encoding="utf-8")
-        self.assertEqual(unverified(), ["p-new"])                 # 2 days old: counts
-        (self.store / "brain.toml").write_text("[verify]\ngrace_days = 3\n", encoding="utf-8")
-        self.assertEqual(unverified(), [])                        # still within the grace
+        # grace 0: at once; 2 days old with a grace of 2: counts; 3: still within it
+        for text, want in (("", ["p-new"]), ("[verify]\ngrace_days = 2\n", ["p-new"]),
+                           ("[verify]\ngrace_days = 3\n", [])):
+            with self.subTest(verify=text):
+                self.brain_toml(text)
+                self.assertEqual(sorted(p["slug"] for p in self.review()["unverified"]), want)
 
-    def test_an_invalid_brain_toml_makes_health_say_so_and_use_defaults(self):
-        (self.store / "brain.toml").write_text("[quiet]\nfocus = true\n", encoding="utf-8")
-        r = self.sb.brain("health", "--no-fetch", "--json", extra=self.env)
-        issues = {i["key"]: i["detail"] for i in json.loads(r.stdout)["issues"]}
-        self.assertIn("brain.toml invalid", issues["config"])
-        # defaults: 21 days, so none of the 15-day-old pages is quiet
-        self.assertNotIn("quiet", issues)
-
-    def test_review_warns_and_continues_on_an_invalid_file(self):
-        (self.store / "brain.toml").write_text("[quiet]\nfocus = true\n", encoding="utf-8")
-        r = self.sb.brain("review", extra=self.env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("warning: brain.toml: quiet.focus: expected integer", r.stderr)
+    def test_an_invalid_brain_toml_is_reported_and_the_defaults_used(self):
+        self.brain_toml("[quiet]\nfocus = true\n")
+        with self.subTest("health says so"):
+            issues = self.health_issues()
+            self.assertIn("brain.toml invalid", issues["config"])
+            # defaults: 21 days, so none of the 15-day-old pages is quiet
+            self.assertNotIn("quiet", issues)
+        with self.subTest("review warns and continues"):
+            r = self.sb.brain("review", extra=self.env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("warning: brain.toml: quiet.focus: expected integer", r.stderr)
 
 
 if __name__ == "__main__":

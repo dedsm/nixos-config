@@ -10,7 +10,11 @@ tests"): source scans of every module in tests/ except the fixture itself.
   is recorded;
 - no commit message literal after `-m` (or `-qm`, `-am`, ...) that is not a
   generated one (G6), except inside an `assert…Refused` helper, which checks
-  the refusal.
+  the refusal;
+- no contract checked or golden written by hand: the fixture checks every
+  `--json` document a CLI call prints against its schema, and
+  `fixture.assert_golden` is the one golden comparison (no `schemacheck.check`
+  call and no `BRAIN_UPDATE_GOLDEN` read in a test module).
 
 Each rule has an allow-list of (file, function) with the reason. A new
 exception goes there, with its reason, never into the scan. The fast tier's
@@ -21,7 +25,7 @@ from __future__ import annotations
 import ast
 import unittest
 
-from fixture import HERE, parsed
+from fixture import HERE, budget, parsed
 
 # Modules the rules do not apply to: the fixture is where the allowed versions
 # of all three live; the runner spawns its own workers by design.
@@ -36,6 +40,10 @@ SLEEP_ALLOWED = {
 MAKE_ALLOWED: dict = {}
 # (file, innermost function) -> why it may spawn on its own.
 SPAWN_ALLOWED: dict = {}
+# (file, innermost function) -> why it may call schemacheck or read BRAIN_UPDATE_GOLDEN.
+CONTRACT_ALLOWED = {
+    ("test_fast_harness.py", "test_the_checker"): "tests the schema checker itself",
+}
 
 _SUBPROCESS_SPAWNS = ("run", "Popen", "call", "check_call", "check_output", "getoutput",
                       "getstatusoutput")
@@ -197,6 +205,15 @@ def free_text_messages(tree, ok) -> list:
     return sorted(set(bad))
 
 
+def checks_contract_by_hand(call: ast.Call) -> bool:
+    """`schemacheck.check(...)`, or any call with the literal BRAIN_UPDATE_GOLDEN
+    as an argument (`os.environ.get("BRAIN_UPDATE_GOLDEN")`)."""
+    if _dotted(call.func) == "schemacheck.check":
+        return True
+    return any(isinstance(a, ast.Constant) and a.value == "BRAIN_UPDATE_GOLDEN"
+               for a in call.args)
+
+
 def violations(predicate, allowed: dict) -> list:
     from fixture import calls_by_function  # noqa: PLC0415
     bad = []
@@ -207,6 +224,7 @@ def violations(predicate, allowed: dict) -> list:
     return bad
 
 
+@budget(1.0, "scans every test module; the first rule a worker runs parses them all (cached after)")
 class Rules(unittest.TestCase):
     def test_no_sleep_outside_the_allow_list(self):
         self.assertEqual(violations(is_sleep, SLEEP_ALLOWED), [],
@@ -236,11 +254,18 @@ class Rules(unittest.TestCase):
                                   "CLI write it, use a generated form, or wrap the call in "
                                   "assertG6Refused")
 
+    def test_no_contract_checked_or_golden_written_by_hand(self):
+        self.assertEqual(violations(checks_contract_by_hand, CONTRACT_ALLOWED), [],
+                         "the fixture checks every --json output against its schema "
+                         "(fixture.contract_errors for a document no CLI call printed); "
+                         "compare a golden with fixture.assert_golden")
+
     def test_every_allow_list_entry_still_names_a_real_call(self):
         """A stale exception would quietly allow the next one."""
         from fixture import calls_by_function  # noqa: PLC0415
         for allowed, predicate in ((SLEEP_ALLOWED, is_sleep), (MAKE_ALLOWED, makes_repo_or_key),
-                                   (SPAWN_ALLOWED, spawns)):
+                                   (SPAWN_ALLOWED, spawns),
+                                   (CONTRACT_ALLOWED, checks_contract_by_hand)):
             for (name, func), why in allowed.items():
                 with self.subTest(entry=(name, func)):
                     self.assertTrue(why.strip())
@@ -306,6 +331,13 @@ class TheScansSeeWhatTheyClaim(unittest.TestCase):
         self.assertEqual([w for _, w in hidden_spawn_imports(tree)],
                          ["from subprocess import run", "import subprocess as sp",
                           "from os import system"])
+
+    def test_contract_by_hand(self):
+        self.check(checks_contract_by_hand,
+                   ["schemacheck.check(doc, schema)",
+                    'os.environ.get("BRAIN_UPDATE_GOLDEN")'],
+                   ["fixture.assert_golden(self, 'day.json', doc)", "contract_errors(doc)",
+                    'os.environ.get("BRAIN_TEST")'])
 
 
 if __name__ == "__main__":

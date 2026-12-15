@@ -26,8 +26,8 @@ from pathlib import Path
 from unittest import mock
 
 import fake_dstask
-from fixture import (TEMPLATE_IGNORE, TEMPLATES, SandboxCase, load_brain, quiet, tclock,
-                     tree_bytes)
+from fixture import (TEMPLATE_IGNORE, TEMPLATES, SandboxCase, check_contract_output, load_brain,
+                     quiet, tclock, tree_bytes)
 
 DAY = "2026-12-09"
 V = load_brain().TEMPLATE_VERSION          # the template version the CLI under test is at
@@ -194,6 +194,7 @@ class WorkloadCase(SandboxCase):
                     code = b.main()
                 except SystemExit as e:
                     code = e.code if isinstance(e.code, int) else 1
+        check_contract_output(args, out.getvalue())
         return code, out.getvalue(), quiet(err.getvalue())
 
     def module(self):

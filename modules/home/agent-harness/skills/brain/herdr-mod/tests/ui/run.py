@@ -9,10 +9,11 @@ folder, so nothing is written to the real app folder and no window is touched.
 
     run.py --view today            # exit 0 when the snapshot matches
     run.py --view today --update   # rewrite its snapshot
-    run.py --all [--update]
+    run.py --all [--update]        # every case, rendered in parallel (-j N, default: CPUs)
     run.py --list
 
-`herdr-app` is found on PATH, or named by HERDR_APP.
+`herdr-app` is found on PATH, or named by HERDR_APP. Each render runs in its own
+temporary folder, made under TMPDIR (Python's tempfile rules).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -136,6 +138,11 @@ def space_cases() -> list:
         case("the session's space before the first", None, [brain, views],
              [pane("tb3", "t3", "brain"), pane("tb3", "t3")], ["t3"]),
     ]
+
+
+def lines_tables(ui: dict) -> list:
+    """Every decision table, for the one `lines` case that prints them all, each headed by its name."""
+    return list(lines_cases(ui).values())
 
 
 def lines_cases(ui: dict) -> dict:
@@ -307,16 +314,12 @@ def view_cases() -> dict:
         "input-page": flow(run_spec(pages_input, phase="input", pages=pages_list, value="")),
         "confirm": flow(run_spec(confirm, phase="confirm")),
         "running": flow(run_spec(done, phase="running")),
+        # The refusal dialog's branches (flow.js drawRefusal): Show page when a stem is known (dirty,
+        # from brain's own refusal document), Unlock for `locked` (no stem); every code has a remedy.
+        # Other codes differ only in brain's text. The error state is a separate drawing.
         "refusal-dirty": flow(run_spec(done, phase="refused", result=golden("write-refusal")["refusal"]), ctx={"stem": "project-x"}),
-        "refusal-gate": flow(run_spec(due, phase="refused", result=refusal(
-            "gate", "projects/project-x.md: due: 'soon' is not a date (YYYY-MM-DD)", "brain check projects/project-x.md")),
-            ctx={"stem": "project-x"}),
         "refusal-locked": flow(run_spec(done, phase="refused", result=refusal(
             "locked", "the store is locked (git-crypt)", "brain encrypt --unlock (needs your GPG key)"))),
-        "refusal-plain": flow(run_spec(done, phase="refused", result=refusal(
-            "plain", "this store is not encrypted, and v20+ stores are", "brain encrypt"))),
-        "refusal-sign": flow(run_spec(done, phase="refused", result=refusal(
-            "sign", "the commit could not be signed (gpg-agent did not answer)", "gpg --card-status; then try again"))),
         "refusal-error": flow(run_spec(done, phase="error", error="brain did not answer in time. Nothing was repeated: look at the page before trying again.")),
         "capture-about": ("capture", capture_fixture(ui, about="project-x", title="Project X", text="webhook needs a retry budget")),
         "capture-inbox": ("capture", capture_fixture(ui, text="call the plumber about the boiler")),
@@ -329,10 +332,8 @@ def view_cases() -> dict:
         "undo-two": ("undo", {"entries": inbox["entries"]}),
         "undo-none": ("undo", {"entries": []}),
         "inbox-actions": ("view", view_fixture(ui, "inbox", inbox_with_actions(), at=1)),
-        "locked-unlock": ("view", view_fixture(locked(ui), "today")),
+        "lines": ("lines", {"tables": lines_tables(ui)}),
     })
-    for key, cases_ in lines_cases(ui).items():
-        cases[f"lines-{key}"] = ("lines", cases_)
     for name in ("home-maintenance", "decisions", "reading-list", "project-board"):
         doc = golden(f"module-{name}")
         key = {"calendar": "calendar", "table": "table", "list": "list", "board": "board"}[doc["view"]]
@@ -419,22 +420,25 @@ def render(name: str, cases: dict) -> str:
         return normalise(r.stdout.split("check passed:")[0])
 
 
-def run_view(name: str, update: bool, cases: dict) -> bool:
-    got = render(name, cases)
+def run_view(name: str, update: bool, cases: dict) -> str | None:
+    """Render one case and compare (or write) its snapshot: None when it matches, else what to print.
+    Called from several threads at once, so it prints nothing itself."""
+    try:
+        got = render(name, cases)
+    except SystemExit as e:
+        return str(e)
     path = SNAPS / f"{name}.txt"
     if update:
         SNAPS.mkdir(exist_ok=True)
         path.write_text(got, encoding="utf-8")
-        return True
+        return None
     if not path.exists():
-        print(f"SNAP MISSING {name} (--update writes it)", file=sys.stderr)
-        return False
+        return f"SNAP MISSING {name} (--update writes it)\n"
     want = path.read_text(encoding="utf-8")
     if want == got:
-        return True
-    sys.stderr.writelines(difflib.unified_diff(want.splitlines(True), got.splitlines(True),
-                                               f"snapshots/{name}.txt", "rendered"))
-    return False
+        return None
+    return "".join(difflib.unified_diff(want.splitlines(True), got.splitlines(True),
+                                        f"snapshots/{name}.txt", "rendered"))
 
 
 def main(argv=None) -> int:
@@ -444,6 +448,8 @@ def main(argv=None) -> int:
     which.add_argument("--all", action="store_true")
     which.add_argument("--list", action="store_true")
     ap.add_argument("--update", action="store_true")
+    ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4,
+                    help="renders at once (each is its own herdr-app process)")
     a = ap.parse_args(argv)
     cases = view_cases()
     if a.list:
@@ -452,7 +458,16 @@ def main(argv=None) -> int:
     if a.view and a.view not in cases:
         raise SystemExit(f"run.py: no view {a.view!r} (have: {', '.join(cases)})")
     names = list(cases) if a.all else [a.view]
-    failed = [n for n in names if not run_view(n, a.update, cases)]
+    with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as pool:
+        results = list(pool.map(lambda n: run_view(n, a.update, cases), names))
+    failed = []
+    for n, problem in zip(names, results):
+        if problem is not None:
+            sys.stderr.write(problem if problem.endswith("\n") else problem + "\n")
+            failed.append(n)
+    if a.all:
+        for orphan in sorted({p.stem for p in SNAPS.glob("*.txt")} - set(cases)):
+            print(f"SNAP ORPHAN {orphan}: no case renders snapshots/{orphan}.txt (remove it)", file=sys.stderr)
     for n in failed:
         print(f"SNAP FAIL {n}", file=sys.stderr)
     return 1 if failed else 0

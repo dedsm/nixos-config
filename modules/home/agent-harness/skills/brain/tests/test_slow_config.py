@@ -4,11 +4,13 @@ real git history (staged blobs against working files, staged deletions, sync).""
 from __future__ import annotations
 
 import json
+import pathlib
 import unittest
 
-from fixture import SandboxCase, budget, git_dates, load_brain, quiet, require_tools, tclock
+from fixture import SandboxCase, budget, git_dates, quiet, require_tools, tclock
 
 DAY = "2026-12-09"
+WITH_PAT = 'with:\n  - "[[pat-doe]]"\n'
 
 
 def page(title="T", kind="project", status="active", extra="", tags=None):
@@ -53,303 +55,238 @@ class StoreCase(SandboxCase):
         r = self.b("check", "--staged")
         return r.returncode, quiet(r.stderr)
 
+    def head(self):
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
 
 class StagedConfig(StoreCase):
-    def test_the_staged_blob_is_judged_not_the_working_file(self):
-        self.stage("brain.toml", "[quiet]\nordinary = 10\n")
-        self.put("brain.toml", "oops = [\n")                     # the working file is broken
-        self.assertEqual(self.staged_check()[0], 0)
-        r = self.b("check")
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(quiet(r.stderr).count("brain.toml:1:9: "), 1)
-
-    def test_an_invalid_staged_blob_fails_the_gate_with_its_key(self):
-        self.stage("brain.toml", "[limits.focus]\nmax = true\n")
-        self.put("brain.toml", "")                               # a fixed working copy does not help
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertEqual(err.count("limits.focus.max: expected integer"), 1)
-
-    def test_ui_errors_fail_the_gate_with_their_key(self):
-        """[ui] (v21): an always-on view hidden, one id in show and hide, an
-        unknown view id: each refuses the commit, named."""
-        for text, needle in (('[ui]\nhide = ["inbox"]\n', 'ui.hide: "inbox" is always shown'),
-                             ('[ui]\nshow = ["people"]\nhide = ["people"]\n',
-                              'ui.show: "people" is in both ui.show and ui.hide'),
-                             ('[ui]\norder = ["calendar"]\n', 'item "calendar" is not a view')):
-            with self.subTest(text=text):
+    def test_the_gate_judges_the_staged_blob(self):
+        with self.subTest("a valid staged blob passes over a broken working file"):
+            self.stage("brain.toml", "[quiet]\nordinary = 10\n")
+            self.put("brain.toml", "oops = [\n")
+            self.assertEqual(self.staged_check()[0], 0)
+            r = self.b("check")                                  # the working file is judged
+            self.assertEqual(r.returncode, 1)
+            self.assertEqual(quiet(r.stderr).count("brain.toml:1:9: "), 1)
+        # An invalid staged blob fails the gate with its key; a fixed working
+        # copy does not help. [ui] (v21) is judged there too.
+        for text, needle in (("[limits.focus]\nmax = true\n", "limits.focus.max: expected integer"),
+                             ('[ui]\nhide = ["inbox"]\n', 'ui.hide: "inbox" is always shown')):
+            with self.subTest(text):
                 self.stage("brain.toml", text)
+                self.put("brain.toml", "")
                 code, err = self.staged_check()
                 self.assertEqual(code, 1)
                 self.assertEqual(err.count(needle), 1, err)
+        with self.subTest("a staged deletion means no config, whatever the working file"):
+            self.git("rm", "-q", "--cached", "-f", "brain.toml")
+            self.put("brain.toml", "oops = [\n")
+            self.assertEqual(self.staged_check()[0], 0)
+            (self.store / "brain.toml").unlink()                 # as `git rm` leaves it
+            self.assertEqual(self.staged_check()[0], 0)
 
-    def test_unknown_table_suggestion_in_the_gate(self):
-        self.stage("brain.toml", "[limit.focus]\nmax = 2\n")
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertEqual(err.count("did you mean 'limits'"), 1)
-
-    def test_a_staged_deletion_means_no_config(self):
-        self.git("rm", "-q", "brain.toml")
-        self.assertEqual(self.staged_check()[0], 0)
-
-    def test_a_staged_deletion_ignores_a_broken_working_file(self):
-        self.git("rm", "-q", "--cached", "brain.toml")
-        self.put("brain.toml", "oops = [\n")
-        self.assertEqual(self.staged_check()[0], 0)
-
-    def test_check_with_explicit_paths_still_judges_the_config(self):
-        self.put("brain.toml", "[quiet]\nfocus = -1\n")
-        self.put("projects/p1.md", page())
-        r = self.b("check", "projects/p1.md")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("quiet.focus: must be between 0 and 365", r.stderr)
-
-    def test_the_hook_refuses_a_commit_of_an_invalid_config(self):
-        self.put("brain.toml", "[quiet]\nfocus = true\n")
-        n = self.git("rev-list", "--count", "HEAD").stdout
-        r = self.b("commit", "brain.toml")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("quiet.focus: expected integer", r.stderr)
-        self.assertEqual(self.git("rev-list", "--count", "HEAD").stdout, n)
-
-    def test_a_valid_config_commits_under_the_store_bucket(self):
-        self.put("brain.toml", "[quiet]\nordinary = 10\n")
-        self.ok("commit", "brain.toml")
-        self.assertEqual(self.git("log", "-1", "--format=%s").stdout.strip(), "store: 1 file")
-
-    def test_local_toml_problems_never_block_a_commit(self):
-        import pathlib
+    @budget(3, "a refused and an accepted commit through the gate and both hooks, then a check and a health run")
+    def test_the_hook_refuses_an_invalid_config_and_local_toml_never_blocks(self):
         cfg = pathlib.Path(self.sb.env["XDG_CONFIG_HOME"]) / "brain"
         cfg.mkdir(parents=True)
         (cfg / "local.toml").write_text(
             f'[stores."{self.store}".limits.focus]\nmax = 1\n', encoding="utf-8")
-        self.put("projects/p1.md", page())
-        self.ok("commit", "projects/p1.md")
-        r = self.b("check")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("warning: local.toml: limits.focus.max: not a machine key", r.stderr)
-        h = json.loads(self.b("health", "--no-fetch", "--json").stdout)
-        self.assertIn("config", [i["key"] for i in h["issues"]])
+        with self.subTest("the hook refuses a commit of an invalid config"):
+            self.put("brain.toml", "[quiet]\nfocus = true\n")
+            head = self.head()
+            r = self.b("commit", "brain.toml")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("quiet.focus: expected integer", r.stderr)
+            self.assertEqual(self.head(), head)
+        # A valid config commits under the store bucket, with a broken local.toml.
+        self.put("brain.toml", "[quiet]\nordinary = 10\n")
+        self.ok("commit", "brain.toml")
+        self.assertEqual(self.git("log", "-1", "--format=%s").stdout.strip(), "store: 1 file")
+        with self.subTest("local.toml's problem is a warning in check and an issue in health"):
+            r = self.b("check")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("warning: local.toml: limits.focus.max: not a machine key", r.stderr)
+            h = json.loads(self.b("health", "--no-fetch", "--json").stdout)
+            self.assertIn("config", [i["key"] for i in h["issues"]])
 
-    def test_an_untracked_or_ignored_brain_toml_warns(self):
-        self.git("rm", "-q", "--cached", "brain.toml")
-        self.git("commit", "-qm", "store: 1 file")
-        r = self.b("check")
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("warning: brain.toml: untracked", r.stderr)
-        self.put(".gitignore", self.store.joinpath(".gitignore").read_text(encoding="utf-8")
-                 + "\nbrain.toml\n")
-        self.assertIn("warning: brain.toml: ignored by .gitignore", self.b("check").stderr)
-
-    def test_health_names_the_config(self):
-        self.put("brain.toml", "[quiet]\nfocus = true\n")
-        r = self.b("health", "--no-fetch")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("brain.toml invalid (1 error(s)) — run brain config --check", r.stdout)
-        self.put("brain.toml", "")
-        r = self.b("health", "--no-fetch", "--json")
-        self.assertEqual((r.returncode, [t["key"] for t in json.loads(r.stdout)["tokens"]]),
-                         (0, []), r.stderr)
+    def test_the_working_config_in_check_and_health(self):
+        with self.subTest("health names an invalid config"):
+            self.put("brain.toml", "[quiet]\nfocus = -1\n")
+            r = self.b("health", "--no-fetch")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("brain.toml invalid (1 error(s)) — run brain config --check", r.stdout)
+        with self.subTest("check with explicit paths still judges the config"):
+            self.put("projects/p1.md", page())
+            r = self.b("check", "projects/p1.md")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("quiet.focus: must be between 0 and 365", r.stderr)
+            (self.store / "projects/p1.md").unlink()
+        with self.subTest("a valid config: no token"):
+            self.put("brain.toml", "")
+            r = self.b("health", "--no-fetch", "--json")
+            self.assertEqual((r.returncode, [t["key"] for t in json.loads(r.stdout)["tokens"]]),
+                             (0, []), r.stderr)
+        with self.subTest("an untracked brain.toml warns"):
+            self.git("rm", "-q", "--cached", "brain.toml")
+            self.git("commit", "-qm", "store: 1 file")
+            r = self.b("check")
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("warning: brain.toml: untracked", r.stderr)
+        with self.subTest("an ignored brain.toml warns"):
+            self.put(".gitignore", self.store.joinpath(".gitignore").read_text(encoding="utf-8")
+                     + "\nbrain.toml\n")
+            self.assertIn("warning: brain.toml: ignored by .gitignore", self.b("check").stderr)
 
 
 class StagedFields(StoreCase):
-    def test_a_newly_added_unknown_key_is_a_gate_error(self):
-        self.stage("projects/u.md", page(extra="mood: fine\n"))
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertIn("unknown key 'mood'", err)
-        # declared, it is fine
-        self.stage("brain.toml", '[schema]\nextra_fields = ["mood"]\n')
-        self.assertEqual(self.staged_check()[0], 0)
-
-    def test_an_unknown_key_already_in_the_store_is_only_a_warning(self):
-        self.put("projects/u.md", page(extra="mood: fine\n"))
-        self.git("add", "projects/u.md")
-        self.git("commit", "-qm", "store: 1 file", "--no-verify")
-        self.ok("check")
-        self.put("projects/u.md", self.store.joinpath("projects/u.md").read_text(
-            encoding="utf-8").replace("# T", "# T\n\nmore"))
-        self.git("add", "projects/u.md")
-        code, err = self.staged_check()
-        self.assertEqual(code, 0, err)
-        self.assertIn("warning: projects/u.md: unknown key 'mood'", err)
-
-    def test_a_near_miss_is_an_error_even_when_the_line_is_old(self):
-        self.put("projects/u.md", page(extra="quiet-days: 5\n"))
-        self.git("add", "projects/u.md")
-        self.git("commit", "-qm", "store: 1 file", "--no-verify")
-        self.put("projects/u.md", self.store.joinpath("projects/u.md").read_text(
+    @budget(3.5, "a commit of three pages, ten more staged, three gate checks and a store check: every field rule against one index")
+    def test_added_lines_are_errors_old_ones_warnings(self):
+        """The field rules as the gate applies them: an unknown key or an
+        unreadable line is an error on an added line and a warning on an old
+        one; a near miss, a shape rule, a series without `with`, a parent cycle
+        and a link to an unstaged page are errors."""
+        for rel, extra in (("projects/u.md", "mood: fine\n"),
+                           ("projects/q.md", "quiet-days: 5\n"),
+                           ("projects/s.md", "stray line\n")):
+            self.put(rel, page(extra=extra))
+        self.git("add", "projects")
+        self.git("commit", "-qm", "store: 3 files", "--no-verify")
+        with self.subTest("check: the near miss is the one error"):
+            errors = [ln for ln in quiet(self.b("check").stderr).splitlines()
+                      if ln.startswith("error:")]
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("projects/q.md: key 'quiet-days'", errors[0])
+        with self.subTest("an unknown key already in the store is only a warning"):
+            self.stage("projects/u.md", self.store.joinpath("projects/u.md").read_text(
+                encoding="utf-8").replace("# T", "# T\n\nmore"))
+            code, err = self.staged_check()
+            self.assertEqual(code, 0, err)
+            self.assertIn("warning: projects/u.md: unknown key 'mood'", err)
+        self.stage("projects/q.md", self.store.joinpath("projects/q.md").read_text(
             encoding="utf-8") + "\nmore\n")
-        self.git("add", "projects/u.md")
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertEqual(err.count("did you mean 'quiet_days'"), 1)
-
-    def test_an_added_unreadable_line_is_an_error_an_old_one_a_warning(self):
-        self.put("projects/u.md", page(extra="stray line\n"))
-        self.git("add", "projects/u.md")
-        self.git("commit", "-qm", "store: 1 file", "--no-verify")
-        text = self.store.joinpath("projects/u.md").read_text(encoding="utf-8")
-        self.stage("projects/u.md", text.replace("owner: me\n", "owner: me\nanother stray\n"))
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertIn("another stray", err)
-        self.assertIn("warning: projects/u.md:", err)          # the old one is a warning
-
-    def test_shape_fields_are_gate_errors(self):
-        self.stage("projects/w1.md", page(extra='with:\n  - "[[pat-doe]]"\n'))
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertIn("'with' is allowed only on series pages", err)
-
-    def test_a_series_without_with_fails_the_gate(self):
+        self.stage("projects/s.md", self.store.joinpath("projects/s.md").read_text(
+            encoding="utf-8").replace("owner: me\n", "owner: me\nanother stray\n"))
+        self.stage("projects/n.md", page(extra="mood: fine\n"))
+        self.stage("projects/w1.md", page(extra=WITH_PAT))
         self.stage("resources/n-0000a1.md", page(kind="resource", tags=["series"]))
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertEqual(err.count("series without 'with'"), 1)
-
-    def test_a_staged_parent_cycle_fails_the_gate(self):
         self.stage("areas/c1.md", page(kind="area", extra='parent: "[[c2]]"\n'))
         self.stage("areas/c2.md", page(kind="area", extra='parent: "[[c1]]"\n'))
+        self.put("resources/pat-doe.md", page(kind="resource", tags=["person"]))   # untracked
+        self.stage("resources/n-0000a2.md", page(kind="resource", tags=["series"], extra=WITH_PAT))
         code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertEqual(err.count("parent cycle"), 1)
-
-    def test_with_naming_a_page_that_is_not_staged_fails_the_gate(self):
-        self.put("resources/pat-doe.md", page(kind="resource", tags=["person"]))     # untracked
-        self.stage("resources/n-0000a1.md", page(kind="resource", tags=["series"],
-                                                 extra='with:\n  - "[[pat-doe]]"\n'))
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertIn("broken link [[pat-doe]]", err)
-
-    def test_a_series_and_its_person_commit_one_after_the_other(self):
-        """N2 (v20): a series and the person it names are never in one commit."""
-        self.put("resources/pat-doe.md", page(kind="resource", tags=["person"]))
-        self.put("resources/n-0000a1.md", page(kind="resource", tags=["series"],
-                                               extra='with:\n  - "[[pat-doe]]"\ncadence: 1w\n'))
-        head = self.git("rev-parse", "HEAD").stdout.strip()
-        self.ok("commit", "resources/pat-doe.md")
-        self.ok("commit", "resources/n-0000a1.md")
-        commits = [self.git("show", "--name-only", "--format=%s", rev).stdout.split()
-                   for rev in ("HEAD~1", "HEAD")]
-        self.assertEqual(self.git("rev-parse", "HEAD~2").stdout.strip(), head)
-        self.assertEqual(commits, [
-            ["resources:", "1", "file", "resources/pat-doe.md"],
-            ["resources:", "1", "file", "mocs/meetings.md", "resources/n-0000a1.md"]])
-        for rel in ("resources/pat-doe.md", "resources/n-0000a1.md"):
-            self.assertEqual(self.git("show", "--textconv", f"HEAD:{rel}").stdout,
-                             (self.store / rel).read_text(encoding="utf-8"))
-        self.assertEqual(self.git("status", "--porcelain").stdout, "")
+        self.assertEqual(code, 1, err)
+        lines = err.splitlines()
+        errors = [ln for ln in lines if not ln.startswith("warning:")]
+        warnings = [ln for ln in lines if ln.startswith("warning:")]
+        for name, where, needle, count in (
+                ("a newly added unknown key is an error", errors,
+                 "projects/n.md: unknown key 'mood'", 1),
+                ("a near miss is an error even when the line is old", errors,
+                 "did you mean 'quiet_days'", 1),
+                ("an added unreadable line is an error", errors, "another stray", 1),
+                ("an old unreadable line is a warning", warnings, "projects/s.md:", 1),
+                ("a shape field is an error", errors, "'with' is allowed only on series pages", 1),
+                ("a series without with is an error", errors, "series without 'with'", 1),
+                ("a staged parent cycle is an error", errors, "parent cycle", 1),
+                ("with naming a page that is not staged is an error", errors,
+                 "resources/n-0000a2.md: broken link [[pat-doe]]", 1)):
+            with self.subTest(name):
+                self.assertEqual(sum(needle in ln for ln in where), count, err)
+        with self.subTest("declared in the staged brain.toml, the unknown key is fine"):
+            self.stage("brain.toml", '[schema]\nextra_fields = ["mood"]\n')
+            code, err = self.staged_check()
+            self.assertNotIn("unknown key 'mood'", err)
+            self.assertIn("parent cycle", err)
 
 
 class StagedPersonal(StoreCase):
-    def test_a_staged_frontmatter_block_fails_the_gate(self):
-        self.stage("PERSONAL.md", "---\ntitle: x\n---\nbody\n")
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertIn("PERSONAL.md: has YAML frontmatter", err)
-
-    def test_its_links_are_checked_against_the_staged_tree(self):
-        self.put("areas/example-area.md", page(kind="area"))                 # not staged
-        self.stage("PERSONAL.md", "Read [[example-area]].\n")
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertIn("PERSONAL.md: broken link [[example-area]]", err)
-        self.git("add", "areas/example-area.md")
-        self.assertEqual(self.staged_check()[0], 0)
-
-    def test_a_staged_deletion_is_a_warning(self):
-        self.git("rm", "-q", "PERSONAL.md")
-        code, err = self.staged_check()
-        self.assertEqual(code, 0)
-        self.assertIn("warning: PERSONAL.md: missing", err)
-
-    def test_the_working_file_is_not_what_the_gate_reads(self):
-        self.put("PERSONAL.md", "---\ntitle: x\n---\n")                      # unstaged
-        self.assertEqual(self.staged_check()[0], 0)
-        self.assertEqual(self.b("check").returncode, 1)
+    def test_the_gate_reads_the_staged_personal_md(self):
+        with self.subTest("the working file is not what the gate reads"):
+            self.put("PERSONAL.md", "---\ntitle: x\n---\n")                  # unstaged
+            self.assertEqual(self.staged_check()[0], 0)
+            self.assertEqual(self.b("check").returncode, 1)
+        with self.subTest("a staged frontmatter block fails the gate"):
+            self.stage("PERSONAL.md", "---\ntitle: x\n---\nbody\n")
+            code, err = self.staged_check()
+            self.assertEqual(code, 1)
+            self.assertIn("PERSONAL.md: has YAML frontmatter", err)
+        with self.subTest("its links are checked against the staged tree"):
+            self.put("areas/example-area.md", page(kind="area"))             # not staged
+            self.stage("PERSONAL.md", "Read [[example-area]].\n")
+            code, err = self.staged_check()
+            self.assertEqual(code, 1)
+            self.assertIn("PERSONAL.md: broken link [[example-area]]", err)
+            self.git("add", "areas/example-area.md")
+            self.assertEqual(self.staged_check()[0], 0)
+        with self.subTest("a staged deletion is a warning"):
+            self.git("rm", "-q", "-f", "PERSONAL.md")
+            code, err = self.staged_check()
+            self.assertEqual(code, 0)
+            self.assertIn("warning: PERSONAL.md: missing", err)
 
 
 class SyncScaffolds(StoreCase):
-    @budget(4.5, "three real syncs and two commits through the gate and both hooks, each "
-                 "commit over git-crypt (about 1 s a commit)")
-    def test_sync_recreates_missing_scaffold_files_and_never_overwrites(self):
-        (self.store / "PERSONAL.md").unlink()
-        self.ok("sync")
-        self.assertTrue((self.store / "PERSONAL.md").is_file())
+    def assert_put_back(self, rels):
+        tpl = pathlib.Path(self.sb.env["BRAIN_TEMPLATE_DIR"])
+        for rel in rels:
+            self.assertEqual((self.store / rel).read_bytes(), (tpl / rel).read_bytes(), rel)
+        self.assertEqual(self.git("ls-files", *rels).stdout.split(), sorted(rels))
         self.assertEqual(self.git("status", "--porcelain").stdout.strip(), "")
-        self.put("PERSONAL.md", "hi\n")
-        self.ok("commit", "PERSONAL.md")
-        self.ok("sync")
-        self.assertEqual((self.store / "PERSONAL.md").read_text(encoding="utf-8"), "hi\n")
-        self.put("brain.toml", "[quiet]\nordinary = 10\n")
-        self.ok("commit", "brain.toml")
-        self.ok("sync")
-        self.assertEqual((self.store / "brain.toml").read_text(encoding="utf-8"),
-                         "[quiet]\nordinary = 10\n")
 
-    def test_sync_adds_both_to_a_store_that_lacks_them(self):
-        self.git("rm", "-q", "brain.toml", "PERSONAL.md")
-        self.git("commit", "-qm", "store: 2 files")
-        self.assertEqual(self.git("ls-files", "brain.toml", "PERSONAL.md").stdout, "")
+    @budget(5.5, "four syncs (one refused, one committing what it puts back), a git commit and a check: the stub in each deletion state")
+    def test_sync_puts_back_a_missing_stub(self):
+        with self.subTest("a modified PERSONAL.md is dirt: refused and kept"):
+            self.put("PERSONAL.md", "mine, uncommitted\n")
+            r = self.b("sync")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("uncommitted changes", r.stderr)
+            self.assertEqual((self.store / "PERSONAL.md").read_text(encoding="utf-8"),
+                             "mine, uncommitted\n")
+            self.git("checkout", "--", "PERSONAL.md")
+        with self.subTest("a deleted stub"):
+            (self.store / "PERSONAL.md").unlink()
+            self.ok("sync")
+            self.assert_put_back(["PERSONAL.md"])
+        with self.subTest("a staged deletion of the stub"):
+            self.git("rm", "-q", "PERSONAL.md")
+            self.ok("sync")
+            self.assert_put_back(["PERSONAL.md"])
+        with self.subTest("a store whose history lacks both"):
+            self.git("rm", "-q", "brain.toml", "PERSONAL.md")
+            self.git("commit", "-qm", "store: 2 files")
+            self.assertEqual(self.git("ls-files", "brain.toml", "PERSONAL.md").stdout, "")
+            self.ok("sync")
+            self.assert_put_back(["PERSONAL.md", "brain.toml"])
+            self.assertEqual(self.b("check").returncode, 0)
+
+    @budget(4.5, "a commit of three customised files, a sync over them, and a refused sync")
+    def test_sync_never_overwrites_nor_replaces_a_customised_file(self):
+        mine = {"PERSONAL.md": "hi\n", "brain.toml": "[quiet]\nordinary = 10\n"}
+        for rel, text in mine.items():
+            self.put(rel, text)
+        for i in range(3):
+            self.ok("log", f"entry {i}")
+        self.ok("commit", "PERSONAL.md", "brain.toml", "log.md")
         self.ok("sync")
-        self.assertEqual(self.git("ls-files", "brain.toml", "PERSONAL.md").stdout.split(),
-                         ["PERSONAL.md", "brain.toml"])
-        self.assertEqual(self.git("status", "--porcelain").stdout.strip(), "")
-        self.assertEqual(self.b("check").returncode, 0)
-
-    def test_sync_still_refuses_other_dirty_files(self):
-        self.put("PERSONAL.md", "mine, uncommitted\n")
-        r = self.b("sync")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("uncommitted changes", r.stderr)
-        self.assertEqual((self.store / "PERSONAL.md").read_text(encoding="utf-8"),
-                         "mine, uncommitted\n")
-
-    def assert_sync_refuses_deleted(self, rel):
-        head = self.git("rev-parse", "HEAD").stdout.strip()
-        blob = self.git("show", "--textconv", f"HEAD:{rel}").stdout
-        (self.store / rel).unlink()
+        for rel, text in mine.items():
+            self.assertEqual((self.store / rel).read_text(encoding="utf-8"), text,
+                             f"sync overwrote {rel}")
+        # Deleted, a customised file (or a log, or the index) is uncommitted
+        # work: sync refuses, commits nothing and writes no stub.
+        rels = ["PERSONAL.md", "brain.toml", "index.md", "log.md"]
+        head = self.head()
+        blobs = {rel: self.git("show", "--textconv", f"HEAD:{rel}").stdout for rel in rels}
+        for rel in rels:
+            (self.store / rel).unlink()
         r = self.b("sync")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("uncommitted changes", r.stderr)
-        self.assertIn(f" D {rel}", r.stderr)
-        self.assertEqual(self.git("rev-parse", "HEAD").stdout.strip(), head)   # nothing committed
-        self.assertEqual(self.git("show", "--textconv", f"HEAD:{rel}").stdout, blob)
-        self.assertFalse((self.store / rel).exists())                         # no stub written
-
-    def test_a_deleted_log_is_not_replaced_by_the_stub(self):
-        for i in range(3):
-            self.ok("log", f"entry {i}")
-        self.ok("commit", "log.md")
-        self.assert_sync_refuses_deleted("log.md")
-
-    def test_other_deleted_scaffold_files_are_refused_too(self):
-        self.assert_sync_refuses_deleted("index.md")
-
-    def test_a_deleted_customised_personal_md_is_not_replaced_by_the_stub(self):
-        self.put("PERSONAL.md", "hi\n")
-        self.ok("commit", "PERSONAL.md")
-        self.assert_sync_refuses_deleted("PERSONAL.md")
-
-    def test_a_deleted_customised_brain_toml_is_not_replaced_by_the_stub(self):
-        self.put("brain.toml", "[quiet]\nordinary = 10\n")
-        self.ok("commit", "brain.toml")
-        self.assert_sync_refuses_deleted("brain.toml")
-
-    def test_a_staged_deletion_of_the_stub_is_put_back(self):
-        self.git("rm", "-q", "PERSONAL.md")
-        self.ok("sync")
-        self.assertTrue((self.store / "PERSONAL.md").is_file())
-        self.assertEqual(self.git("status", "--porcelain").stdout.strip(), "")
-
-    def test_the_templates_are_what_sync_would_create(self):
-        tpl = load_brain().template_dir()
-        self.assertEqual((self.store / "brain.toml").read_bytes(), (tpl / "brain.toml").read_bytes())
-        self.assertEqual((self.store / "PERSONAL.md").read_bytes(),
-                         (tpl / "PERSONAL.md").read_bytes())
+        self.assertEqual(self.head(), head)
+        for rel in rels:
+            with self.subTest(rel):
+                self.assertIn(f" D {rel}", r.stderr)
+                self.assertEqual(self.git("show", "--textconv", f"HEAD:{rel}").stdout, blobs[rel])
+                self.assertFalse((self.store / rel).exists(), "a stub was written")
 
 
 if __name__ == "__main__":

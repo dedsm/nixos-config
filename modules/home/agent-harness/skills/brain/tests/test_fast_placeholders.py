@@ -89,26 +89,27 @@ class Placeholders(unittest.TestCase):
     def test_fixed_generic_leaks(self):
         self.assertEqual(_hits(FIXED, _code_docs_fixtures() + _manual()), [])
 
-    def test_deny_words_code_docs_fixtures(self):
-        self.assertEqual(_hits(_deny_words(self), _code_docs_fixtures()), [])
-
-    def test_deny_words_manual(self):
-        self.assertEqual(_hits(_deny_words(self), _manual()), [])
+    def test_deny_words(self):
+        words = _deny_words(self)
+        for name, files in (("code, docs and fixtures", _code_docs_fixtures()),
+                            ("the manual", _manual())):
+            with self.subTest(name):
+                self.assertEqual(_hits(words, files), [])
 
 
 class DocsLookup(unittest.TestCase):
     """The doc's location is computed at import, so it must never raise: the
     CLI build runs this file from a shallow sandbox path without BRAIN_DOCS_DIR."""
 
-    def test_a_shallow_skill_directory_means_no_doc(self):
+    def test_the_lookup(self):
         env = {k: v for k, v in os.environ.items() if k != "BRAIN_DOCS_DIR"}
-        with mock.patch.dict(os.environ, env, clear=True):
+        with self.subTest("a shallow skill directory means no doc"), \
+                mock.patch.dict(os.environ, env, clear=True):
             for shallow in ("/build/src", "/src", "/a/b/c/d"):
                 self.assertIsNone(docs_dir(Path(shallow)))
             self.assertEqual(docs_dir(Path("/a/b/c/d/e/f")), Path("/a/docs"))
-
-    def test_brain_docs_dir_wins(self):
-        with mock.patch.dict(os.environ, {"BRAIN_DOCS_DIR": "/x/docs"}):
+        with self.subTest("BRAIN_DOCS_DIR wins"), \
+                mock.patch.dict(os.environ, {"BRAIN_DOCS_DIR": "/x/docs"}):
             self.assertEqual(docs_dir(Path("/build/src")), Path("/x/docs"))
 
 

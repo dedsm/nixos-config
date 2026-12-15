@@ -50,50 +50,55 @@ class Assemble(unittest.TestCase):
         self.tool.assemble(mod, brain or [INSTALLED], store, nvim, out)
         return out
 
-    def test_a_mod_folder_holds_its_own_files_and_the_common_ones(self):
-        out = self.build("brain")
-        want = {p.name for p in (MOD / "brain").iterdir()} | {p.name for p in (MOD / "common").glob("*.js")}
-        want.add("config.js")
-        self.assertEqual({p.name for p in out.iterdir()}, want)
-        self.assertNotIn("config.js.in", {p.name for p in out.iterdir()})
+    def test_a_mod_folder_holds_its_own_files_the_common_ones_and_a_filled_config(self):
+        for mod in ("brain", "brain-open"):
+            with self.subTest(mod):
+                out = self.build(mod, name=mod)
+                want = ({p.name for p in (MOD / mod).iterdir()}
+                        | {p.name for p in (MOD / "common").glob("*.js")} | {"config.js"})
+                self.assertEqual({p.name for p in out.iterdir()}, want)     # no config.js.in
+                # every mod gets the same common files
+                self.assertEqual((out / "plan.js").read_bytes(),
+                                 (MOD / "common" / "plan.js").read_bytes())
+                self.assertNotIn("@", (out / "config.js").read_text(encoding="utf-8"),
+                                 "a placeholder left in config.js")
 
-    def test_the_other_mod_gets_the_same_common_files(self):
-        out = self.build("brain-open")
-        self.assertTrue((out / "main.js").is_file() and (out / "plan.js").is_file())
-        self.assertEqual((out / "plan.js").read_bytes(), (MOD / "common" / "plan.js").read_bytes())
+    def test_config_js_holds_the_cli_the_store_and_the_editor_as_json(self):
+        cases = (
+            ("the installed CLI and no store", [INSTALLED], None),
+            ("a checkout runs through python with a scratch store", CHECKOUT, "/scratch/s"),
+            ("quotes and spaces survive", ["/nix/store/a b/bin/brain"], '/s "q"'),
+        )
+        for what, brain, store in cases:
+            with self.subTest(what):
+                cfg = config_js(self.build(brain=brain, store=store, name=what) / "config.js")
+                self.assertEqual(cfg, {"BRAIN": brain, "STORE": store,
+                                       "NVIM": "/nix/store/n/bin/nvim"})
+        with self.subTest("the command line's --brain splits like a shell"):
+            out = self.tmp / "cli"
+            code = self.tool.main(["--mod", "brain", "--brain", f"{CHECKOUT[0]} {CHECKOUT[1]}",
+                                   "--store", "/s", "--out", str(out)])
+            self.assertEqual(code, 0)
+            self.assertEqual(config_js(out / "config.js")["BRAIN"], CHECKOUT)
 
-    def test_config_names_the_installed_cli_and_no_store(self):
-        cfg = config_js(self.build() / "config.js")
-        self.assertEqual(cfg, {"BRAIN": [INSTALLED], "STORE": None, "NVIM": "/nix/store/n/bin/nvim"})
-
-    def test_a_checkout_runs_through_python_and_needs_a_scratch_store(self):
-        cfg = config_js(self.build(brain=CHECKOUT, store="/scratch/s") / "config.js")
-        self.assertEqual((cfg["BRAIN"], cfg["STORE"]), (CHECKOUT, "/scratch/s"))
-        with self.assertRaises(SystemExit) as ctx:
-            self.build(brain=CHECKOUT, store=None, name="refused")
-        self.assertIn("store", str(ctx.exception))
-        self.assertFalse((self.tmp / "refused").exists())
-
-    def test_the_brain_option_of_the_command_line_splits_like_a_shell(self):
-        out = self.tmp / "cli"
-        code = self.tool.main(["--mod", "brain", "--brain", f"{CHECKOUT[0]} {CHECKOUT[1]}",
-                               "--store", "/s", "--out", str(out)])
-        self.assertEqual(code, 0)
-        self.assertEqual(config_js(out / "config.js")["BRAIN"], CHECKOUT)
-
-    def test_values_are_written_as_json_so_quotes_and_spaces_survive(self):
-        cfg = config_js(self.build(brain=["/nix/store/a b/bin/brain"], store='/s "q"') / "config.js")
-        self.assertEqual((cfg["BRAIN"], cfg["STORE"]), (["/nix/store/a b/bin/brain"], '/s "q"'))
-
-    def test_an_unknown_mod_and_an_existing_output_are_refused(self):
-        with self.assertRaises(SystemExit) as ctx:
-            self.build("nope")
-        self.assertIn("nope", str(ctx.exception))
+    def test_each_refusal_writes_nothing(self):
         taken = self.tmp / "taken"
         taken.mkdir()
         (taken / "keep").write_text("x")
-        with self.assertRaises(SystemExit):
-            self.tool.assemble("brain", [INSTALLED], None, "/n", taken)
+        cases = (
+            ("a checkout without a scratch store", "brain", CHECKOUT, None, self.tmp / "r1",
+             "store"),
+            ("an unknown mod", "nope", [INSTALLED], None, self.tmp / "r2", "nope"),
+            ("an existing output", "brain", [INSTALLED], None, taken, "not empty"),
+        )
+        for what, mod, brain, store, out, says in cases:
+            with self.subTest(what):
+                with self.assertRaises(SystemExit) as ctx:
+                    self.tool.assemble(mod, brain, store, "/n", out)
+                self.assertIn(says, str(ctx.exception))
+        self.assertFalse((self.tmp / "r1").exists())
+        self.assertFalse((self.tmp / "r2").exists())
+        self.assertEqual([p.name for p in taken.iterdir()], ["keep"])
         self.assertEqual((taken / "keep").read_text(), "x")
 
     def test_all_builds_every_mod_into_its_own_folder(self):
@@ -102,11 +107,6 @@ class Assemble(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(sorted(p.name for p in out.iterdir()), ["brain", "brain-capture", "brain-open", "brain-session", "brain-undo"])
         self.assertTrue((out / "brain" / "config.js").is_file())
-
-    def test_no_placeholder_is_left_in_the_config(self):
-        text = (self.build() / "config.js").read_text(encoding="utf-8")
-        self.assertNotIn("@", text)
-
 
 if __name__ == "__main__":
     unittest.main()

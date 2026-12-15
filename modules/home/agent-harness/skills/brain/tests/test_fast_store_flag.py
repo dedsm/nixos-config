@@ -32,25 +32,28 @@ class StoreFlag(WorkloadCase):
 
     def test_a_writer_follows_the_store_flag(self):
         other = self.other()
-        r = self.sb.brain("--store", self.store, "capture", "a thought",
-                          extra={**self.env, "BRAIN_DIR": str(other)})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        (written,) = (self.store / "raw" / "inbox").glob("*.md")
-        self.assertIn("a thought", written.read_text(encoding="utf-8"))
-        self.assertFalse((other / "raw").exists())
+        for what, extra, unset in (
+                ("over another BRAIN_DIR", {"BRAIN_DIR": str(other)}, ()),
+                ("with no BRAIN_DIR, which the real-store guard accepts", {}, ("BRAIN_DIR",))):
+            with self.subTest(what):
+                r = self.sb.brain("--store", self.store, "capture", f"a thought {what}",
+                                  extra={**self.env, **extra}, unset=unset)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                written = [f for f in (self.store / "raw" / "inbox").glob("*.md")
+                           if what in f.read_text(encoding="utf-8")]
+                self.assertEqual(len(written), 1)
+                self.assertFalse((other / "raw").exists())
+                self.assertFalse((self.sb.home / "brain").exists())
 
-    def test_the_guard_refuses_a_writer_with_neither_set(self):
-        r = self.sb.brain("capture", "x", extra=self.env, unset=("BRAIN_DIR",))
+    def test_the_guard_refuses_every_writer_with_neither_set(self):
+        """`do`, `capture --commit` and `--drop`, `tick` and `edit` are writers
+        like the rest: the guard stops them before they read or write anything."""
         default = self.sb.home / "brain"
+        r = self.sb.brain("capture", "x", extra=self.env, unset=("BRAIN_DIR",))
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"refusing `capture` on the default store {default}: neither --store nor "
                       f"BRAIN_DIR is set and BRAIN_TEST is set", r.stderr)
         self.assertFalse(default.exists())
-
-    def test_every_v21_writer_refuses_the_default_store(self):
-        """`do`, `capture --commit` and `--drop`, `tick` and `edit` are writers
-        like the rest: the guard stops them before they read or write anything."""
-        default = self.sb.home / "brain"
         for argv in (["do", "--json", "set", "x", "next", "y"], ["do", "set", "x", "next", "y"],
                      ["capture", "x", "--commit"], ["capture", "--drop", "e-00000000"],
                      ["tick", "x#m-2026-12-01-00000000"], ["edit", "x"]):
@@ -59,12 +62,6 @@ class StoreFlag(WorkloadCase):
                 self.assertEqual(r.returncode, 1, r.stdout)
                 self.assertIn(f"refusing `{argv[0]}` on the default store {default}", r.stderr)
                 self.assertFalse(default.exists())
-
-    def test_the_guard_accepts_the_store_flag(self):
-        r = self.sb.brain("--store", self.store, "capture", "x", extra=self.env,
-                          unset=("BRAIN_DIR",))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertFalse((self.sb.home / "brain").exists())
 
     def test_an_empty_store_flag_is_refused(self):
         r = self.sb.brain("--store", "", "ui", extra=self.env)

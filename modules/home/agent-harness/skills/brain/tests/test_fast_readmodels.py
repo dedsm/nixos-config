@@ -1,13 +1,17 @@
 """Fast tier: the read models of the brain space (design v21 §1.6–1.11): `pages`
 and its filters, `links --to`, the meeting reads, the review and evidence reads,
 `inbox`, and their parity with the commands that already compute the same
-thing (`q`, `links --to`, `day`, `meet --prep`, `perf --json`, `inbox` lines)."""
+thing (`q`, `links --to`, `day`, `meet --prep`, `perf --json`, `inbox` lines).
+What a seed profile's documents hold (a page entry, a series entry, the
+reviews, the evidence, the inbox entries) is in the goldens of
+test_fast_contracts; the schemas say every key is present."""
 
 from __future__ import annotations
 
 import json
 import unittest
 
+from fixture import budget
 from workload import SEED_SERIES, WorkloadCase, fm, task
 
 OWED = '[tasks]\nowed_tag = "owed"\nwaiting_tag = "waiting"\n'
@@ -30,42 +34,6 @@ class Pages(Reads):
     def setUp(self):
         super().setUp()
         self.seed("full")
-
-    def test_order_is_group_then_path_and_every_key_is_present(self):
-        doc = self.j("pages")
-        self.assertEqual(doc["filter"], None)
-        order = [(doc["groups"].index(p["group"]), p["path"]) for p in doc["pages"]]
-        self.assertEqual(order, sorted(order))
-        self.assertEqual(doc["pages"][0]["path"], "areas/example-area.md")
-        keys = {"path", "stem", "group", "title", "kind", "status", "attention", "parent", "tags",
-                "with", "subject", "summary", "next", "due", "days_until", "sensitive",
-                "activity", "quiet", "children", "dirty"}
-        for p in doc["pages"]:
-            self.assertEqual(set(p), keys, p["path"])
-
-    def test_a_page_entry(self):
-        px = next(p for p in self.j("pages")["pages"] if p["stem"] == "project-x")
-        self.assertEqual(px["parent"], {"path": "goals/example-goal.md", "stem": "example-goal",
-                                        "title": "Example goal", "sensitive": False})
-        self.assertEqual((px["due"], px["days_until"], px["attention"], px["next"]),
-                         ("2026-12-20", 11, "focus", "draft the plan"))
-        self.assertEqual(px["activity"], {"date": "2026-12-01", "days": 8, "evidence": "created"})
-        self.assertEqual(px["quiet"], {"days": 8, "threshold": px["quiet"]["threshold"],
-                                       "over": False})
-        self.assertIsInstance(px["quiet"]["threshold"], int)
-        goal = next(p for p in self.j("pages")["pages"] if p["stem"] == "example-goal")
-        self.assertEqual(goal["children"], 1)
-        self.assertIsNone(goal["quiet"]["threshold"])
-        book = next(p for p in self.j("pages")["pages"] if p["stem"] == "example-book")
-        self.assertEqual((book["quiet"], book["due"], book["days_until"]), (None, None, None))
-        self.assertEqual(book["tags"], ["book"])
-
-    def test_people_and_sensitive_pages(self):
-        pages = {p["stem"]: p for p in self.j("pages")["pages"]}
-        self.assertTrue(pages[SID]["sensitive"])
-        self.assertEqual([w["stem"] for w in pages[SID]["with"]], ["pat-doe"])
-        self.assertFalse(pages["pat-doe"]["sensitive"])
-        self.assertEqual(pages["review-example"]["subject"], None)
 
     def test_filters_are_echoed_and_select_like_q(self):
         doc = self.j("pages", "--tag", "person")
@@ -93,22 +61,7 @@ class Pages(Reads):
         self.assertEqual({r["slug"] for r in json.loads(out)},
                          {p["stem"] for p in self.j("pages", "--tag", "person")["pages"]})
 
-    def test_a_ciphertext_page_is_listed_unreadable(self):
-        def locked_file(b):
-            real = b._read_store
-
-            def read(path, *a, **k):
-                if str(path).endswith("sam-roe.md"):
-                    raise b.StoreLocked(path)
-                return real(path, *a, **k)
-            b._read_store = read
-        doc = self.j("pages", setup=locked_file)
-        sam = next(p for p in doc["pages"] if p["stem"] == "sam-roe")
-        self.assertIsNone(sam["title"])
-        self.assertEqual(sam["unreadable"], "ciphertext: brain encrypt --unlock")
-        self.assertNotIn("unreadable", next(p for p in doc["pages"] if p["stem"] == "pat-doe"))
-
-    def test_dirty_is_null_when_git_cannot_say_never_false(self):
+    def test_a_ciphertext_page_is_listed_unreadable_and_dirty_is_null_when_git_cannot_say(self):
         def no_git(b):
             b._git_store = lambda *a, **k: b.RunResult("unavailable", "", "git failed")
             real = b._read_store
@@ -119,8 +72,12 @@ class Pages(Reads):
                 return real(path, *a, **k)
             b._read_store = read
         doc = self.j("pages", setup=no_git)
-        self.assertTrue(doc["pages"])
-        self.assertEqual({p["dirty"] for p in doc["pages"]}, {None})     # incl. the ciphertext page
+        sam = next(p for p in doc["pages"] if p["stem"] == "sam-roe")
+        self.assertIsNone(sam["title"])
+        self.assertEqual(sam["unreadable"], "ciphertext: brain encrypt --unlock")
+        self.assertNotIn("unreadable", next(p for p in doc["pages"] if p["stem"] == "pat-doe"))
+        # dirty is null, never false, when git cannot say (the ciphertext page too)
+        self.assertEqual({p["dirty"] for p in doc["pages"]}, {None})
         self.assertIsNone(self.j("page", "project-x", setup=no_git)["page"]["dirty"])
 
     def test_dirty_comes_from_git(self):
@@ -128,27 +85,13 @@ class Pages(Reads):
             b, "_dirty_paths", lambda: {"projects/project-x.md"}))
         self.assertEqual([p["stem"] for p in doc["pages"] if p["dirty"]], ["project-x"])
 
-    def test_the_text_form_lists_pages(self):
-        out = self.text("pages", "--tag", "person")
-        self.assertIn("pat-doe", out)
-        self.assertNotIn("project-x", out)
-
-    def test_an_unknown_under_is_a_refusal(self):
-        self.assertIn("no page matching", self.j("pages", "--under", "nope", code=1))
 
 
 class Links(Reads):
-    def test_backlinks_are_sorted_page_refs_and_match_the_text(self):
-        self.seed("full")
-        doc = self.j("links", "--to", "pat-doe")
-        self.assertEqual(doc["to"]["stem"], "pat-doe")
-        self.assertEqual([p["path"] for p in doc["from"]], [f"resources/{SID}.md"])
-        self.assertTrue(doc["from"][0]["sensitive"])
-        self.assertEqual(self.text("links", "--to", "pat-doe").strip(), SID)
-
+    @budget(0.6, "two pages, each read as a page and as links --to")
     def test_page_backlinks_match_links_to(self):
         self.seed("full")
-        for stem in ("example-goal", "pat-doe", "project-x"):
+        for stem in ("example-goal", "pat-doe"):     # (project-x has none: the goldens)
             page = self.j("page", stem)
             links = self.j("links", "--to", stem)
             self.assertEqual(page["backlinks"], links["from"], stem)
@@ -162,20 +105,6 @@ class Meetings(Reads):
     def setUp(self):
         super().setUp()
         self.seed("full")
-
-    def test_series_entry(self):
-        s = self.j("meet", "--series")["series"][0]
-        self.assertEqual(s["stem"], SID)
-        self.assertTrue(s["sensitive"])
-        self.assertEqual([w["stem"] for w in s["with"]], ["pat-doe"])
-        self.assertEqual((s["one_to_one"], s["cadence"], s["cadence_label"]),
-                         (True, "1w", "every 1w"))
-        self.assertEqual((s["last"], s["next"], s["days_until"], s["next_label"]),
-                         ("2026-12-02", "2026-12-09", 0, "today"))
-        self.assertEqual((s["overdue"], s["planned"]), (False, None))
-        self.assertEqual([a["key"] for a in s["actions"]], ["start", "topic"])
-        self.assertEqual((s["open_topics"], s["owe"], s["owed"], s["tasks_state"]),
-                         (1, 0, 0, "ok"))
 
     def test_tasks_count_for_the_series_people(self):
         self.config(OWED)
@@ -240,30 +169,27 @@ class Meetings(Reads):
         self.assertTrue(s["overdue"])
         self.assertEqual((item["type"], item["id"]), ("meeting", f"resources/{SID}.md@{s['next']}"))
 
-    def test_prep(self):
+    def test_prep_promises_say_whether_dstask_was_read(self):
+        """The promises of a prep come from dstask: read (what you owe and are owed),
+        unavailable (said, with nothing listed), or off without a store (never "ok")."""
         self.config(OWED)
         self.tasks([task("u1", ["owed", "pat-doe"], summary="send notes"),
                     task("u2", ["waiting", "pat-doe"], summary="their draft")])
-        doc = self.j("meet", "pat-doe", "--prep")
-        self.assertEqual(doc["series"]["stem"], SID)
-        self.assertEqual([(t["text"], t["origin"], t["carried"]) for t in doc["topics"]],
-                         [("agree the review date", "2026-12-02", False)])
-        self.assertRegex(doc["topics"][0]["id"], r"^2026-12-02#")
-        self.assertEqual(doc["promises"]["state"], "ok")
-        self.assertEqual([t["summary"] for t in doc["promises"]["owe"]], ["send notes"])
-        self.assertEqual([t["summary"] for t in doc["promises"]["owed"]], ["their draft"])
-        self.assertEqual(doc["last_decisions"], {"date": "2026-12-02",
-                                                 "path": f"resources/{SID}/2026-12-02-{SID}.md",
-                                                 "lines": []})
-        self.assertEqual(doc["notes"], [])
-        self.assertEqual(doc["actions"], doc["series"]["actions"])
-
-    def test_prep_agrees_with_the_text(self):
-        text = self.text("meet", "pat-doe", "--prep")
-        doc = self.j("meet", "pat-doe", "--prep")
-        for t in doc["topics"]:
-            self.assertIn(f"↩ {t['id']} — {t['text']}", text)
-        self.assertIn(f"last {doc['series']['last']} · next {doc['series']['next']}", text)
+        with self.subTest("read"):
+            promises = self.j("meet", "pat-doe", "--prep")["promises"]
+            self.assertEqual(promises["state"], "ok")
+            self.assertEqual([t["summary"] for t in promises["owe"]], ["send notes"])
+            self.assertEqual([t["summary"] for t in promises["owed"]], ["their draft"])
+        with self.subTest("no store"):
+            none = self.sb.root / "none"
+            doc = self.j("meet", "pat-doe", "--prep", extra={"BRAIN_DIR": str(none)})
+            self.assertEqual((doc["store"]["state"], doc["promises"]["state"]), ("off", "off"))
+        with self.subTest("dstask unavailable"):
+            self.use_dstask("exit1")
+            promises = self.j("meet", "pat-doe", "--prep")["promises"]
+            self.assertEqual(promises["state"], "unavailable")
+            self.assertEqual((promises["owe"], promises["owed"]), ([], []))
+            self.assertIn("simulated failure", promises["detail"])
 
     def test_prep_notes_a_meeting_without_topics(self):
         self.put(f"resources/{SID}/2026-12-02-{SID}.md",
@@ -272,20 +198,6 @@ class Meetings(Reads):
         doc = self.j("meet", SID, "--prep")
         self.assertEqual(doc["notes"], [f"no ## Topics section on resources/{SID}/2026-12-02-{SID}.md"])
         self.assertEqual(doc["topics"], [])
-
-    def test_prep_does_not_claim_dstask_was_read_when_it_was_not(self):
-        self.assertEqual(self.j("meet", "pat-doe", "--prep")["promises"]["state"], "ok")
-        none = self.sb.root / "none"
-        doc = self.j("meet", "pat-doe", "--prep", extra={"BRAIN_DIR": str(none)})
-        self.assertEqual((doc["store"]["state"], doc["promises"]["state"]), ("off", "off"))
-
-    def test_prep_with_dstask_unavailable_says_so(self):
-        self.config(OWED)
-        self.use_dstask("exit1")
-        doc = self.j("meet", "pat-doe", "--prep")
-        self.assertEqual(doc["promises"]["state"], "unavailable")
-        self.assertEqual((doc["promises"]["owe"], doc["promises"]["owed"]), ([], []))
-        self.assertIn("simulated failure", doc["promises"]["detail"])
 
     def test_meetings_list_newest_first_as_the_text(self):
         self.meeting(SID, "2026-12-16", status="planned")
@@ -297,34 +209,12 @@ class Meetings(Reads):
         lines = self.text("meet", "pat-doe", "--list").splitlines()
         self.assertEqual([ln.split()[0] for ln in lines], [m["date"] for m in doc["meetings"]])
 
-    def test_a_json_flag_needs_a_read_mode(self):
-        self.assertIn("--json goes with", self.j("meet", "pat-doe", code=1))
-
-    def test_series_needs_no_ref_and_the_other_modes_do(self):
-        code, _, err = self.inproc("meet", "--prep", "--json")
-        self.assertEqual(code, 1)
-        self.assertIn("name a series", err)
 
 
 class Reviews(Reads):
     def setUp(self):
         super().setUp()
         self.seed("full")
-
-    def test_reviews_for_oneself(self):
-        doc = self.j("perf", "--list")
-        me = doc["subjects"][0]
-        self.assertEqual((me["subject"], me["title"]), (None, "Me"))
-        self.assertEqual(me["evidence"]["page"]["stem"], "evidence-self")
-        self.assertEqual((me["evidence"]["count"], me["evidence"]["latest"]),
-                         (2, {"date": "2026-11-20", "text": "shipped the kickoff notes"}))
-        self.assertEqual([(r["stem"], r["due"], r["days_until"], r["status"])
-                          for r in me["reviews"]], [("review-example", "2027-01-08", 30, "planned")])
-        nxt = me["next"]
-        self.assertEqual((nxt["stem"], nxt["window"]["to"], nxt["in_window"]),
-                         ("review-example", "2027-01-08", 0))
-        self.assertEqual(me["cycle"], None)
-        self.assertEqual([a["handoff"]["key"] for a in me["actions"]], ["draft_review"])
 
     def test_in_window_agrees_with_perf_json(self):
         self.put("resources/evidence-self.md", self.read("resources/evidence-self.md").replace(
@@ -333,7 +223,6 @@ class Reviews(Reads):
         self.assertEqual(me["next"]["in_window"], 1)
         perf = self.j("perf", "review-example")
         self.assertEqual(me["next"]["in_window"], len(perf["evidence"]))
-        self.assertEqual(perf["schema"], "brain.perf/1")
 
     def test_people_join_when_they_have_a_cycle_review_or_evidence(self):
         self.put("resources/pat-doe.md", fm("Pat Doe", "resource", "active", tags=["person"],
@@ -345,55 +234,30 @@ class Reviews(Reads):
         self.assertEqual((pat["evidence"], pat["reviews"], pat["next"]), (None, [], None))
         self.assertEqual(pat["cycle"], {"next_date": "2026-12-20", "missing": True})
 
-    def test_the_evidence_read(self):
-        doc = self.j("evidence", "--list")
-        self.assertEqual((doc["subject"], doc["page"]["stem"]), (None, "evidence-self"))
-        self.assertEqual([x["date"] for x in doc["lines"]], ["2026-11-20", "2026-11-10"])
-        self.assertEqual(doc["lines"][0], {"date": "2026-11-20", "text": "shipped the kickoff notes",
-                                           "page": None, "from": None})
-
-    def test_evidence_lines_resolve_their_links(self):
+    def test_evidence_lines_resolve_their_links_and_the_read_is_not_a_write(self):
         text = self.read("resources/evidence-self.md").replace(
             "- 2026-11-10 — reviewed the plan",
             "- 2026-11-10 — reviewed the plan — [[project-x]] (from [[sam-roe]])")
         self.put("resources/evidence-self.md", text)
         line = self.j("evidence", "--list")["lines"][1]
         self.assertEqual((line["page"]["stem"], line["from"]["stem"]), ("project-x", "sam-roe"))
+        self.assertEqual(self.read("resources/evidence-self.md"), text, "evidence --list wrote")
 
     def test_evidence_for_a_person_without_a_page(self):
         doc = self.j("evidence", "pat-doe", "--list")
         self.assertEqual((doc["subject"]["stem"], doc["page"], doc["lines"]), ("pat-doe", None, []))
 
-    def test_evidence_list_is_not_a_write(self):
-        before = self.read("resources/evidence-self.md")
-        self.j("evidence", "--list")
-        self.assertEqual(self.read("resources/evidence-self.md"), before)
-
-    def test_evidence_json_needs_list(self):
-        code, _, err = self.inproc("evidence", "--json")
-        self.assertEqual(code, 1)
-        self.assertIn("--list", err)
 
 
 class Inbox(Reads):
-    def test_entries_and_captures(self):
+    def test_captures_are_the_raw_files_nothing_digests(self):
         self.seed("full")
         self.put("raw/2026-12-05-notes.md", "some raw notes\n")
         self.put("raw/2026-12-01-done.md", "digested\n")
         self.put("resources/digest-done.md", fm("Digest", "resource", "active", tags=["digest"],
                                                 extra="source: raw/2026-12-01-done.md\n"))
         doc = self.j("inbox")
-        self.assertEqual(doc["path"], "raw/inbox")
-        e = doc["entries"]
-        self.assertEqual([x["stamp"] for x in e], ["2026-12-01 09:30", "2026-12-01 10:15"])
-        self.assertEqual(e[0]["text"], "look into the backup schedule")
-        self.assertEqual(e[0]["about"], [])
-        self.assertEqual([a["stem"] for a in e[1]["about"]], ["project-x"])
-        self.assertEqual(e[1]["text"], "ask when the first review is")
-        self.assertRegex(e[0]["id"], r"^e-[0-9a-f]{8}$")
-        self.assertEqual(e[0]["path"], f"raw/inbox/2026-12-01-0930-{e[0]['id']}.md")
-        self.assertEqual((e[0]["item"], e[0]["from"], e[0]["module"]), (None, None, None))
-        self.assertEqual((e[0]["committed"], e[0]["actions"]), (False, []))
+        self.assertEqual(len(doc["entries"]), 2)     # the seed's entries: inbox.json (golden)
         # the capture files are not "raw files nothing digests": only the others are
         self.assertEqual(doc["captures"], [{"path": "raw/2026-12-05-notes.md",
                                             "date": "2026-12-05", "digested": False}])
@@ -466,12 +330,59 @@ class Inbox(Reads):
         doc = self.j("inbox")
         self.assertEqual((doc["entries"], doc["captures"]), ([], []))
 
-    def test_the_text_form(self):
+
+
+
+class Forms(Reads):
+    """What the reads share: their argv refusals, and a text form that says what
+    the document says."""
+
+    def setUp(self):
+        super().setUp()
         self.seed("full")
+
+    def test_each_argv_refusal(self):
+        for argv, needle in ((["pages", "--under", "nope", "--json"], "no page matching"),
+                             (["meet", "pat-doe", "--json"], "--json goes with"),
+                             (["meet", "--prep", "--json"], "name a series"),  # only --series needs none
+                             (["evidence", "--json"], "--list")):
+            with self.subTest(argv=argv):
+                code, out, err = self.inproc(*argv)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(needle, err)
+
+    @budget(0.5, "a capture, then four reads each as text and as JSON")
+    def test_the_text_form_says_what_the_document_says(self):
         self.ok("capture", "two\n   lines")
-        out = self.text("inbox")
-        self.assertIn("look into the backup schedule", out)
-        self.assertIn("two lines", out)      # the list shows a capture on one line
+
+        def pages(text, doc):
+            self.assertEqual([p["stem"] for p in doc["pages"]], ["pat-doe", "sam-roe"])
+            self.assertIn("pat-doe", text)
+            self.assertNotIn("project-x", text)
+
+        def links(text, doc):
+            # backlinks are sorted page refs, the sensitive flag carried
+            self.assertEqual([p["path"] for p in doc["from"]], [f"resources/{SID}.md"])
+            self.assertTrue(doc["from"][0]["sensitive"])
+            self.assertEqual(doc["to"]["stem"], "pat-doe")
+            self.assertEqual(text.strip(), SID)
+
+        def prep(text, doc):
+            self.assertTrue(doc["topics"])
+            for t in doc["topics"]:
+                self.assertIn(f"↩ {t['id']} — {t['text']}", text)
+            self.assertIn(f"last {doc['series']['last']} · next {doc['series']['next']}", text)
+
+        def inbox(text, doc):
+            self.assertIn("look into the backup schedule", text)
+            self.assertIn("two lines", text)      # the list shows a capture on one line
+
+        for argv, check in ((["pages", "--tag", "person"], pages),
+                            (["links", "--to", "pat-doe"], links),
+                            (["meet", "pat-doe", "--prep"], prep),
+                            (["inbox"], inbox)):
+            with self.subTest(argv=argv):
+                check(self.text(*argv), self.j(*argv))
 
 
 if __name__ == "__main__":

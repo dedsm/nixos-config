@@ -1,13 +1,15 @@
 """Fast tier: the encryption package's rules that need no git — the real-store
 guard, the added-lines reader failing closed, the `brain encrypt` modes, G6's
-message test, the fixed `.gitattributes`, and the removed message forms."""
+message test, the fixed files (G4 and P1's released forms), P1's per-line
+decisions, and the staged name lists."""
 
 from __future__ import annotations
 
+import ast
 import unittest
 from unittest import mock
 
-from fixture import BRAIN_PY, TEMPLATES, SandboxCase, load_brain
+from fixture import BRAIN_PY, TEMPLATES, SandboxCase, budget, calls_by_function, load_brain
 
 
 class RealStoreGuard(SandboxCase):
@@ -18,89 +20,101 @@ class RealStoreGuard(SandboxCase):
     def brain(self, *args, **extra):
         return self.sb.brain(*args, unset=("BRAIN_DIR",), extra=extra)
 
-    def test_a_writer_is_refused_under_brain_test(self):
-        r = self.brain("new", "project", "x", BRAIN_TEST="1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(f"refusing `new` on the default store {self.sb.home / 'brain'}", r.stderr)
-        self.assertIn("neither --store nor BRAIN_DIR is set and BRAIN_TEST is set", r.stderr)
-        self.assertIn("BRAIN_ALLOW_REAL_STORE=1", r.stderr)
-        self.assertFalse((self.sb.home / "brain").exists())
-
-    def test_a_checkout_cli_is_refused_without_brain_test(self):
+    def test_writers_on_the_default_store_are_refused(self):
+        with self.subTest("a writer under BRAIN_TEST"):
+            r = self.brain("new", "project", "x", BRAIN_TEST="1")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(f"refusing `new` on the default store {self.sb.home / 'brain'}",
+                          r.stderr)
+            self.assertIn("neither --store nor BRAIN_DIR is set and BRAIN_TEST is set", r.stderr)
+            self.assertIn("BRAIN_ALLOW_REAL_STORE=1", r.stderr)
+            self.assertFalse((self.sb.home / "brain").exists())
         for args in (("log", "an entry"), ("commit",), ("day",), ("health",), ("sync",),
                      ("version", "--stamp"), ("hooks", "--install"), ("encrypt", "--unlock")):
-            with self.subTest(args=args):
+            with self.subTest("a checkout CLI without BRAIN_TEST", args=args):
                 r = self.brain(*args)
                 self.assertEqual(r.returncode, 1, r.stderr)
                 self.assertIn("this CLI is not the installed one", r.stderr)
 
-    def test_read_only_commands_are_not_refused(self):
-        for args in (("version",), ("today",), ("encrypt", "--status"), ("hooks", "--check")):
-            with self.subTest(args=args):
-                r = self.brain(*args, BRAIN_TEST="1")
+    def test_what_is_not_refused(self):
+        cases = [(f"read-only: {' '.join(a)}", a, {}) for a in
+                 (("version",), ("today",), ("encrypt", "--status"), ("hooks", "--check"))]
+        cases += [("BRAIN_ALLOW_REAL_STORE lifts it", ("new", "project", "x"),
+                   {"BRAIN_ALLOW_REAL_STORE": "1"}),
+                  ("an explicit directory is not the default store",
+                   ("init", str(self.sb.root / "elsewhere"), "--no-gpg"), {})]
+        for why, args, extra in cases:
+            with self.subTest(why):
+                r = self.brain(*args, BRAIN_TEST="1", **extra)
                 self.assertNotIn("refusing", r.stderr)
-
-    def test_the_variable_lifts_it(self):
-        r = self.brain("new", "project", "x", BRAIN_TEST="1", BRAIN_ALLOW_REAL_STORE="1")
-        self.assertNotIn("refusing `new`", r.stderr)
-
-    def test_an_explicit_directory_is_not_the_default_store(self):
-        r = self.brain("init", str(self.sb.root / "elsewhere"), "--no-gpg", BRAIN_TEST="1")
-        self.assertNotIn("refusing", r.stderr)
 
 
 class AddedLines(SandboxCase):
-    def setUp(self):
-        super().setUp()
-        self.b = load_brain()
-        self.b._has_head = lambda: True
+    """G7's added-lines reader fails closed: an unreadable diff is never "no
+    lines"."""
+
+    def test_the_staged_diff_of_a_head_page(self):
+        b = load_brain()
+        b._has_head = lambda: True
         # HEAD has the page: its added lines come from the diff
-        self.b._head_entries = lambda paths: {p: "0" * 40 for p in paths}
+        b._head_entries = lambda paths: {p: "0" * 40 for p in paths}
+        cases = (
+            ("a binary line is an error", b.RunResult(
+                "ok", "diff --git a/p b/p\nBinary files a/p and b/p differ\n", ""),
+             ("as binary (the git-crypt textconv did not run)",)),
+            ("a failing diff is an error naming git", b.RunResult(
+                "unavailable", "", "fatal: simulated", 128, "fatal: simulated\n"),
+             ("cannot read the staged diff of projects/p1.md", "simulated")),
+            ("hunks are read", b.RunResult(
+                "ok", "@@ -3,0 +4,2 @@\n+a\n+b\n@@ -9 +11 @@\n-x\n+y\n", ""), {4, 5, 11}),
+        )
+        for why, result, want in cases:
+            with self.subTest(why):
+                b._ADDED_CACHE.clear()
+                with mock.patch.object(b, "_run", return_value=result):
+                    if isinstance(want, set):
+                        self.assertEqual(b._staged_added_lines("projects/p1.md"), want)
+                        continue
+                    with self.assertRaises(b.StagedTreeError) as cm:
+                        b._staged_added_lines("projects/p1.md")
+                for text in want:
+                    self.assertIn(text, str(cm.exception))
+        with self.subTest("text pages only"), self.assertRaises(ValueError):
+            b._staged_added_lines("raw/x.pdf")
 
-    def run_with(self, result):
-        with mock.patch.object(self.b, "_run", return_value=result):
-            return self.b._staged_added_lines("projects/p1.md")
-
-    def test_a_binary_line_is_an_error_not_no_lines(self):
-        ok = self.b.RunResult("ok", "diff --git a/p b/p\nBinary files a/p and b/p differ\n", "")
-        with self.assertRaises(self.b.StagedTreeError) as cm:
-            self.run_with(ok)
-        self.assertIn("as binary (the git-crypt textconv did not run)", str(cm.exception))
-
-    def test_a_failing_diff_is_an_error_naming_git(self):
-        bad = self.b.RunResult("unavailable", "", "fatal: simulated", 128, "fatal: simulated\n")
-        with self.assertRaises(self.b.StagedTreeError) as cm:
-            self.run_with(bad)
-        self.assertIn("cannot read the staged diff of projects/p1.md", str(cm.exception))
-        self.assertIn("simulated", str(cm.exception))
-
-    def test_hunks_are_read(self):
-        ok = self.b.RunResult("ok", "@@ -3,0 +4,2 @@\n+a\n+b\n@@ -9 +11 @@\n-x\n+y\n", "")
-        self.assertEqual(self.run_with(ok), {4, 5, 11})
-
-    def test_only_text_pages(self):
-        with self.assertRaises(ValueError):
-            self.b._staged_added_lines("raw/x.pdf")
+    def test_git_line_numbers(self):
+        """G7 indexes a page's text with git's line numbers, which count `\n`
+        only; a new page's added lines are all its git lines."""
+        b = load_brain()
+        with self.subTest("a line separator and a form feed do not shift the numbers"):
+            # git: line 1 holds U+2028, line 2 a form feed, line 3 is the marker
+            text = "one still one\ntwo\fstill two\n<<<<<<< ours\n"
+            self.assertTrue(b._marker_findings("projects/p.md", text, {3}))
+            self.assertFalse(b._marker_findings("projects/p.md", text, {1, 2}))
+        with self.subTest("a new page's added lines are its git lines"):
+            b._has_head = lambda: False
+            text = "a b\nc\x1cd\n<<<<<<< ours\n"
+            b._staged_texts = lambda paths: {p: text for p in paths}
+            b._ADDED_CACHE.clear()
+            added = b._staged_added_lines("projects/p.md")
+            self.assertTrue(b._marker_findings("projects/p.md", text, added))
+            self.assertEqual(max(added), len(text.split("\n")))
 
 
 class EncryptModes(SandboxCase):
-    def test_exactly_one_mode(self):
-        for args in ((), ("--status", "--lock"), ("--unlock", "--repoint")):
-            with self.subTest(args=args):
-                r = self.sb.brain("encrypt", *args)
+    def test_argument_refusals(self):
+        for args in (("encrypt",), ("encrypt", "--status", "--lock"),
+                     ("encrypt", "--unlock", "--repoint"),
+                     ("init", str(self.sb.root / "x"), "--no-gpg", "--gpg-key", "k")):
+            with self.subTest("exactly one mode or key source", args=args):
+                r = self.sb.brain(*args)
                 self.assertEqual(r.returncode, 2, r.stderr)
-
-    def test_modifiers_belong_to_their_mode(self):
         for args, msg in ((("--lock", "--deep"), "--deep and --json go with --status"),
                           (("--status", "--key-file", "k"), "--key-file goes with --unlock")):
-            with self.subTest(args=args):
+            with self.subTest("a modifier belongs to its mode", args=args):
                 r = self.sb.brain("encrypt", *args)
                 self.assertEqual(r.returncode, 1)
                 self.assertIn(msg, r.stderr)
-
-    def test_init_takes_one_key_source(self):
-        r = self.sb.brain("init", str(self.sb.root / "x"), "--no-gpg", "--gpg-key", "k")
-        self.assertEqual(r.returncode, 2)
 
 
 class PinentryCanAsk(unittest.TestCase):
@@ -158,36 +172,33 @@ DIRECT_READS = {
 }
 
 
+def _call_name(node: ast.Call) -> str:
+    f = node.func
+    return f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+
+
 class StoreReads(unittest.TestCase):
     """Every page read goes through `_read_store`, so a ciphertext working file
-    is an error and never parsed as text; no checkout of the index to disk."""
+    is an error and never parsed as text; no checkout of the index to disk.
+    Reads brain.py's AST once per process (`fixture.calls_by_function`)."""
 
+    @budget(0.6, "parses brain.py's AST, once per process (shared with the other static scans)")
     def test_direct_reads_only_where_allowed(self):
-        import ast  # noqa: PLC0415
-        found = {}
+        found = {func for func, _ in calls_by_function(
+            BRAIN_PY, lambda n: _call_name(n) in ("read_text", "read_bytes", "open"))}
+        with self.subTest("no direct read outside the allow-list"):
+            self.assertEqual(sorted(found - set(DIRECT_READS)), [])
+        with self.subTest("no stale allow-list entry"):
+            self.assertEqual(sorted(set(DIRECT_READS) - found), [], "stale allow-list entry")
+        with self.subTest("no checkout of the index and no check-attr"):
+            src = BRAIN_PY.read_text(encoding="utf-8")
+            self.assertNotIn('"checkout-index"', src)
+            self.assertNotIn('"check-attr"', src)
 
-        class V(ast.NodeVisitor):
-            stack = ["<module>"]
 
-            def visit_FunctionDef(self, n):
-                self.stack.append(n.name)
-                self.generic_visit(n)
-                self.stack.pop()
-
-            def visit_Call(self, n):
-                f = n.func
-                name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
-                if name in ("read_text", "read_bytes", "open"):
-                    found.setdefault(self.stack[-1], []).append(n.lineno)
-                self.generic_visit(n)
-        V().visit(ast.parse(BRAIN_PY.read_text(encoding="utf-8")))
-        self.assertEqual(sorted(set(found) - set(DIRECT_READS)), [])
-        self.assertEqual(sorted(set(DIRECT_READS) - set(found)), [], "stale allow-list entry")
-
-    def test_no_checkout_of_the_index_and_no_check_attr(self):
-        src = BRAIN_PY.read_text(encoding="utf-8")
-        self.assertNotIn('"checkout-index"', src)
-        self.assertNotIn('"check-attr"', src)
+HEADER = b"\0GITCRYPT\0"
+KEY_FILE = ".git-crypt/keys/default/0/" + "A" * 40 + ".gpg"
+OLDER_GITATTRIBUTES = b"* filter=git-crypt diff=git-crypt\n"
 
 
 class Constants(unittest.TestCase):
@@ -195,31 +206,29 @@ class Constants(unittest.TestCase):
     def setUpClass(cls):
         cls.b = load_brain()
 
-    def test_the_fixed_gitattributes(self):
-        lines = self.b.GITATTRIBUTES.splitlines()
-        self.assertEqual(len(lines), 5)
-        self.assertEqual(lines[1], "* filter=git-crypt diff=git-crypt")
-        self.assertEqual(self.b._git_blob_id(self.b.GITATTRIBUTES.encode()),
-                         "2ddd4e18f38d018acefb33f3f5ebb00cdffbbb9b")
-        self.assertIn(self.b._git_blob_id(self.b.GITATTRIBUTES.encode()),
-                      self.b.RELEASED_FIXED[".gitattributes"])
+    def test_todays_fixed_files_are_released_forms(self):
+        """A change to a fixed file must add its blob id to RELEASED_FIXED
+        (append-only), or P1 refuses every store's history."""
+        with self.subTest("the fixed .gitattributes"):
+            lines = self.b.GITATTRIBUTES.splitlines()
+            self.assertEqual(len(lines), 5)
+            self.assertEqual(lines[1], "* filter=git-crypt diff=git-crypt")
+            self.assertEqual(self.b._git_blob_id(self.b.GITATTRIBUTES.encode()),
+                             "2ddd4e18f38d018acefb33f3f5ebb00cdffbbb9b")
+            self.assertIn(self.b._git_blob_id(self.b.GITATTRIBUTES.encode()),
+                          self.b.RELEASED_FIXED[".gitattributes"])
+        with self.subTest("the template .gitignore"):
+            data = (TEMPLATES / ".gitignore").read_bytes()
+            self.assertIn(self.b._git_blob_id(data), self.b.RELEASED_FIXED[".gitignore"])
 
-    def test_the_template_gitignore_is_a_released_fixed_file(self):
-        """A change to templates/.gitignore must add its blob id to
-        RELEASED_FIXED (append-only), or P1 refuses every store's history."""
-        data = (TEMPLATES / ".gitignore").read_bytes()
-        self.assertIn(self.b._git_blob_id(data), self.b.RELEASED_FIXED[".gitignore"])
-
-    def test_g6_takes_generated_forms_only(self):
-        ok = ("projects: 1 file", "log", "brain sync: stamp v20", "store: 3 files\n\n")
-        bad = ("notes on project x", "projects: 1 file\n\n# Conflicts:\n#\tlog.md",
-               "brain sync: reindex after rebase", "")
-        for text in ok:
-            with self.subTest(ok=text):
-                self.assertTrue(self.b._g6_ok(text))
-        for text in bad:
-            with self.subTest(bad=text):
-                self.assertFalse(self.b._g6_ok(text))
+    def test_g6_judges_the_message_as_git_stores_it(self):
+        """Trailing blank lines are dropped, comment lines are kept (git may
+        store them); the forms themselves are test_fast_commit_msg's."""
+        for text, want in (("store: 3 files\n\n", True), ("projects: 1 file", True),
+                           ("projects: 1 file\n\n# Conflicts:\n#\tlog.md", False),
+                           ("brain sync: reindex after rebase", False)):
+            with self.subTest(text=text):
+                self.assertIs(self.b._g6_ok(text), want)
 
     def test_plaintext_paths(self):
         for p, want in ((".gitattributes", True), (".gitignore", True),
@@ -230,129 +239,81 @@ class Constants(unittest.TestCase):
                 self.assertEqual(self.b._is_plaintext_path(p), want)
 
 
-HEADER = b"\0GITCRYPT\0"
-KEY_FILE = ".git-crypt/keys/default/0/" + "A" * 40 + ".gpg"
-
-
-class MarkerLines(unittest.TestCase):
-    """G7 indexes a page's text with git's line numbers, which count `\n` only."""
-
-    def test_a_line_separator_and_a_form_feed_do_not_shift_the_numbers(self):
-        b = load_brain()
-        # git: line 1 holds U+2028, line 2 a form feed, line 3 is the marker
-        text = "one\u2028still one\ntwo\fstill two\n<<<<<<< ours\n"
-        self.assertTrue(b._marker_findings("projects/p.md", text, {3}))
-        self.assertFalse(b._marker_findings("projects/p.md", text, {1, 2}))
-
-    def test_a_new_pages_added_lines_are_its_git_lines(self):
-        b = load_brain()
-        b._has_head = lambda: False
-        text = "a b\nc\x1cd\n<<<<<<< ours\n"
-        b._staged_texts = lambda paths: {p: text for p in paths}
-        b._ADDED_CACHE.clear()
-        added = b._staged_added_lines("projects/p.md")
-        self.assertTrue(b._marker_findings("projects/p.md", text, added))
-        self.assertEqual(max(added), len(text.split("\n")))
-
-
 class StagedNames(unittest.TestCase):
     """The staged name lists are read NUL-separated (`-z`): git C-quotes a
     name with a non-ASCII byte in a line listing (`"projects/\\303\\251.md"`),
     which no longer ends in `.md`, so G7 skipped the page and `brain commit`
     put it in no bucket."""
 
-    def staged(self, out: str):
-        b = load_brain()
-        calls = []
+    def test_names_stay_whole(self):
+        cases = (
+            ("a non-ASCII name stays whole", "M\0projects/é.md\0A\0raw/a b.md\0",
+             lambda b: b._staged_changes(), {"projects/é.md": "M", "raw/a b.md": "A"}),
+            ("a rename keeps both names", "R100\0projects/old.md\0projects/é.md\0M\0log.md\0",
+             lambda b: b._staged_renames(), {"projects/old.md": "projects/é.md"}),
+            ("the raw/ modifications", "raw/réunion.md\0raw/inbox/a.md\0",
+             lambda b: b._staged_raw_modifications(), ["raw/réunion.md", "raw/inbox/a.md"]),
+            ("the staged pages", "raw/réunion.md\0raw/inbox/a.md\0",
+             lambda b: [p.name for p in b._staged_pages()], ["réunion.md", "a.md"]),
+        )
+        for why, out, call, want in cases:
+            with self.subTest(why):
+                b = load_brain()
+                calls = []
 
-        def git(*args, **kw):
-            calls.append(args)
-            return b.RunResult("ok", out, "", 0)
-        b._git_store = git
-        return b, calls
-
-    def test_a_non_ascii_name_stays_whole(self):
-        b, calls = self.staged("M\0projects/\u00e9.md\0A\0raw/a b.md\0")
-        self.assertEqual(b._staged_changes(), {"projects/\u00e9.md": "M", "raw/a b.md": "A"})
-        self.assertIn("-z", calls[0])
-
-    def test_a_rename_keeps_both_names(self):
-        b, calls = self.staged("R100\0projects/old.md\0projects/\u00e9.md\0M\0log.md\0")
-        self.assertEqual(b._staged_renames(), {"projects/old.md": "projects/\u00e9.md"})
-        self.assertIn("-z", calls[0])
-
-    def test_the_name_only_readers(self):
-        b, calls = self.staged("raw/r\u00e9union.md\0raw/inbox/a.md\0")
-        self.assertEqual(b._staged_raw_modifications(), ["raw/r\u00e9union.md", "raw/inbox/a.md"])
-        self.assertEqual([p.name for p in b._staged_pages()], ["r\u00e9union.md", "a.md"])
-        self.assertTrue(all("-z" in c for c in calls), calls)
+                def git(*args, _b=b, _out=out, **kw):
+                    calls.append(args)
+                    return _b.RunResult("ok", _out, "", 0)
+                b._git_store = git
+                self.assertEqual(call(b), want)
+                self.assertTrue(calls and all("-z" in c for c in calls), calls)
 
 
 class FixedFiles(SandboxCase):
     """G4 over an index: the fixed files' current bytes, and `.git-crypt/`
     holding git-crypt's attributes and OpenPGP key files only."""
 
-    def setUp(self):
-        super().setUp()
-        self.b = load_brain()
+    def test_g4(self):
+        b = load_brain()
         env = mock.patch.dict("os.environ", {"BRAIN_TEMPLATE_DIR": str(TEMPLATES)})
         env.start()
         self.addCleanup(env.stop)
-        self.files = {".gitattributes": self.b.GITATTRIBUTES.encode(),
-                      ".gitignore": (TEMPLATES / ".gitignore").read_bytes(),
-                      ".git-crypt/.gitattributes": self.b.GITCRYPT_ATTRIBUTES,
-                      KEY_FILE: b"\x85\x01\x0copenpgp"}
-
-    def problems(self, files, modes=None):
-        entries = {p: ((modes or {}).get(p, "100644"), f"{i:040x}")
-                   for i, p in enumerate(files)}
-        raw = {entries[p][1]: data for p, data in files.items()}
-        return self.b._fixed_problems(entries, raw)
-
-    def test_the_fixed_files_and_a_real_key_file_pass(self):
-        self.assertEqual(self.problems(self.files), [])
-
-    def test_a_changed_line_in_gitattributes(self):
-        files = {**self.files, ".gitattributes": self.files[".gitattributes"] + b"*.md -diff\n"}
-        self.assertEqual(self.problems(files), [f".gitattributes: {self.b.G4_FIXED}"])
-
-    def test_an_extra_line_in_gitignore(self):
-        files = {**self.files, ".gitignore": self.files[".gitignore"] + b"notes/\n"}
-        self.assertEqual(self.problems(files), [f".gitignore: {self.b.G4_FIXED}"])
-
-    def test_a_missing_fixed_file(self):
-        files = {k: v for k, v in self.files.items() if k != ".gitignore"}
-        self.assertEqual(self.problems(files), [f".gitignore: {self.b.G4_FIXED}"])
-
-    def test_a_stray_file_under_git_crypt(self):
-        files = {**self.files, ".git-crypt/notes.txt": b"\x85hello"}
-        errs = self.problems(files)
-        self.assertEqual(len(errs), 1, errs)
-        self.assertIn(".git-crypt/notes.txt: .git-crypt/ holds only", errs[0])
-
-    def test_a_key_file_that_is_not_openpgp(self):
-        files = {**self.files, KEY_FILE: b"plaintext key"}
-        errs = self.problems(files)
-        self.assertEqual(len(errs), 1, errs)
-        self.assertIn(f"{KEY_FILE}: not an OpenPGP message", errs[0])
-
-    def test_a_key_file_that_is_a_symlink(self):
-        errs = self.problems(self.files, modes={KEY_FILE: "120000"})
-        self.assertIn(f"{KEY_FILE}: .git-crypt/ holds only", errs[0])
-
-    def test_git_crypts_attributes_changed(self):
-        files = {**self.files, ".git-crypt/.gitattributes": b"* !filter\n"}
-        self.assertEqual(self.problems(files),
-                         [f".git-crypt/.gitattributes: {self.b.G4_FIXED}"])
-
-    def test_an_older_released_form_is_refused(self):
-        """RELEASED_FIXED lets history keep an older form past P1; G4 stages
-        today's bytes only."""
-        older = b"* filter=git-crypt diff=git-crypt\n"
-        self.b.RELEASED_FIXED = {**self.b.RELEASED_FIXED, ".gitattributes": frozenset(
-            {*self.b.RELEASED_FIXED[".gitattributes"], self.b._git_blob_id(older)})}
-        files = {**self.files, ".gitattributes": older}
-        self.assertEqual(self.problems(files), [f".gitattributes: {self.b.G4_FIXED}"])
+        good = {".gitattributes": b.GITATTRIBUTES.encode(),
+                ".gitignore": (TEMPLATES / ".gitignore").read_bytes(),
+                ".git-crypt/.gitattributes": b.GITCRYPT_ATTRIBUTES,
+                KEY_FILE: b"\x85\x01\x0copenpgp"}
+        # RELEASED_FIXED lets history keep an older form past P1; G4 stages today's only
+        b.RELEASED_FIXED = {**b.RELEASED_FIXED, ".gitattributes": frozenset(
+            {*b.RELEASED_FIXED[".gitattributes"], b._git_blob_id(OLDER_GITATTRIBUTES)})}
+        fixed = b.G4_FIXED
+        cases = (
+            ("the fixed files and a real key file pass", {}, {}, []),
+            ("a changed line in .gitattributes",
+             {".gitattributes": good[".gitattributes"] + b"*.md -diff\n"}, {},
+             [f".gitattributes: {fixed}"]),
+            ("an extra line in .gitignore", {".gitignore": good[".gitignore"] + b"notes/\n"}, {},
+             [f".gitignore: {fixed}"]),
+            ("a missing fixed file", {".gitignore": None}, {}, [f".gitignore: {fixed}"]),
+            ("a stray file under .git-crypt", {".git-crypt/notes.txt": b"\x85hello"}, {},
+             [".git-crypt/notes.txt: .git-crypt/ holds only"]),
+            ("a key file that is not OpenPGP", {KEY_FILE: b"plaintext key"}, {},
+             [f"{KEY_FILE}: not an OpenPGP message"]),
+            ("a key file that is a symlink", {}, {KEY_FILE: "120000"},
+             [f"{KEY_FILE}: .git-crypt/ holds only"]),
+            ("git-crypt's attributes changed", {".git-crypt/.gitattributes": b"* !filter\n"}, {},
+             [f".git-crypt/.gitattributes: {fixed}"]),
+            ("an older released form is refused", {".gitattributes": OLDER_GITATTRIBUTES}, {},
+             [f".gitattributes: {fixed}"]),
+        )
+        for why, change, modes, want in cases:
+            with self.subTest(why):
+                files = {k: v for k, v in {**good, **change}.items() if v is not None}
+                entries = {p: (modes.get(p, "100644"), f"{i:040x}") for i, p in enumerate(files)}
+                raw = {entries[p][1]: data for p, data in files.items()}
+                errs = b._fixed_problems(entries, raw)
+                self.assertEqual(len(errs), len(want), errs)
+                for err, text in zip(errs, want):
+                    self.assertIn(text, err)
 
 
 class BlobFindings(unittest.TestCase):
@@ -373,13 +334,42 @@ class BlobFindings(unittest.TestCase):
         b._decrypt = decrypt
         b._introducing_commits = lambda rng: {oid: f"c{oid[1:]}" for oid in ids.values()}
         if released:
-            b.RELEASED_FIXED = {**b.RELEASED_FIXED, **released}
-        return b, ids, b._blob_findings(["tip", "--not", "--remotes=origin"])
+            b.RELEASED_FIXED = {**b.RELEASED_FIXED, **released(b, ids)}
+        return [ln.replace("c" + ids[k][1:], f"<{k[0]}>") for ln in
+                b._blob_findings(["tip", "--not", "--remotes=origin"]) for k in blobs
+                if "c" + ids[k][1:] in ln]
 
-    def test_one_bad_blob_at_a_path_names_only_its_commit(self):
-        good, bad = ("g", "projects/p.md"), ("b", "projects/p.md")
-        _, ids, out = self.findings({good: HEADER + b"good", bad: HEADER + b"bad"}, bad=[bad])
-        self.assertEqual(out, [f"c{ids[bad][1:]} projects/p.md: does not decrypt"])
+    def test_each_blob_is_judged_and_named_by_its_commit(self):
+        gattr = load_brain().GITATTRIBUTES.encode()
+        fixed = {("a", ".gitattributes"): gattr,
+                 ("i", ".gitignore"): (TEMPLATES / ".gitignore").read_bytes(),
+                 ("g", ".git-crypt/.gitattributes"): load_brain().GITCRYPT_ATTRIBUTES,
+                 ("k", KEY_FILE): b"\x85\x01key"}
+        cases = (
+            ("one bad blob at a path names only its commit",
+             {("g", "projects/p.md"): HEADER + b"good", ("b", "projects/p.md"): HEADER + b"bad"},
+             [("b", "projects/p.md")], None, ["<b> projects/p.md: does not decrypt"]),
+            ("plaintext is refused", {("p", "projects/leak.md"): b"---\ntitle: leak\n"}, (), None,
+             ["<p> projects/leak.md: not ciphertext"]),
+            ("a key file that is not OpenPGP is refused", {("k", KEY_FILE): b"plain key"}, (),
+             None, [f"<k> {KEY_FILE}: not ciphertext"]),
+            # the stub's blob ids are not the released ones: refused at each fixed path
+            ("fixed files whose ids are not released", fixed, (), None,
+             ["<a> .gitattributes: not a released form of this fixed file",
+              "<i> .gitignore: not a released form of this fixed file",
+              "<g> .git-crypt/.gitattributes: not a released form of this fixed file"]),
+            ("released fixed forms and key files pass", fixed, (),
+             lambda b, ids: {p: frozenset({ids[(n, p)]}) for (n, p) in fixed if p != KEY_FILE},
+             []),
+            ("a second released member passes and a non-member is refused",
+             {("o", ".gitattributes"): OLDER_GITATTRIBUTES, ("x", ".gitattributes"): b"* -filter\n"},
+             (), lambda b, ids: {".gitattributes": frozenset(
+                 {*b.RELEASED_FIXED[".gitattributes"], ids[("o", ".gitattributes")]})},
+             ["<x> .gitattributes: not a released form of this fixed file"]),
+        )
+        for why, blobs, bad, released, want in cases:
+            with self.subTest(why):
+                self.assertEqual(sorted(self.findings(blobs, bad, released)), sorted(want))
 
     def test_each_decrypt_problem_keeps_its_reason(self):
         """An empty file and one encrypted twice are named as such, not as
@@ -395,37 +385,37 @@ class BlobFindings(unittest.TestCase):
                          ["tip projects/f.md: does not decrypt",
                           "tip projects/t.md: encrypted twice", "tip resources/empty.md: empty"])
 
-    def test_plaintext_is_refused(self):
-        _, ids, out = self.findings({("p", "projects/leak.md"): b"---\ntitle: leak\n"})
-        self.assertEqual(out, [f"c{ids[('p', 'projects/leak.md')][1:]} projects/leak.md: "
-                               f"not ciphertext"])
 
-    def test_released_fixed_forms_and_key_files_pass(self):
-        b = load_brain()
-        blobs = {("a", ".gitattributes"): b.GITATTRIBUTES.encode(),
-                 ("i", ".gitignore"): (TEMPLATES / ".gitignore").read_bytes(),
-                 ("g", ".git-crypt/.gitattributes"): b.GITCRYPT_ATTRIBUTES,
-                 ("k", KEY_FILE): b"\x85\x01key"}
-        _, ids, out = self.findings(blobs)
-        # the stub's blob ids are not the released ones: refused at each fixed path
-        self.assertEqual(len(out), 3, out)
-        _, ids, out = self.findings(blobs, released={
-            p: frozenset({ids[(n, p)]}) for (n, p) in blobs if p != KEY_FILE})
-        self.assertEqual(out, [])
+class PrePushLines(unittest.TestCase):
+    """P1's decision per pre-push line before any history is read: a deletion
+    sends nothing, only branches are pushed, and a locked or plain checkout
+    pushes nothing (`_crypt_state` stubbed; the history checks are
+    test_slow_crypt_gate.PrePush)."""
 
-    def test_a_second_released_member_passes_and_a_non_member_is_refused(self):
-        older, other = ("o", ".gitattributes"), ("x", ".gitattributes")
-        blobs = {older: b"* filter=git-crypt diff=git-crypt\n", other: b"* -filter\n"}
-        b = load_brain()
-        ids = {k: f"{i + 1:040x}" for i, k in enumerate(blobs)}
-        _, _, out = self.findings(blobs, released={".gitattributes": frozenset(
-            {*b.RELEASED_FIXED[".gitattributes"], ids[older]})})
-        self.assertEqual(out, [f"c{ids[other][1:]} .gitattributes: not a released form of this "
-                               f"fixed file"])
+    def test_each_line(self):
+        zero, sha = "0" * 40, "1" * 40
+        cases = (
+            ("a branch deletion is allowed", "unlocked",
+             [f"(delete) {zero} refs/heads/side {sha}"], []),
+            ("a tag is refused", "unlocked", [f"refs/tags/t1 {sha} refs/tags/t1 {zero}"],
+             ["brain-gate: refs/tags/t1: only branches are pushed"]),
+            ("a malformed line is skipped", "unlocked", ["refs/heads/main"], []),
+            ("a locked checkout pushes nothing", "locked",
+             [f"refs/heads/main {sha} refs/heads/main {zero}"],
+             ["brain-gate: store is locked (git-crypt): nothing is pushed from a locked "
+              "checkout"]),
+            ("a plain store pushes nothing", "plain", [],
+             ["brain-gate: this store is not encrypted: nothing is pushed from it"]),
+        )
+        for why, state, lines, want in cases:
+            with self.subTest(why):
+                b = load_brain()
+                b._crypt_state = lambda hooks=True, _s=state: b.CryptState(_s, _s, None)
 
-    def test_a_key_file_that_is_not_openpgp_is_refused(self):
-        _, ids, out = self.findings({("k", KEY_FILE): b"plain key"})
-        self.assertEqual(out, [f"c{ids[('k', KEY_FILE)][1:]} {KEY_FILE}: not ciphertext"])
+                def no_git(*a, **kw):
+                    raise AssertionError("P1 read the history for a line it decides alone")
+                b._blob_findings = b._message_findings = no_git
+                self.assertEqual(b._pre_push("origin", lines), want)
 
 
 class Gitkeep(SandboxCase):

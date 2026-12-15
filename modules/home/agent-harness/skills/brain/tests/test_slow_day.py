@@ -8,22 +8,15 @@ change with BRAIN_UPDATE_GOLDEN=1."""
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import unittest
 
 import fake_dstask
-import schemacheck
-from fixture import HERE, SKILL, T0, TEMPLATES, SandboxCase, budget, require_tools, tclock
+from fixture import T0, SandboxCase, assert_golden, budget, require_tools, tclock
 from workload import DAY, fm, task
 
-GOLDEN = HERE / "golden"
 OWED = '[tasks]\nowed_tag = "owed"\nwaiting_tag = "waiting"\n[due]\nlead_days = 3\n' \
        '[limits.active]\nmax = 1\n[verify]\ngrace_days = 90\n'
-
-
-def schema(name):
-    return json.loads((SKILL / "schemas" / name).read_text(encoding="utf-8"))
 
 
 class WorkloadStore(SandboxCase):
@@ -87,51 +80,42 @@ class Remote(WorkloadStore):
         wrapper.chmod(0o755)
         self.env.update({"BRAIN_GIT": str(wrapper), "FAKE_GIT_LOG": str(self.log)})
 
-    def fetching_health(self):
-        """`health` without --no-fetch: never exit 2, and the exit code agrees with
-        the tokens (1 with any, 0 with none). Returns the token keys."""
-        r = self.b("health", "--json")
-        self.assertIn(r.returncode, (0, 1), r.stderr)
-        keys = [t["key"] for t in json.loads(r.stdout)["tokens"]]
-        self.assertEqual(r.returncode, 1 if keys else 0, keys)
-        return keys
+    def fetches(self, since=0):
+        lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+        return lines, [ln for ln in lines[since:] if " fetch" in f" {ln}"]
 
-    def logged(self):
-        return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
-
-    @budget(1.5, "four `brain day` runs and a fetching `brain health`, git through a logging wrapper")
+    @budget(3, "a fetching `brain health`, then four `brain day` runs and `brain health "
+               "--no-fetch`, git through a logging wrapper, over decrypting reads")
     def test_day_never_fetches_and_reports_the_last_fetch(self):
-        doc = json.loads(self.ok("day", "--json").stdout)
-        self.assertTrue(self.logged(), "git was not reached through BRAIN_GIT")
-        self.assertFalse([ln for ln in self.logged() if " fetch" in f" {ln}"])
-        remote = doc["sources"]["remote"]
-        self.assertEqual((remote["state"], remote["fetched_at"]), ("stale", None))
-        self.assertEqual(doc["sources"]["git"]["state"], "ok")
-        self.assertEqual(self.fetching_health(), [])            # health fetches; a clean store is silent
-        self.assertTrue([ln for ln in self.logged() if " fetch" in f" {ln}"])
-        doc = json.loads(self.ok("day", "--json").stdout)
-        remote = doc["sources"]["remote"]
-        self.assertEqual((remote["state"], remote["behind"], remote["ahead"]), ("ok", 0, 0))
-        self.assertRegex(remote["fetched_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
-        n = len(self.logged())
-        self.ok("day")
-        self.assertFalse([ln for ln in self.logged()[n:] if " fetch" in f" {ln}"])
-
-    @budget(1.5, "a fetching `brain health`, then `brain day` and `brain health` over decrypting reads")
-    def test_health_without_fetching_matches_day(self):
-        self.rich()
-        self.fetching_health()                                   # one fetch, so FETCH_HEAD exists
-        day = json.loads(self.ok("day", "--json").stdout)
-        r = self.b("health", "--no-fetch", "--json")
-        health = json.loads(r.stdout)
-        self.assertEqual(day["tokens"], health["tokens"])
-        self.assertEqual(day["sources"], health["sources"])
-        self.assertTrue(day["tokens"])
-
-    @budget(1.5, "a fetching `brain health`, then `brain day` over decrypting reads")
-    def test_the_text_header_names_the_last_fetch(self):
-        self.fetching_health()
-        self.assertRegex(self.ok("day").stdout.splitlines()[0], r"fetched \d\d:\d\d")
+        with self.subTest("before any fetch: the remote is stale, and day does not fetch"):
+            doc = json.loads(self.ok("day", "--json").stdout)
+            lines, fetched = self.fetches()
+            self.assertTrue(lines, "git was not reached through BRAIN_GIT")
+            self.assertEqual(fetched, [])
+            remote = doc["sources"]["remote"]
+            self.assertEqual((remote["state"], remote["fetched_at"]), ("stale", None))
+            self.assertEqual(doc["sources"]["git"]["state"], "ok")
+        with self.subTest("health fetches; a clean store is silent and exits 0"):
+            r = self.b("health", "--json")
+            self.assertEqual((r.returncode, json.loads(r.stdout)["tokens"]), (0, []), r.stderr)
+            self.assertTrue(self.fetches()[1])
+        with self.subTest("then day reports the fetch, without fetching"):
+            n = len(self.fetches()[0])
+            doc = json.loads(self.ok("day", "--json").stdout)
+            remote = doc["sources"]["remote"]
+            self.assertEqual((remote["state"], remote["behind"], remote["ahead"]), ("ok", 0, 0))
+            self.assertRegex(remote["fetched_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+            self.assertRegex(self.ok("day").stdout.splitlines()[0], r"fetched \d\d:\d\d")
+            self.assertEqual(self.fetches(n)[1], [])
+        with self.subTest("health without fetching matches day"):
+            self.rich()
+            day = json.loads(self.ok("day", "--json").stdout)
+            r = self.b("health", "--no-fetch", "--json")
+            self.assertEqual(r.returncode, 1, r.stderr)
+            health = json.loads(r.stdout)
+            self.assertTrue(day["tokens"])
+            self.assertEqual(day["tokens"], health["tokens"])
+            self.assertEqual(day["sources"], health["sources"])
 
 
 class RealDstask(SandboxCase):
@@ -162,111 +146,89 @@ class RealDstask(SandboxCase):
                          ["first", "second"])
 
 
-@budget(1.5, "goals made with the CLI, then the staged gate (`brain check --staged`) run two or three times over real git")
 class StagedGate(WorkloadStore):
-    def staged_check(self):
+    def staged_check(self, *paths):
+        if paths:
+            self.sb.git(self.store, "add", *paths)
         r = self.b("check", "--staged")
         return r.returncode, r.stderr
 
-    def test_an_added_nesting_pair_is_refused_and_the_remedy_fixes_it(self):
-        self.ok("new", "goal", "g1", "--status", "active", "--horizon", "quarter")
-        self.ok("new", "goal", "g2", "--status", "active")
-        text = (self.store / "goals" / "g2.md").read_text(encoding="utf-8")
-        (self.store / "goals" / "g2.md").write_text(
-            text.replace("owner: me", 'owner: me\nparent: "[[g1]]"'), encoding="utf-8")
-        self.sb.git(self.store, "add", "goals")
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertIn("horizon nesting", err)
-        self.ok("set", "g1", "horizon", "year")
-        self.sb.git(self.store, "add", "goals")
-        self.assertEqual(self.staged_check()[0], 0)
+    def parent(self, child, parent):
+        p = self.store / "goals" / f"{child}.md"
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "owner: me", f'owner: me\nparent: "[[{parent}]]"'), encoding="utf-8")
 
-    def test_a_committed_v19_pair_stays_an_error_in_check_and_in_the_gate(self):
+    @budget(6, "two hookless commits, four goals made with the CLI and their repairs, then "
+               "seven runs of the staged gate (`brain check --staged`), over real git")
+    def test_the_horizon_and_milestone_rules_on_the_staged_tree(self):
+        """One store through every staged-gate case of the horizon and milestone
+        rules; each step's message names it, and each starts from the store the
+        step before left (the commits are hookless: the gate under test is the
+        `check --staged` run here)."""
+        commit = ("commit", "-qn", "-m")
+        # a v19 pair: two goals of the default horizon, one under the other, committed
         self.ok("new", "goal", "g1", "--status", "active")
         self.ok("new", "goal", "g2", "--status", "active")
-        p = self.store / "goals" / "g2.md"
-        p.write_text(p.read_text(encoding="utf-8").replace("owner: me", 'owner: me\nparent: "[[g1]]"'),
-                     encoding="utf-8")
+        self.parent("g2", "g1")
         self.sb.git(self.store, "add", "goals")
-        self.sb.git(self.store, "commit", "-qn", "-m", "goals: 2 files", extra=tclock(T0))
+        self.sb.git(self.store, *commit, "goals: 2 files", extra=tclock(T0))
         r = self.b("check")
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 1, "a committed v19 pair: an error in check")
         self.assertIn("brain set g1 horizon half", r.stderr)
         self.assertIn("re-parent the child", r.stderr)
         self.put("projects/p1.md", fm("P1"))
-        self.sb.git(self.store, "add", "projects/p1.md")
-        code, err = self.staged_check()
-        self.assertEqual((code, "horizon nesting" in err), (1, True))
+        code, err = self.staged_check("projects/p1.md")
+        self.assertEqual((code, "horizon nesting" in err), (1, True),
+                         "a committed v19 pair: an error in the gate too, whatever is staged")
         self.ok("set", "g1", "horizon", "half")
-        self.sb.git(self.store, "add", "goals")
-        self.assertEqual(self.staged_check()[0], 0)
-
-    def test_a_near_miss_milestone_is_an_error_when_added_and_a_warning_when_not(self):
-        self.put("projects/p1.md", fm("P1") + "\n## Milestones\n\n- [ ] 2026-12-3 — early\n")
-        self.sb.git(self.store, "add", "projects/p1.md")
-        code, err = self.staged_check()
-        self.assertEqual(code, 1)
-        self.assertIn("error: projects/p1.md:", err)
+        self.assertEqual(self.staged_check("goals")[0], 0, "the remedy repairs the v19 pair")
+        # an added pair is refused, and the remedy fixes it
+        self.ok("new", "goal", "g3", "--status", "active", "--horizon", "quarter")
+        self.ok("new", "goal", "g4", "--status", "active")
+        self.parent("g4", "g3")
+        code, err = self.staged_check("goals")
+        self.assertEqual(code, 1, "an added nesting pair is refused")
+        self.assertIn("horizon nesting", err)
+        self.ok("set", "g3", "horizon", "year")
+        # with a well-formed dated milestone staged beside it
+        self.put("projects/p2.md", fm("P2") + "\n## Milestones\n\n- [ ] 2026-12-30 — fine\n")
+        code, err = self.staged_check("goals", "projects/p2.md")
+        self.assertEqual(code, 0, f"the repaired pair and a dated milestone pass: {err}")
+        # a near-miss milestone: an error when added, a warning when not
+        self.put("projects/p3.md", fm("P3") + "\n## Milestones\n\n- [ ] 2026-12-3 — early\n")
+        code, err = self.staged_check("projects/p3.md")
+        self.assertEqual(code, 1, "an added near-miss milestone is an error")
+        self.assertIn("error: projects/p3.md:", err)
         self.assertIn("- [ ] YYYY-MM-DD — <text>", err)
-        self.sb.git(self.store, "commit", "-qn", "-m", "projects: 1 file", extra=tclock(T0))
-        p = self.store / "projects" / "p1.md"
+        self.sb.git(self.store, *commit, "projects: 3 files", extra=tclock(T0))
+        p = self.store / "projects" / "p3.md"
         p.write_text(p.read_text(encoding="utf-8") + "\nA line about it.\n", encoding="utf-8")
-        self.sb.git(self.store, "add", "projects/p1.md")
-        code, err = self.staged_check()
-        self.assertEqual(code, 0, err)
-        self.assertIn("warning: projects/p1.md:", err)
-
-    def test_a_well_formed_dated_milestone_passes_the_gate(self):
-        self.put("projects/p1.md", fm("P1") + "\n## Milestones\n\n- [ ] 2026-12-30 — fine\n")
-        self.sb.git(self.store, "add", "projects/p1.md")
-        self.assertEqual(self.staged_check()[0], 0)
+        code, err = self.staged_check("projects/p3.md")
+        self.assertEqual(code, 0, f"a near-miss already committed is no error: {err}")
+        self.assertIn("warning: projects/p3.md:", err)
 
 
 class Golden(WorkloadStore):
     """The two documents consumers are built against, from one fixed store."""
 
-    @staticmethod
-    def normalise(doc):
-        if "generated_at" in doc:                     # brain.day/1 has it; brain.health/1 does not
-            doc["generated_at"] = "<generated_at>"
-        if doc.get("store"):
-            doc["store"]["path"] = "<store>"
-        return doc
-
-    def compare(self, name, doc):
-        path = GOLDEN / name
-        text = json.dumps(self.normalise(doc), indent=2, ensure_ascii=False) + "\n"
+    def golden(self, name, doc, store):
         # A remedy may name a manual file by its path on this machine.
-        for tdir in sorted({str(TEMPLATES.resolve()), str(TEMPLATES)}, key=len, reverse=True):
-            text = text.replace(tdir, "<templates>")
-        if os.environ.get("BRAIN_UPDATE_GOLDEN") == "1":
-            GOLDEN.mkdir(exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        self.assertTrue(path.exists(), f"{path}: missing (BRAIN_UPDATE_GOLDEN=1 writes it)")
-        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), json.loads(text), name)
+        assert_golden(self, name, doc, stores=(store,), templates=True)
 
-    def test_day(self):
+    @budget(2, "`brain day --json` and `brain health --json` over decrypting reads")
+    def test_day_and_health(self):
         self.rich()
-        doc = json.loads(self.ok("day", "--json").stdout)
-        self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])
-        self.compare("day.json", doc)
+        self.golden("day.json", json.loads(self.ok("day", "--json").stdout), self.store)
+        r = self.b("health", "--no-fetch", "--json")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.golden("health.json", json.loads(r.stdout), self.store)
 
     def test_day_of_a_plain_store(self):
         """A never-encrypted store's document, with its `encryption` token."""
         store = self.sb.mkstore("pl", plain=True)
         doc = json.loads(self.ok("day", "--json", extra={"BRAIN_DIR": str(store)}).stdout)
-        self.assertEqual(schemacheck.check(doc, schema("brain.day.v1.json")), [])
         self.assertEqual(doc["sources"]["encryption"]["state"], "plain")
-        self.compare("day-plain.json", doc)
-
-    def test_health(self):
-        self.rich()
-        r = self.b("health", "--no-fetch", "--json")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        doc = json.loads(r.stdout)
-        self.assertEqual(schemacheck.check(doc, schema("brain.health.v1.json")), [])
-        self.compare("health.json", doc)
+        self.golden("day-plain.json", doc, store)
 
 
 if __name__ == "__main__":

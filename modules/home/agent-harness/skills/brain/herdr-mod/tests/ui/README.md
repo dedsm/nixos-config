@@ -8,8 +8,10 @@ beside each mod's own files by `tools/assemble.py` (a mod cannot import another 
 - `brain-capture/`, `brain-undo/`: the capture dialog (palette entry "Brain: capture…", `c`/`C`) and the dialog
   the "saved" toast opens to drop a recent capture. The actions popup and the dialog that runs one write are
   copies of `brain` opened with `props.flow`.
-- `tests/ui/run.py`: render snapshots (developer-run; needs `herdr-app`; the `lines-*` cases print the pure
-  decisions of the actions package as text), `tests/ui/snapshots/` and
+- `tests/ui/run.py`: render snapshots (developer-run; needs `herdr-app`; `--all` renders every case in
+  parallel, `-j N` at once, each in its own temporary folder under `TMPDIR`; the one `lines` case prints
+  every pure decision table of the actions package as text, each headed `lines-<kind>`; `--all` also names
+  any snapshot no case renders), `tests/ui/snapshots/` and
   `scratch-space.md` (the manual run). `../tests/test_fast_mod_rules.py` is the source scan the Nix check runs.
 
 The folder is installed by the herdr module (`dedsm.herdr.brain`): `brain.nix`'s `herdrMod` runs

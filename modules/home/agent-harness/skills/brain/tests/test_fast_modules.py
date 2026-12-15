@@ -2,30 +2,26 @@
 validation with each error's message and line, the items a module selects (their
 order per `sort`, a calendar's cells and navigation across a year end and a leap
 February, a board's groups, a table's wording), each of the four example modules
-against the `full` seed profile, the schemas, the goldens and the locked, plain
-and absent stores. Regenerate the goldens after a deliberate change with
-BRAIN_UPDATE_GOLDEN=1."""
+against the `full` seed profile, `capture --module` and the `mv` rewrite. The
+four examples' documents and the list are goldens (`modules.json`,
+`module-<name>.json`), and the locked and absent stores, determinism and the
+internal error are tested with the other contracts, in test_fast_contracts."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import unittest
 from unittest import mock
 
-import schemacheck
-from fixture import HERE, SKILL, TEMPLATES, budget, load_brain
+from fixture import TEMPLATES, load_brain
 from test_fast_placeholders import _manual
 from workload import WorkloadCase, fm
 
 EXAMPLES = TEMPLATES / "examples" / "modules"
 EXAMPLE_NAMES = ("decisions", "home-maintenance", "project-board", "reading-list")
-GOLDEN = HERE / "golden"
 BAD = "modules/bad.toml"
-
-
-def schema(contract):
-    return json.loads((SKILL / "schemas" / f"{contract}.v1.json").read_text(encoding="utf-8"))
 
 
 def spec(view="list", pages='{ tag = "book" }', fields="", rest=""):
@@ -78,14 +74,30 @@ class ModuleCase(WorkloadCase):
 
 class Validation(ModuleCase):
     def test_a_valid_module_has_no_errors_and_a_normalised_spec(self):
-        got, errs = self.parse(spec("board", '{ kind = "project", status = ["active"] }',
-                                    'group = "status"\n'))
-        self.assertEqual(errs, [])
-        self.assertEqual((got["view"], got["pages"], got["group"], got["sort"], got["title"]),
-                         ("board", {"kind": "project", "status": ["active"]}, "status", "title",
-                          "Bad"))
+        cases = (
+            ("a board: the defaults filled in",
+             spec("board", '{ kind = "project", status = ["active"] }', 'group = "status"\n'),
+             frozenset(), {"view": "board", "pages": {"kind": "project", "status": ["active"]},
+                           "group": "status", "sort": "title", "title": "Bad"}),
+            ("a template link and an under that resolve",
+             spec(pages='{ under = "example-area", kind = "project" }')
+             + '\n[capture]\ntemplate = "{text} (re: [[project-x]])"\n',
+             frozenset(), {"template": "{text} (re: [[project-x]])"}),
+            ("a column is any page field, a store extra field or a derived column",
+             spec("table", fields='columns = ["title", "parent", "horizon", "author", '
+                                  '"stem", "activity"]\n'),
+             frozenset({"author"}),
+             {"columns": ["title", "parent", "horizon", "author", "stem", "activity"]}),
+        )
+        for what, text, extra, want in cases:
+            with self.subTest(what):
+                got, errs = self.parse(text, extra=extra)
+                self.assertEqual(errs, [])
+                self.assertEqual({k: got[k] for k in want}, want)
 
     def test_every_error_has_its_message_and_line(self):
+        # (the file's text, its name) -> the error it starts with; a pattern means the
+        # error must match it and be the file's only one
         cases = {
             "colour = \"red\"\n" + spec():
                 f"{BAD}:1: colour: unknown key",
@@ -148,51 +160,36 @@ class Validation(ModuleCase):
                 f"{BAD}:8: capture.template: must be one line",
             spec() + '\n[capture]\nprefix = "x"\n':
                 f"{BAD}:8: capture.prefix: unknown key (only template)",
+            # a rejected column list does not also say the table needs columns
+            'schema = 1\nview = "table"\nsource = { pages = { tag = "book" } }\n'
+            'fields = { columns = ["title", "title"] }\n':
+                re.compile(re.escape(f"{BAD}:4: fields.columns: a column is listed twice")),
+            # an extra field the store does not declare is not a column
+            spec("table", fields='columns = ["title", "parent", "author", "stem"]\n'):
+                re.compile(re.escape(f'{BAD}:8: fields.columns: "author" is not a column')),
+            # a TOML syntax error names the line and the column
+            'schema = 1\nview = list\n': re.compile(r"modules/bad\.toml:2:\d+: "),
         }
-        for (text, want), (got, errs) in zip(cases.items(), self.parse_many(list(cases))):
-            with self.subTest(want=want):
+        wants = list(cases.values())
+        parsed = self.parse_many(list(cases))
+        # a name outside the rule (a valid file otherwise)
+        wants.append("modules/Bad_Name.toml:1: the file name must be 1 to 40 characters of "
+                     "a-z, 0-9 and -")
+        parsed.append(self.parse(spec(), name="Bad_Name"))
+        for want, (got, errs) in zip(wants, parsed, strict=True):
+            with self.subTest(want=getattr(want, "pattern", want)):
                 self.assertIsNone(got)
-                self.assertTrue(any(e.startswith(want) for e in errs), (want, errs))
-
-    def test_a_rejected_column_list_does_not_also_say_the_table_needs_columns(self):
-        errs = self.errors('schema = 1\nview = "table"\nsource = { pages = { tag = "book" } }\n'
-                           'fields = { columns = ["title", "title"] }\n')
-        self.assertEqual(len(errs), 1, errs)
-        self.assertTrue(errs[0].startswith(f"{BAD}:4: fields.columns: a column is listed twice"))
-
-    def test_a_column_is_any_page_field_a_store_extra_field_or_a_derived_column(self):
-        text = spec("table", fields='columns = ["title", "parent", "horizon", "author", '
-                                    '"stem", "activity"]\n')
-        errs = self.errors(text)
-        self.assertEqual(len(errs), 1)
-        self.assertIn('"author" is not a column', errs[0])
-        got, errs = self.parse(text, extra=frozenset({"author"}))
-        self.assertEqual(errs, [])
-        self.assertEqual(got["columns"], ["title", "parent", "horizon", "author", "stem",
-                                          "activity"])
-
-    def test_a_toml_syntax_error_names_line_and_column(self):
-        errs = self.errors('schema = 1\nview = list\n')
-        self.assertEqual(len(errs), 1)
-        self.assertRegex(errs[0], r"^modules/bad\.toml:2:\d+: ")
-
-    def test_a_name_outside_the_rule_is_an_error(self):
-        errs = self.errors(spec(), name="Bad_Name")
-        self.assertIn("modules/Bad_Name.toml:1: the file name must be 1 to 40 characters of "
-                      "a-z, 0-9 and -", errs)
+                if isinstance(want, str):
+                    self.assertTrue(any(e.startswith(want) for e in errs), (want, errs))
+                else:
+                    self.assertEqual(len(errs), 1, errs)
+                    self.assertRegex(errs[0], want)
 
     def test_every_error_of_a_file_is_reported_in_line_order(self):
         errs = self.errors('schema = 3\nview = "pie"\n[source]\npages = { tag = 1 }\n')
         lines = [int(e.split(":")[1]) for e in errs]
         self.assertEqual(lines, sorted(lines))
         self.assertGreaterEqual(len(errs), 3)
-
-    def test_a_template_link_and_an_under_that_resolve_are_valid(self):
-        got, errs = self.parse(
-            spec(pages='{ under = "example-area", kind = "project" }')
-            + '\n[capture]\ntemplate = "{text} (re: [[project-x]])"\n')
-        self.assertEqual(errs, [])
-        self.assertEqual(got["template"], "{text} (re: [[project-x]])")
 
     def test_check_reports_a_bad_module_with_its_file_and_line_and_passes_a_good_one(self):
         self.examples("reading-list")
@@ -325,19 +322,18 @@ class Items(ModuleCase):
         self.assertEqual(plain["range"]["to"], "2027-02-28")
         self.assertEqual(len(plain["cells"]), 28)        # a Monday to a Sunday, exactly 4 weeks
 
-    def test_a_month_that_is_not_one_is_refused(self):
+    def test_a_month_that_is_not_one_or_not_for_a_calendar_is_refused(self):
         self.mod("cal", spec("calendar", fields='date = "due"\n'))
-        for month in ("2026-13", "2026-1", "december", "1800-01"):
-            with self.subTest(month=month):
-                code, out, err = self.inproc("module", "cal", "--month", month, "--json")
-                self.assertEqual((code, out), (1, ""))
-                self.assertIn("is not a month: use YYYY-MM", err)
-
-    def test_month_applies_to_a_calendar_only(self):
         self.examples("decisions")
-        code, _, err = self.inproc("module", "decisions", "--month", "2026-12", "--json")
-        self.assertEqual(code, 1)
-        self.assertIn("module 'decisions' is a table: --month applies to a calendar", err)
+        cases = [(["cal", "--month", m], "is not a month: use YYYY-MM")
+                 for m in ("2026-13", "2026-1", "december", "1800-01")]
+        cases.append((["decisions", "--month", "2026-12"],
+                      "module 'decisions' is a table: --month applies to a calendar"))
+        for argv, needle in cases:
+            with self.subTest(argv=argv):
+                code, out, err = self.inproc("module", *argv, "--json")
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(needle, err)
 
     def test_a_list_with_a_date_keeps_the_window_around_today(self):
         for i, due in enumerate(("2026-11-20", "2026-11-26", "2026-12-12", "2027-02-06",
@@ -349,13 +345,6 @@ class Items(ModuleCase):
         doc = self.doc("jobs")
         self.assertEqual(self.titles(doc), ["job 1", "job 2", "job 3"])
         self.assertEqual(doc["range"], {"from": "2026-11-26", "to": "2027-02-07", "month": None})
-
-    def test_a_list_without_a_date_field_lists_every_page(self):
-        self.examples("reading-list")
-        doc = self.doc("reading-list")
-        self.assertEqual(self.titles(doc), ["An example book"])
-        self.assertEqual((doc["items"][0]["date"], doc["items"][0]["days_until"]), (None, None))
-        self.assertEqual(doc["range"], {"from": None, "to": None, "month": None})
 
     def test_the_filename_date_comes_from_the_stem(self):
         self.put("resources/2026-12-12-call.md", fm("Call", "resource", "active", tags=["job"]))
@@ -411,15 +400,6 @@ class Items(ModuleCase):
         self.assertEqual(by["resources/book-1.md"],
                          {"title": "Plain", "author": "", "genres": "", "parent": "", "due": ""})
 
-    def test_the_module_is_invalid_when_the_store_does_not_declare_the_extra_field(self):
-        self.mod("books", spec("table", fields='columns = ["title", "author"]\n'))
-        code, _, err = self.inproc("check")
-        self.assertEqual(code, 1)
-        self.assertIn('error: modules/books.toml:8: fields.columns: "author" is not a column', err)
-        self.config('[schema]\nextra_fields = ["author"]\n')
-        code, _, err = self.inproc("check")
-        self.assertEqual(code, 0, err)
-
     def test_the_activity_column_says_when_and_how_long_ago(self):
         self.mod("projects", spec("table", pages='{ kind = "project" }',
                                   fields='columns = ["title", "activity"]\n'))
@@ -427,18 +407,6 @@ class Items(ModuleCase):
         self.assertEqual(code, 0, err)
         cells = {i["id"]: i["fields"]["activity"] for i in json.loads(out)["items"]}
         self.assertEqual(cells["projects/project-y.md"], "2026-12-01 · 8d ago")
-
-    def test_items_carry_days_until_and_the_pages_own_actions(self):
-        self.examples("home-maintenance")
-        item = self.doc("home-maintenance")["items"][0]
-        self.assertEqual((item["id"], item["date"], item["days_until"], item["title"]),
-                         ("resources/clear-gutters.md", "2026-12-14", 5, "Clear the gutters"))
-        self.assertEqual(item["page"], {"path": "resources/clear-gutters.md",
-                                        "stem": "clear-gutters", "title": "Clear the gutters",
-                                        "sensitive": False})
-        keys = [a["key"] for a in item["actions"]]
-        self.assertEqual(keys[0], "done")
-        self.assertIn("due", keys)
 
     def test_a_plain_store_computes_the_module_but_offers_no_actions(self):
         self.examples("home-maintenance")
@@ -450,19 +418,6 @@ class Items(ModuleCase):
 class Examples(ModuleCase):
     """Each of the four example modules against the `full` profile."""
 
-    def test_each_example_validates_and_selects_what_it_was_written_for(self):
-        self.examples()
-        want = {"decisions": ("table", ["resources/plain-text-notes.md"]),
-                "home-maintenance": ("calendar", ["resources/clear-gutters.md"]),
-                "project-board": ("board", ["projects/project-x.md", "projects/project-y.md"]),
-                "reading-list": ("list", ["resources/example-book.md"])}
-        for name, (view, ids) in want.items():
-            with self.subTest(name):
-                doc = self.doc(name)
-                self.assertEqual((doc["view"], doc["errors"]), (view, []))
-                self.assertEqual([i["id"] for i in doc["items"]], ids)
-                self.assertEqual(schemacheck.check(doc, schema("brain.module")), [])
-
     def test_the_examples_pass_check_in_the_full_store(self):
         self.examples()
         code, _, err = self.inproc("check")
@@ -473,19 +428,6 @@ class Examples(ModuleCase):
         for name in EXAMPLE_NAMES:
             self.assertIn(EXAMPLES / f"{name}.toml", scanned)
 
-    def test_the_decisions_table_columns(self):
-        self.examples("decisions")
-        doc = self.doc("decisions")
-        self.assertEqual([c["key"] for c in doc["columns"]], ["title", "status", "created"])
-        self.assertEqual(doc["items"][0]["fields"],
-                         {"title": "Keep notes in plain text", "status": "active",
-                          "created": "2026-12-01"})
-
-    def test_the_capture_template_is_in_the_document(self):
-        self.examples("home-maintenance", "reading-list")
-        self.assertEqual(self.doc("home-maintenance")["capture"],
-                         {"template": "{text} (re: [[example-area]])"})
-        self.assertIsNone(self.doc("reading-list")["capture"])
 
 
 class Documents(ModuleCase):
@@ -493,7 +435,6 @@ class Documents(ModuleCase):
         self.examples("reading-list", "decisions")
         self.mod("broken", 'schema = 1\nview = "pie"\n[source]\npages = {}\n')
         doc = self.doc("--list")
-        self.assertEqual(schemacheck.check(doc, schema("brain.modules")), [])
         self.assertEqual([(m["name"], m["view"], m["title"]) for m in doc["modules"]],
                          [("broken", None, None), ("decisions", "table", "Decisions"),
                           ("reading-list", "list", "Reading list")])
@@ -511,41 +452,11 @@ class Documents(ModuleCase):
     def test_a_module_that_does_not_validate_is_a_document_with_errors(self):
         self.mod("broken", 'schema = 1\nview = "pie"\n[source]\npages = {}\n')
         doc = self.doc("broken")
-        self.assertEqual(schemacheck.check(doc, schema("brain.module")), [])
         self.assertEqual((doc["view"], doc["items"], doc["cells"]), (None, [], []))
         self.assertEqual(len(doc["errors"]), 1)
         code, out, err = self.inproc("module", "broken")
         self.assertEqual(code, 1)
         self.assertIn("error: modules/broken.toml:2: view:", out)
-
-    def test_a_locked_store_gives_the_shape_and_nothing_in_it(self):
-        self.examples("decisions")
-        for argv, contract in ((["--list"], "brain.modules"), (["decisions"], "brain.module")):
-            with self.subTest(argv=argv):
-                doc = self.doc(*argv, setup=self.locked)
-                self.assertEqual(schemacheck.check(doc, schema(contract)), [])
-                self.assertEqual((doc["store"]["state"], doc["store"]["version"]),
-                                 ("locked", None))
-                self.assertEqual(doc.get("modules", []) + doc.get("items", []), [])
-        code, out, err = self.inproc("module", "decisions", setup=self.locked)
-        self.assertEqual((code, out), (1, ""))
-        self.assertIn("store is locked", err)
-
-    def test_no_store_gives_state_off(self):
-        none = self.sb.root / "none"
-        doc = self.doc("--list", extra={"BRAIN_DIR": str(none)})
-        self.assertEqual((doc["store"]["state"], doc["modules"]), ("off", []))
-        self.assertEqual(schemacheck.check(doc, schema("brain.modules")), [])
-        code, out, err = self.inproc("module", "x", "--json", extra={"BRAIN_DIR": str(none)})
-        self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)["store"]["state"], "off")
-
-    def test_a_read_twice_is_the_same_but_for_generated_at(self):
-        self.examples()
-        for argv in (["--list"], ["home-maintenance"], ["project-board"]):
-            a, b = self.doc(*argv), self.doc(*argv)
-            a.pop("generated_at"), b.pop("generated_at")
-            self.assertEqual(a, b)
 
     def test_the_text_forms(self):
         self.examples()
@@ -563,43 +474,6 @@ class Documents(ModuleCase):
         code, out, _ = self.inproc("module", "reading-list")
         self.assertIn("An example book", out)
 
-    def test_an_internal_error_exits_two_and_prints_nothing_on_stdout(self):
-        self.examples("decisions")
-
-        def boom(b):
-            def raiser(*a, **k):
-                raise RuntimeError("simulated")
-            b._module_doc = raiser
-        code, out, err = self.inproc("module", "decisions", "--json", setup=boom)
-        self.assertEqual((code, out), (2, ""))
-        self.assertIn("brain module: internal error: RuntimeError: simulated", err)
-
-    def test_the_contracts_are_registered(self):
-        registry = self.module().CONTRACTS
-        self.assertEqual((registry["brain.modules"], registry["brain.module"]), (1, 1))
-
-    # -- goldens ----------------------------------------------------------------
-
-    def golden(self, name, doc):
-        text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
-        for s in sorted({str(self.store.resolve()), str(self.store)}, key=len, reverse=True):
-            text = text.replace(s, "<store>")
-        norm = json.loads(text)
-        norm["generated_at"] = "<generated_at>"
-        path = GOLDEN / name
-        if os.environ.get("BRAIN_UPDATE_GOLDEN") == "1":
-            path.write_text(json.dumps(norm, indent=2, ensure_ascii=False) + "\n",
-                            encoding="utf-8")
-        self.assertTrue(path.exists(), f"{path}: missing (BRAIN_UPDATE_GOLDEN=1 writes it)")
-        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), norm, name)
-
-    @budget(1.5, "reads the list and the four example modules against the full profile")
-    def test_the_goldens(self):
-        self.examples()
-        self.golden("modules.json", self.doc("--list"))
-        for name in EXAMPLE_NAMES:
-            with self.subTest(name):
-                self.golden(f"module-{name}.json", self.doc(name))
 
 
 class Capture(ModuleCase):
@@ -644,30 +518,23 @@ class Capture(ModuleCase):
         self.assertIn(says, err)
         self.assertEqual(self.files(), before)
 
-    def test_an_unknown_module_is_refused(self):
-        self.refused("--module", "nothing", "x",
-                     says="no module 'nothing': modules/nothing.toml does not exist")
-
-    def test_a_module_without_a_template_is_refused(self):
-        self.examples("reading-list")
-        self.refused("--module", "reading-list", "x",
-                     says="module 'reading-list' has no [capture] template: add one to "
-                          "modules/reading-list.toml")
-
-    def test_a_module_that_does_not_validate_is_refused(self):
+    def test_each_refusal_leaves_the_inbox_as_it_was(self):
+        self.examples("home-maintenance", "reading-list")
         self.mod("broken", 'schema = 1\nview = "pie"\n[source]\npages = {}\n')
-        self.refused("--module", "broken", "x", says="module 'broken' does not validate: "
-                                                     'modules/broken.toml:2: view: "pie"')
-
-    def test_about_and_module_do_not_combine_and_neither_does_a_named_raw_file(self):
-        self.examples("home-maintenance")
-        self.refused("--module", "home-maintenance", "--about", "project-x", "x",
-                     says="give --about or --module, not both")
-        code, _, err = self.inproc("capture", "--module", "home-maintenance", "--title", "note",
-                                   "x")
-        self.assertEqual(code, 1)
-        self.assertIn("go with an inbox capture, not a named raw file", err)
-
+        for argv, says in (
+                (["--module", "nothing", "x"],
+                 "no module 'nothing': modules/nothing.toml does not exist"),
+                (["--module", "reading-list", "x"],
+                 "module 'reading-list' has no [capture] template: add one to "
+                 "modules/reading-list.toml"),
+                (["--module", "broken", "x"],
+                 "module 'broken' does not validate: " 'modules/broken.toml:2: view: "pie"'),
+                (["--module", "home-maintenance", "--about", "project-x", "x"],
+                 "give --about or --module, not both"),
+                (["--module", "home-maintenance", "--title", "note", "x"],
+                 "go with an inbox capture, not a named raw file")):
+            with self.subTest(argv=argv):
+                self.refused(*argv, says=says)
 
 class Rename(ModuleCase):
     """`mv` rewrites a module's `under` and template links, like page links."""
@@ -686,6 +553,8 @@ class Rename(ModuleCase):
         self.assertIn("modules/board.toml", out)
         self.assertIn("modules/other.toml", out)
         self.assertNotIn("modules/elsewhere.toml", out)
+        # the count includes the module files
+        self.assertRegex(out, r"\(\d+ link\(s\) rewritten in \d+ file\(s\): ")
         board = self.read("modules/board.toml")
         self.assertIn('under = "renamed-goal"', board)
         self.assertIn("(re: [[renamed-goal]], [[renamed-goal]])", board)
@@ -703,9 +572,6 @@ class Rename(ModuleCase):
         code, _, err = self.inproc("check")
         self.assertEqual(code, 0, err)
 
-    def test_the_count_includes_the_module_files(self):
-        _, out, _ = self.inproc("mv", "example-goal", "goals/renamed-goal")
-        self.assertRegex(out, r"\(\d+ link\(s\) rewritten in \d+ file\(s\): ")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Slow tier: `tests/workload.py seed` (the acceptance blocks' fixture content,
-v21 plan WP1): each profile commits through the real gate with generated
-messages and leaves a clean tree, so a later write meets no `dirty` path."""
+v21 plan WP1): the `full` profile (a superset of `minimal`) commits through the
+real gate with generated messages and leaves a clean tree, so a later write
+meets no `dirty` path."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from fixture import HERE, PYTHON, SandboxCase, budget, require_tools, tclock
 from workload import profile_groups
 
 
-@budget(5, "each profile is one or two commits through the real gate and hooks over "
+@budget(5, "the full profile is two commits through the real gate and hooks over "
            "git-crypt (about 1 s a commit), run as the shell runs it")
 class Seed(SandboxCase):
     def seed(self, profile):
@@ -36,10 +37,6 @@ class Seed(SandboxCase):
         self.check("full", ["resources: 4 files",
                             "goals: 1 file; projects: 2 files; areas: 1 file; resources: 5 "
                             "files; raw: 2 files"])
-
-    def test_minimal(self):
-        self.check("minimal", ["goals: 1 file; projects: 1 file; areas: 1 file"])
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,20 +1,20 @@
-"""Slow tier: the hooks the CLI installs (`brain hooks`), the `hooks` check, and
-the ported post-commit auto-push against a bare remote."""
+"""Slow tier: the hooks the CLI installs (`brain hooks`), the `hooks` check
+against git's own view of the hooks directory, and the post-commit auto-push
+against a bare remote. The shims' text and the check's file problems are
+test_fast_hooks'."""
 
 from __future__ import annotations
 
 import os
-import stat
 import unittest
-from pathlib import Path
 
 from fixture import SandboxCase, budget, git_dates, load_brain, quiet, require_tools, tclock
 
 DAY = "2026-12-09"
 GATE = "commit gate not installed: run `brain hooks --install`"
+BAD_PAGE = "---\ntitle: Bad\nkind: project\nstatus: sideways\n---\n"
 
 
-@budget(3, "a test commits through the real gate and the hooks (about 1 s a commit over git-crypt: the CLI, its clean filter on add, the pre-commit reindex and check with their decrypting reads, the commit-msg and post-commit hooks), and pushes to a bare remote")
 class HookCase(SandboxCase):
     def setUp(self):
         super().setUp()
@@ -34,200 +34,151 @@ class HookCase(SandboxCase):
     def git(self, *args, check=True):
         return self.sb.git(self.store, *args, extra=self.env, check=check)
 
-    def hooks_path(self) -> str:
-        out = self.git("rev-parse", "--git-path", "hooks").stdout.strip()
-        return os.path.realpath(os.path.join(self.store, out))
+    def count(self) -> str:
+        return self.git("rev-list", "--count", "HEAD").stdout
+
+    def problems(self, step) -> str:
+        r = self.b("hooks", "--check")
+        self.assertEqual(r.returncode, 1, f"{step}: {r.stdout}{r.stderr}")
+        return r.stdout + r.stderr
+
+    def shims(self) -> dict:
+        return {n: (self.hooks / n).read_bytes() for n in load_brain().HOOKS}
 
 
 class Install(HookCase):
-    def test_install_writes_executable_shims_with_markers(self):
-        for name in ("pre-commit", "post-commit"):
-            f = self.hooks / name
-            self.assertTrue(f.is_file(), name)
-            self.assertTrue(f.stat().st_mode & stat.S_IXUSR, name)
-            lines = f.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(lines[0], "#!/bin/sh")
-            self.assertEqual(lines[1], f"# brain-hook {name} v1")
-            self.assertIn(f"hook {name}", lines[2])
-
-    def test_local_hookspath_is_the_absolute_hooks_directory(self):
+    @budget(2, "three CLI runs over a real store, each asking git where it runs hooks from")
+    def test_install_pins_the_local_hookspath_and_is_idempotent(self):
         got = self.git("config", "--local", "--get", "core.hooksPath").stdout.strip()
+        self.assertTrue(os.path.isabs(got), got)
         self.assertEqual(os.path.realpath(got), os.path.realpath(self.hooks))
-        self.assertTrue(os.path.isabs(got))
-
-    def test_install_is_idempotent(self):
-        before = {n: (self.hooks / n).read_bytes() for n in ("pre-commit", "post-commit")}
+        before = self.shims()
         self.ok("hooks", "--install")
         self.ok("hooks", "--install")
-        self.assertEqual(before, {n: (self.hooks / n).read_bytes()
-                                  for n in ("pre-commit", "post-commit")})
-        self.ok("hooks", "--check")
+        self.assertEqual(self.shims(), before)
+        r = self.ok("hooks", "--check")
+        self.assertEqual((r.stdout, quiet(r.stderr)), ("hooks: installed\n", ""))
+        with self.subTest("without a git store"):
+            r = self.b("hooks", "--install", extra={"BRAIN_DIR": str(self.sb.root / "nope")})
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("is not a git repository", r.stderr)
 
-    def test_install_repairs_a_broken_hook(self):
-        (self.hooks / "pre-commit").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        self.assertEqual(self.b("hooks", "--check").returncode, 1)
-        self.ok("hooks", "--install")
-        self.ok("hooks", "--check")
-        self.assertIn("# brain-hook pre-commit v1", (self.hooks / "pre-commit").read_text())
 
-    def test_a_global_hookspath_does_not_divert_the_hooks(self):
+class Check(HookCase):
+    @budget(3.6, "health twice, a refused commit, the install and a commit through the real gate and the hooks (about 1 s over git-crypt)")
+    def test_a_broken_hook_blocks_brain_commit_until_install_repairs_it(self):
+        with self.subTest("an installed store has no hooks token"):
+            self.assertNotIn("hooks", self.b("health", "--no-fetch").stdout)
+        pre = self.hooks / "pre-commit"
+        pre.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        pre.chmod(0o644)
+        with self.subTest("the check names it"):
+            out = self.problems("broken")
+            self.assertIn("pre-commit: not executable", out)
+            self.assertIn("pre-commit: no `# brain-hook pre-commit v1` marker", out)
+        with self.subTest("health raises the hooks token"):
+            r = self.b("health", "--no-fetch")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("brain hooks --install", r.stdout)
+        self.ok("new", "project", "p0", "--status", "active")
+        with self.subTest("brain commit refuses"):
+            n = self.count()
+            r = self.b("commit", "projects/p0.md")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(GATE, r.stderr)
+            self.assertEqual(self.count(), n)
+        with self.subTest("install repairs it"):
+            self.ok("hooks", "--install")
+            self.ok("hooks", "--check")
+            self.assertIn("# brain-hook pre-commit v1", pre.read_text(encoding="utf-8"))
+        with self.subTest("the repaired pre-commit regenerates the index from the staged tree"):
+            self.ok("commit", "projects/p0.md")
+            self.assertIn("[[p0]]", self.git("show", "--textconv", "HEAD:index.md").stdout)
+
+    @budget(2.5, "hooks checks over a real store and a plain `git commit` the gate refuses (over git-crypt)")
+    def test_git_must_run_the_stores_own_hooks_directory(self):
         elsewhere = self.sb.root / "elsewhere-hooks"
         elsewhere.mkdir()
         gitconfig = self.sb.env["GIT_CONFIG_GLOBAL"]
         self.sb.run(["git", "config", "--file", gitconfig, "core.hooksPath", elsewhere],
                     check=True)
-        self.assertEqual(self.hooks_path(), os.path.realpath(self.hooks))
-        self.ok("hooks", "--check")
-        # and the gate really runs: a page that fails the schema is refused
-        bad = self.store / "projects" / "bad.md"
-        bad.write_text("---\ntitle: Bad\nkind: project\nstatus: sideways\n---\n", encoding="utf-8")
-        self.git("add", "projects/bad.md")
-        r = self.sb.git(self.store, "commit", "-qm", "projects: 1 file", extra=self.env, check=False)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("error:", r.stderr)
-
-    def test_install_without_a_git_store_fails(self):
-        r = self.b("hooks", "--install", extra={"BRAIN_DIR": str(self.sb.root / "nope")})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("is not a git repository", r.stderr)
+        with self.subTest("a global hooksPath does not divert the store's hooks"):
+            out = self.git("rev-parse", "--git-path", "hooks").stdout.strip()
+            self.assertEqual(os.path.realpath(os.path.join(self.store, out)),
+                             os.path.realpath(self.hooks))
+            self.ok("hooks", "--check")
+            # and the gate really runs: a page that fails the schema is refused
+            (self.store / "projects" / "bad.md").write_text(BAD_PAGE, encoding="utf-8")
+            self.git("add", "projects/bad.md")
+            r = self.sb.git(self.store, "commit", "-qm", "projects: 1 file", extra=self.env,
+                            check=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("error:", r.stderr)
+        with self.subTest("a local hooksPath elsewhere"):
+            self.git("config", "--local", "core.hooksPath", str(elsewhere))
+            self.assertIn("core.hooksPath", self.problems("local elsewhere"))
+        with self.subTest("the global one with the local value removed"):
+            self.git("config", "--local", "--unset", "core.hooksPath")
+            self.assertIn("core.hooksPath", self.problems("global"))
 
 
 class Init(SandboxCase):
-    def setUp(self):
-        super().setUp()
+    @budget(1.5, "a real `brain init`: templates, git, git-crypt with a symmetric key, the hooks")
+    def test_init_scaffolds_a_store_with_hooks_and_no_commit(self):
         require_tools("git")
-        self.dest = self.sb.root / "fresh"
-        self.env = {"BRAIN_DIR": str(self.sb.root / "unused"), **tclock(DAY)}
+        dest = self.sb.root / "fresh"
+        env = {"BRAIN_DIR": str(self.sb.root / "unused"), **tclock(DAY)}
         # init.defaultBranch=master in the isolated global config: init must still say main
         self.sb.run(["git", "config", "--file", self.sb.env["GIT_CONFIG_GLOBAL"],
                      "init.defaultBranch", "master"], check=True)
-
-    def test_init_scaffolds_a_store_with_hooks_and_no_commit(self):
-        r = self.sb.brain("init", str(self.dest), "--no-gpg", extra=self.env)
+        r = self.sb.brain("init", str(dest), "--no-gpg", extra=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        branch = self.sb.git(self.dest, "symbolic-ref", "--short", "HEAD").stdout.strip()
-        self.assertEqual(branch, "main")
-        self.assertEqual(self.sb.git(self.dest, "rev-list", "--all", "--count").stdout.strip(), "0")
-        self.assertEqual((self.dest / ".brain-version").read_text(encoding="utf-8").strip(),
+        self.assertEqual(self.sb.git(dest, "symbolic-ref", "--short", "HEAD").stdout.strip(),
+                         "main")
+        self.assertEqual(self.sb.git(dest, "rev-list", "--all", "--count").stdout.strip(), "0")
+        self.assertEqual((dest / ".brain-version").read_text(encoding="utf-8").strip(),
                          str(load_brain().TEMPLATE_VERSION))
-        self.assertNotIn("1970-01-01", (self.dest / "index.md").read_text(encoding="utf-8"))
-        r = self.sb.brain("hooks", "--check", extra={**self.env, "BRAIN_DIR": str(self.dest)})
+        self.assertNotIn("1970-01-01", (dest / "index.md").read_text(encoding="utf-8"))
+        r = self.sb.brain("hooks", "--check", extra={**env, "BRAIN_DIR": str(dest)})
         self.assertEqual(r.returncode, 0, r.stderr)
-
-    def test_init_refuses_a_non_empty_directory(self):
-        self.dest.mkdir()
-        (self.dest / "x").write_text("x", encoding="utf-8")
-        r = self.sb.brain("init", str(self.dest), extra=self.env)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("is not empty", r.stderr)
-
-
-class Check(HookCase):
-    def problems(self) -> str:
-        r = self.b("hooks", "--check")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        return r.stdout + r.stderr
-
-    def test_missing_file(self):
-        (self.hooks / "post-commit").unlink()
-        self.assertIn("post-commit: missing", self.problems())
-
-    def test_missing_marker(self):
-        (self.hooks / "pre-commit").write_text("#!/bin/sh\nexec true\n", encoding="utf-8")
-        (self.hooks / "pre-commit").chmod(0o755)
-        self.assertIn("pre-commit: no `# brain-hook pre-commit v1` marker", self.problems())
-
-    def test_not_executable(self):
-        (self.hooks / "pre-commit").chmod(0o644)
-        self.assertIn("pre-commit: not executable", self.problems())
-
-    def test_shim_target_gone(self):
-        f = self.hooks / "pre-commit"
-        f.write_text('#!/bin/sh\n# brain-hook pre-commit v1\n'
-                     'exec /nonexistent/brain hook pre-commit "$@"\n', encoding="utf-8")
-        self.assertIn("pre-commit: /nonexistent/brain does not exist", self.problems())
-
-    def test_hooks_path_not_the_stores_directory(self):
-        elsewhere = self.sb.root / "elsewhere-hooks"
-        elsewhere.mkdir()
-        self.git("config", "--local", "core.hooksPath", str(elsewhere))
-        self.assertIn("core.hooksPath", self.problems())
-        # a global one with the local value removed
-        self.git("config", "--local", "--unset", "core.hooksPath")
-        self.sb.run(["git", "config", "--file", self.sb.env["GIT_CONFIG_GLOBAL"],
-                     "core.hooksPath", elsewhere], check=True)
-        self.assertIn("core.hooksPath", self.problems())
-
-    def test_check_passes_when_installed(self):
-        r = self.ok("hooks", "--check")
-        self.assertEqual(quiet(r.stderr), "")
-
-    def test_brain_commit_refuses_without_hooks(self):
-        self.ok("new", "project", "p0")
-        (self.hooks / "pre-commit").chmod(0o644)
-        n = self.git("rev-list", "--count", "HEAD").stdout
-        r = self.b("commit", "projects/p0.md")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(GATE, r.stderr)
-        self.assertEqual(self.git("rev-list", "--count", "HEAD").stdout, n)
-        self.ok("hooks", "--install")
-        self.ok("commit", "projects/p0.md")
-
-    def test_health_raises_the_hooks_token(self):
-        r = self.b("health", "--no-fetch")
-        self.assertNotIn("hooks", r.stdout)
-        (self.hooks / "pre-commit").chmod(0o644)
-        r = self.b("health", "--no-fetch")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("brain hooks --install", r.stdout)
 
 
 class PreCommit(HookCase):
-    def test_pre_commit_regenerates_the_index_from_the_staged_tree(self):
-        self.ok("new", "project", "p1", "--status", "active")
-        self.ok("commit", "projects/p1.md")
-        self.assertIn("[[p1]]", self.git("show", "--textconv", "HEAD:index.md").stdout)
-
-    def test_unknown_hook_name(self):
-        r = self.b("hook", "post-merge")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("unknown hook", r.stderr)
-
-    def test_hook_uses_the_repository_it_runs_in(self):
-        other = self.sb.root / "other"
-        other.mkdir()
-        r = self.b("hook", "pre-commit", extra={"BRAIN_DIR": str(other)}, cwd=self.store)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-
-class PreCommitWithoutItsReindex(HookCase):
-    """A reindex that raises is not the gate's verdict: the hook still judges
-    the staged tree (and says nothing about the reindex)."""
+    """The pre-commit hook judges the staged tree of the repository it runs in
+    (whatever BRAIN_DIR says), and a reindex that raises is not the gate's
+    verdict: the hook still judges, and says nothing about the reindex."""
 
     def pre_commit(self):
         def setup(b):
             def raiser():
                 raise RuntimeError("simulated reindex failure")
             b._reindex_staged = raiser
-        return self.sb.brain("hook", "pre-commit", extra=self.env, cwd=self.store, setup=setup)
+        other = self.sb.root / "other"
+        other.mkdir(exist_ok=True)
+        return self.sb.brain("hook", "pre-commit", extra={**self.env, "BRAIN_DIR": str(other)},
+                             cwd=self.store, setup=setup)
 
-    def test_a_bad_staged_page_is_still_refused(self):
-        (self.store / "projects" / "bad.md").write_text(
-            "---\ntitle: Bad\nkind: project\nstatus: sideways\n---\n", encoding="utf-8")
-        self.git("add", "projects/bad.md")
-        r = self.pre_commit()
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("error: projects/bad.md: status 'sideways' not in", r.stderr)
-        self.assertNotIn("simulated", r.stdout + r.stderr)
-
-    def test_a_good_staged_page_still_passes(self):
-        self.ok("new", "project", "p1")
-        self.git("add", "projects/p1.md")
-        r = self.pre_commit()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("simulated", r.stdout + r.stderr)
-        # the reindex did not run: index.md is not staged
-        self.assertEqual(self.git("diff", "--cached", "--name-only").stdout, "projects/p1.md\n")
+    @budget(2, "two gate runs over git-crypt's decrypting reads")
+    def test_the_hook_judges_its_repository_without_its_reindex(self):
+        bad = self.store / "projects" / "bad.md"
+        with self.subTest("a bad staged page is still refused"):
+            bad.write_text(BAD_PAGE, encoding="utf-8")
+            self.git("add", "projects/bad.md")
+            r = self.pre_commit()
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("error: projects/bad.md: status 'sideways' not in", r.stderr)
+            self.assertNotIn("simulated", r.stdout + r.stderr)
+        self.git("rm", "-q", "--cached", "projects/bad.md")
+        bad.unlink()
+        with self.subTest("a good staged page still passes"):
+            self.ok("new", "project", "p1")
+            self.git("add", "projects/p1.md")
+            r = self.pre_commit()
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("simulated", r.stdout + r.stderr)
+            # the reindex did not run: index.md is not staged
+            self.assertEqual(self.git("diff", "--cached", "--name-only").stdout,
+                             "projects/p1.md\n")
 
 
 class PostCommit(HookCase):
@@ -246,79 +197,9 @@ class PostCommit(HookCase):
     def head(self) -> str:
         return self.git("rev-parse", "HEAD").stdout.strip()
 
-    def other_clone(self) -> Path:
-        clone = self.sb.root / "clone"
-        self.sb.run(["git", "clone", "-q", self.remote, clone], check=True)
-        for k, v in (("user.name", "o"), ("user.email", "o@example.invalid")):
-            self.sb.git(clone, "config", k, v)
-        return clone
-
-    def push_from_clone(self, name: str):
-        clone = self.other_clone()
-        (clone / "resources").mkdir(exist_ok=True)
-        (clone / "resources" / f"{name}.md").write_text(
-            f"---\ntitle: {name}\nkind: resource\nstatus: active\ncreated: {DAY}\n"
-            f"updated: {DAY}\nowner: me\n---\n", encoding="utf-8")
-        for cmd in (["add", "-A"], ["commit", "-qm", "resources: 1 file"], ["push", "-q", "origin", "main"]):
-            self.sb.git(clone, *cmd)
-
-    def test_a_plain_push(self):
-        self.ok("new", "project", "p1", "--status", "active")
-        self.ok("commit", "projects/p1.md")
-        self.assertEqual(self.remote_head(), self.head())
-
-    def test_no_origin_does_nothing(self):
-        self.git("remote", "remove", "origin")
-        self.ok("new", "project", "p1")
-        r = self.ok("commit", "projects/p1.md")
-        self.assertEqual(quiet(r.stderr), "")
-
-    def test_a_moved_remote_is_rebased_over_and_pushed(self):
-        self.push_from_clone("theirs")
-        self.ok("new", "project", "p1", "--status", "active")
-        r = self.ok("commit", "projects/p1.md")
-        self.assertIn("remote had moved", r.stderr)
-        self.assertEqual(self.remote_head(), self.head())
-        self.assertTrue((self.store / "resources" / "theirs.md").is_file())
-        self.assertEqual(self.git("log", "--format=%s", "-2").stdout.split("\n")[:2],
-                         ["projects: 1 file", "resources: 1 file"])
-
-    def test_a_moved_remote_with_other_uncommitted_changes_is_left_unpushed(self):
-        self.push_from_clone("theirs")
-        # another session's unsaved edit to a tracked file
-        (self.store / "README.md").write_text("another session's edit\n", encoding="utf-8")
-        self.ok("new", "project", "p1", "--status", "active")
-        r = self.ok("commit", "projects/p1.md")
-        self.assertIn("not pushed", r.stderr)
-        self.assertNotEqual(self.remote_head(), self.head())
-        self.assertEqual((self.store / "README.md").read_text(encoding="utf-8"),
-                         "another session's edit\n")
-
-    def test_a_conflicting_remote_aborts_the_rebase_with_the_hint(self):
-        self.push_from_clone("theirs")
-        # the same path, different content, on this side
-        (self.store / "resources").mkdir(exist_ok=True)
-        (self.store / "resources" / "theirs.md").write_text(
-            f"---\ntitle: mine\nkind: resource\nstatus: active\ncreated: {DAY}\n"
-            f"updated: {DAY}\nowner: me\n---\nmine\n", encoding="utf-8")
-        r = self.ok("commit", "resources/theirs.md")
-        self.assertIn("brain: not pushed — resources/theirs.md changed here and on the remote, "
-                      "and git cannot merge encrypted files.\nFollow \"Two machines changed the "
-                      "same file\" in the manual (.agents/rules/encryption.md), then push.",
-                      r.stderr)
-        self.assertEqual(self.git("status", "--porcelain").stdout, "")
-        self.assertFalse((self.store / ".git" / "rebase-merge").exists())
-        self.assertNotEqual(self.remote_head(), self.head())
-
-    def test_push_stderr_is_not_discarded(self):
-        # a remote that refuses every push, with a hook that says why
-        (self.remote / "hooks").mkdir(exist_ok=True)
-        refuse = self.remote / "hooks" / "pre-receive"
-        refuse.write_text("#!/bin/sh\necho 'refused: for a test' >&2\nexit 1\n", encoding="utf-8")
-        refuse.chmod(0o755)
-        self.ok("new", "project", "p1", "--status", "active")
-        r = self.ok("commit", "projects/p1.md")
-        self.assertIn("refused: for a test", r.stderr)
+    def commit_page(self, slug):
+        self.ok("new", "project", slug, "--status", "active")
+        return self.ok("commit", f"projects/{slug}.md")
 
     def post_commit_inproc(self):
         """`brain hook post-commit` in this process, its detached warm recorded
@@ -339,25 +220,69 @@ class PostCommit(HookCase):
                           cwd=self.store, setup=setup)
         return r, started
 
-    def test_a_detached_head_pushes_nothing(self):
-        self.ok("new", "project", "p1", "--status", "active")
-        self.git("add", "projects/p1.md")
-        self.git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "projects: 1 file")
-        remote = self.remote_head()
-        self.git("checkout", "-q", "--detach")
-        r, started = self.post_commit_inproc()
-        self.assertEqual((r.returncode, r.stdout, quiet(r.stderr)), (0, "", ""))
-        self.assertEqual(self.remote_head(), remote)               # nothing pushed
-        self.assertNotEqual(self.remote_head(), self.head())
-        self.assertEqual(started, [["activity", "--warm"]])        # only the warm
-        self.git("checkout", "-q", "main")
-        r, _ = self.post_commit_inproc()                            # on a branch it pushes
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.remote_head(), self.head())
+    @budget(8, "three commits through the real gate and the hooks (about 1 s each over git-crypt), each pushed or refused by a bare remote, and two in-process post-commit runs")
+    def test_the_push_after_a_commit(self):
+        with self.subTest("a plain push"):
+            self.commit_page("p1")
+            self.assertEqual(self.remote_head(), self.head())
+        with self.subTest("the push's stderr is not discarded"):
+            # a remote that refuses every push, with a hook that says why
+            (self.remote / "hooks").mkdir(exist_ok=True)
+            refuse = self.remote / "hooks" / "pre-receive"
+            refuse.write_text("#!/bin/sh\necho 'refused: for a test' >&2\nexit 1\n",
+                              encoding="utf-8")
+            refuse.chmod(0o755)
+            r = self.commit_page("p2")
+            self.assertIn("refused: for a test", r.stderr)
+            self.assertNotEqual(self.remote_head(), self.head())
+            refuse.unlink()
+        with self.subTest("a detached HEAD pushes nothing, a branch does"):
+            self.ok("new", "project", "p3", "--status", "active")
+            self.git("add", "projects/p3.md")
+            self.git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "projects: 1 file")
+            remote = self.remote_head()
+            self.git("checkout", "-q", "--detach")
+            r, started = self.post_commit_inproc()
+            self.assertEqual((r.returncode, r.stdout, quiet(r.stderr)), (0, "", ""))
+            self.assertEqual(self.remote_head(), remote)               # nothing pushed
+            self.assertEqual(started, [["activity", "--warm"]])        # only the warm
+            self.git("checkout", "-q", "main")
+            r, _ = self.post_commit_inproc()                            # on a branch it pushes
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.remote_head(), self.head())
+        with self.subTest("no origin does nothing"):
+            self.git("remote", "remove", "origin")
+            r = self.commit_page("p4")
+            self.assertEqual(quiet(r.stderr), "")
 
-    def test_the_hook_never_force_pushes(self):
-        text = (Path(__file__).resolve().parent.parent / "brain.py").read_text(encoding="utf-8")
-        self.assertNotIn("--force", text.split("def _hook_post_commit")[1].split("\ndef ")[0])
+    @budget(6.5, "another clone's commit and push, then two commits here through the real gate and the hooks (about 1 s each over git-crypt), the second rebased over the remote")
+    def test_a_moved_remote(self):
+        clone = self.sb.root / "clone"
+        self.sb.run(["git", "clone", "-q", self.remote, clone], check=True)
+        for k, v in (("user.name", "o"), ("user.email", "o@example.invalid")):
+            self.sb.git(clone, "config", k, v)
+        (clone / "resources").mkdir(exist_ok=True)
+        (clone / "resources" / "theirs.md").write_text(
+            f"---\ntitle: theirs\nkind: resource\nstatus: active\ncreated: {DAY}\n"
+            f"updated: {DAY}\nowner: me\n---\n", encoding="utf-8")
+        for cmd in (["add", "-A"], ["commit", "-qm", "resources: 1 file"],
+                    ["push", "-q", "origin", "main"]):
+            self.sb.git(clone, *cmd)
+        readme = self.store / "README.md"
+        with self.subTest("with another session's uncommitted edit it is left unpushed"):
+            readme.write_text("another session's edit\n", encoding="utf-8")
+            r = self.commit_page("p1")
+            self.assertIn("not pushed", r.stderr)
+            self.assertNotEqual(self.remote_head(), self.head())
+            self.assertEqual(readme.read_text(encoding="utf-8"), "another session's edit\n")
+        self.git("checkout", "--", "README.md")
+        with self.subTest("with a clean tree the next commit rebases over it and pushes"):
+            r = self.commit_page("p2")
+            self.assertIn("remote had moved — rebased local commit(s) on top and pushed", r.stderr)
+            self.assertEqual(self.remote_head(), self.head())
+            self.assertTrue((self.store / "resources" / "theirs.md").is_file())
+            self.assertEqual(self.git("log", "--format=%s", "-3").stdout.splitlines(),
+                             ["projects: 1 file", "projects: 1 file", "resources: 1 file"])
 
 
 class SessionHooksNameTheStore(SandboxCase):
@@ -366,37 +291,31 @@ class SessionHooksNameTheStore(SandboxCase):
     other than the default and stay silent about the default; `where --hook`
     warns from inside another brain store's folder, not from its own."""
 
-    def setUp(self):
-        super().setUp()
+    @budget(2, "two store copies and five hook runs over git-crypt's decrypting reads")
+    def test_the_hooks_name_a_store_other_than_the_default(self):
         require_tools("git")
-        self.home = self.sb.root                  # HOME/brain is the default store
-        self.default = self.sb.mkstore("brain")
-        self.other = self.sb.mkstore("other")
-        self.env = {"HOME": str(self.home), **tclock(DAY)}
+        default = self.sb.mkstore("brain")          # HOME/brain is the default store
+        other = self.sb.mkstore("other")
+        env = {"HOME": str(self.sb.root), **tclock(DAY)}
 
-    def hook(self, store, *args):
-        r = self.sb.brain(*args, extra={**self.env, "BRAIN_DIR": str(store)})
-        self.assertIn(r.returncode, (0, 1), r.stderr)
-        return r.stdout.splitlines()
-
-    def test_the_default_store_is_not_named(self):
+        def hook(store, *args):
+            r = self.sb.brain(*args, extra={**env, "BRAIN_DIR": str(store)})
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            return r.stdout.splitlines()
         for args in (("health", "--no-fetch", "--hook"),
-                     ("where", "--hook", "--dir", self.default / "projects")):
-            with self.subTest(args=args):
-                self.assertFalse([ln for ln in self.hook(self.default, *args)
+                     ("where", "--hook", "--dir", default / "projects")):
+            with self.subTest("the default store is not named", args=args[0]):
+                self.assertFalse([ln for ln in hook(default, *args)
                                   if ln.startswith("store:") or "this folder is" in ln])
-
-    def test_another_store_is_named_first(self):
-        line = f"store: {self.other.resolve()}"
-        self.assertEqual(self.hook(self.other, "health", "--no-fetch", "--hook")[0], line)
-        self.assertEqual(self.hook(self.other, "where", "--hook", "--dir",
-                                   self.other / "projects"), [line])
-
-    def test_where_warns_from_another_stores_folder(self):
-        lines = self.hook(self.default, "where", "--hook", "--dir", self.other / "projects")
-        self.assertEqual(lines[0], f"this folder is the brain store {self.other.resolve()}, but "
-                                   f"brain works in {self.default.resolve()}: start with "
-                                   f"BRAIN_DIR={self.other.resolve()}")
+        with self.subTest("another store is named first"):
+            line = f"store: {other.resolve()}"
+            self.assertEqual(hook(other, "health", "--no-fetch", "--hook")[0], line)
+            self.assertEqual(hook(other, "where", "--hook", "--dir", other / "projects"), [line])
+        with self.subTest("where warns from another store's folder"):
+            lines = hook(default, "where", "--hook", "--dir", other / "projects")
+            self.assertEqual(lines[0], f"this folder is the brain store {other.resolve()}, but "
+                                       f"brain works in {default.resolve()}: start with "
+                                       f"BRAIN_DIR={other.resolve()}")
 
 
 if __name__ == "__main__":

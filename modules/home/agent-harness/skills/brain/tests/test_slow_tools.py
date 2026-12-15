@@ -1,6 +1,8 @@
 """Slow tier: the real tools the later packages drive. These fail, never skip,
 when a tool is missing or will not start: the slow tier runs where they are
-provided (checks.<system>.brain), and a silently skipped check proves nothing."""
+provided (checks.<system>.brain), and a silently skipped check proves nothing.
+git-crypt has no test of its own here: every encrypted store the fixture builds
+(`brain init`, `git-crypt export-key`) runs it, and fails without it."""
 
 from __future__ import annotations
 
@@ -50,14 +52,6 @@ class GpgAgent(SandboxCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertRegex(r.stdout, r"(?m)^D \d+")
         self.sb.run(["gpgconf", "--kill", "gpg-agent"], check=True, timeout=30)
-
-
-class GitCrypt(SandboxCase):
-    def test_runs(self):
-        require_tools("git-crypt")
-        r = self.sb.run(["git-crypt", "--version"], timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("git-crypt", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

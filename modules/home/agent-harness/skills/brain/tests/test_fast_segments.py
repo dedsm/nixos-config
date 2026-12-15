@@ -8,56 +8,50 @@ from __future__ import annotations
 import json
 import unittest
 
+from fixture import budget
 from workload import WorkloadCase, fm
+
+# (behaviour, body, the joined text of its segments)
+BODIES = [
+    ("links, comments and non-ASCII text",
+     "\nSee [[read-me]] — an em dash, a non-BMP \U0001f600 and [[nowhere]] and "
+     "[[dup]].<!-- hidden\nnote -->\nAfter. [[read-me|the label]] and [[resources/read-me]].\n",
+     "\nSee [Read me](brain:read-me) — an em dash, a non-BMP \U0001f600 and "
+     "~~nowhere~~ and ~~dup~~.\nAfter. [the label](brain:read-me) and "
+     "[Read me](brain:read-me).\n"),
+    ("no wikilink and no comment survives, not even a link inside a comment",
+     "\n[[read-me]] <!-- x --> <!-- [[read-me]] -->\n",
+     "\n[Read me](brain:read-me)  \n"),
+    ("verbatim regions are kept as written",
+     "\n`[[read-me]]` and\n\n```\n[[read-me]] <!-- c -->\n```\n",
+     "\n`[[read-me]]` and\n\n```\n[[read-me]] <!-- c -->\n```\n"),
+    ("generated regions are content: only their markers go",
+     "\n<!-- BEGIN generated: brain test — on 2026-12-09 -->\n- [[read-me]]\n"
+     "<!-- END generated -->\n",
+     "\n\n- [Read me](brain:read-me)\n\n"),
+    ("a path-form link to a duplicated stem resolves by path",
+     "\n[[mocs/dup]]\n", "\n[Dup two](brain:mocs/dup)\n"),
+    ("brackets in a label are escaped",
+     "\n[[read-me|a [b c]]\n", "\n[a \\[b c](brain:read-me)\n"),
+]
 
 
 class Segments(WorkloadCase):
-    def segments(self, body, ref="projects/notes-x.md"):
+    @budget(0.5, "six bodies, one in-process `page --json` each")
+    def test_bodies(self):
         head = fm("Notes X", "project", "active").removesuffix("\n# Notes X\n")
-        self.put("projects/notes-x.md", head + body)
         self.put("resources/read-me.md", fm("Read me", "resource", "active"))
         self.put("resources/dup.md", fm("Dup one", "resource", "active"))
         self.put("mocs/dup.md", fm("Dup two", "moc", "active"))
-        code, out, err = self.inproc("page", ref, "--json")
-        self.assertEqual(code, 0, err)
-        return json.loads(out)["segments"]
-
-    def joined(self, segs):
-        self.assertTrue(all(s["type"] == "markdown" for s in segs))
-        return "".join(s["text"] for s in segs)
-
-    def test_links_comments_and_non_ascii_text(self):
-        body = ("\nSee [[read-me]] — an em dash, a non-BMP \U0001f600 and [[nowhere]] and "
-                "[[dup]].<!-- hidden\nnote -->\nAfter. [[read-me|the label]] and "
-                "[[resources/read-me]].\n")
-        segs = self.segments(body)
-        self.assertEqual(len(segs), 1)
-        want = ("\nSee [Read me](brain:read-me) — an em dash, a non-BMP \U0001f600 and "
-                "~~nowhere~~ and ~~dup~~.\nAfter. [the label](brain:read-me) and "
-                "[Read me](brain:read-me).\n")
-        self.assertEqual(self.joined(segs), want)
-
-    def test_no_wikilink_and_no_comment_survives(self):
-        text = self.joined(self.segments("\n[[read-me]] <!-- x --> <!-- [[read-me]] -->\n"))
-        self.assertNotIn("[[", text)
-        self.assertNotIn("<!--", text)
-
-    def test_verbatim_regions_are_kept_as_written(self):
-        body = "\n`[[read-me]]` and\n\n```\n[[read-me]] <!-- c -->\n```\n"
-        self.assertEqual(self.joined(self.segments(body)), body)
-
-    def test_generated_regions_are_content_only_their_markers_go(self):
-        body = ("\n<!-- BEGIN generated: brain test — on 2026-12-09 -->\n- [[read-me]]\n"
-                "<!-- END generated -->\n")
-        self.assertEqual(self.joined(self.segments(body)), "\n\n- [Read me](brain:read-me)\n\n")
-
-    def test_a_path_form_link_to_a_duplicated_stem_resolves_by_path(self):
-        text = self.joined(self.segments("\n[[mocs/dup]]\n"))
-        self.assertEqual(text, "\n[Dup two](brain:mocs/dup)\n")
-
-    def test_brackets_in_a_label_are_escaped(self):
-        text = self.joined(self.segments("\n[[read-me|a [b c]]\n"))
-        self.assertEqual(text, "\n[a \\[b c](brain:read-me)\n")
+        for i, (name, body, want) in enumerate(BODIES):
+            with self.subTest(name):
+                self.put(f"projects/notes-{i}.md", head + body)
+                code, out, err = self.inproc("page", f"projects/notes-{i}.md", "--json")
+                self.assertEqual(code, 0, err)
+                segs = json.loads(out)["segments"]
+                self.assertEqual(len(segs), 1)
+                self.assertEqual(segs[0]["type"], "markdown")
+                self.assertEqual(segs[0]["text"], want)
 
     def test_an_empty_body_has_no_segments(self):
         self.put("projects/empty-x.md", fm("Empty X", "project", "active").split("\n# ")[0] + "\n")

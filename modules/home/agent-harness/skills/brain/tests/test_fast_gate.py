@@ -1,9 +1,9 @@
 """Refusal paths of the gate and of `brain commit` that need no git: a commit
 outside a repository, the demotion `check` applies while a migration is
-pending, and the link lint as `check`, `links` and the health token see it.
-The same lint as the commit gate runs it (the staged tree) is
-test_slow_sync.LinkGate; the commit refusals that need git are
-test_slow_commit.Refusals."""
+pending, `check`'s whole-page conflict markers, and the link lint as `check`,
+`links` and the health token see it. The same lint as the commit gate runs it
+(the staged tree) is test_slow_sync.LinkGate; the commit refusals that need
+git are test_slow_commit.Refusals."""
 
 from __future__ import annotations
 
@@ -27,31 +27,32 @@ class CommitOutsideARepository(WorkloadCase):
 
 class PendingMigration(WorkloadCase):
     """An error a pending migration is about (a stale `kind`) is a warning
-    marked as deferred until the store is synced, and an error again after."""
+    marked as deferred until the store is synced, and an error again after; a
+    broken link is never deferred."""
 
     KIND = "projects/k.md: kind 'adr' not in"
 
     def test_a_stale_kind_is_deferred_until_the_store_is_stamped_current(self):
         self.put("projects/k.md", fm("K", kind="adr"))
+        self.put("projects/l.md", fm("L") + "\nsee [[nope]]\n")
         self.put(".brain-version", f"{V - 1}\n")
         r = self.b("check")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stderr, rf"(?m)^warning: {self.KIND} .*  "
-                                   r"\[deferred until the store is synced\]$")
-        self.assertNotIn("error:", r.stderr)
+        with self.subTest("a stale kind is a deferred warning"):
+            self.assertRegex(r.stderr, rf"(?m)^warning: {self.KIND} .*  "
+                                       r"\[deferred until the store is synced\]$")
+            self.assertNotIn(f"error: {self.KIND}", r.stderr)
+        with self.subTest("a broken link is never deferred"):
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("error: projects/l.md: broken link [[nope]] — no such page", r.stderr)
+            self.assertIn("brain check: 1 error(s)", r.stderr)
+        self.put("projects/l.md", fm("L"))
         self.put(".brain-version", f"{V}\n")
         r = self.b("check")
-        self.assertEqual(r.returncode, 1)
-        self.assertRegex(r.stderr, rf"(?m)^error: {self.KIND} ")
-        self.assertNotIn("deferred", r.stderr)
-        self.assertIn("brain check: 1 error(s)", r.stderr)
-
-    def test_a_broken_link_is_never_deferred(self):
-        self.put("projects/k.md", fm("K") + "\nsee [[nope]]\n")
-        self.put(".brain-version", f"{V - 1}\n")
-        r = self.b("check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("error: projects/k.md: broken link [[nope]] — no such page", r.stderr)
+        with self.subTest("stamped current, the stale kind is an error"):
+            self.assertEqual(r.returncode, 1)
+            self.assertRegex(r.stderr, rf"(?m)^error: {self.KIND} ")
+            self.assertNotIn("deferred", r.stderr)
+            self.assertIn("brain check: 1 error(s)", r.stderr)
 
 
 class LinkLint(WorkloadCase):
@@ -60,31 +61,43 @@ class LinkLint(WorkloadCase):
         self.put("projects/dup.md", fm("D"))
         self.put("areas/dup.md", fm("D", kind="area"))
 
-    def test_an_ambiguous_bare_link_fails_and_the_path_form_passes(self):
-        self.put("projects/l.md", fm("L") + "\nsee [[dup]]\n")
+    def test_an_ambiguous_or_broken_link_fails_and_the_path_form_passes(self):
+        self.put("projects/l.md", fm("L") + "\nsee [[dup]] and [[goals/dup]]\n")
         r = self.b("check")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("error: projects/l.md: ambiguous link [[dup]] — matches areas/dup.md, "
-                      "projects/dup.md; use the path form", r.stderr)
-        r = self.b("links")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("ambiguous link [[dup]]", r.stdout + r.stderr)
-        self.put("projects/l.md", fm("L") + "\nsee [[projects/dup]] and [[areas/dup|the area]]\n")
-        self.assertEqual(self.b("check").returncode, 0, self.b("check").stderr)
-        self.assertEqual(self.b("links").returncode, 0)
+        with self.subTest("an ambiguous bare link"):
+            self.assertIn("error: projects/l.md: ambiguous link [[dup]] — matches areas/dup.md, "
+                          "projects/dup.md; use the path form", r.stderr)
+        with self.subTest("a broken path-form link"):
+            self.assertIn("error: projects/l.md: broken link [[goals/dup]] — no such page",
+                          r.stderr)
+        with self.subTest("brain links reports them"):
+            r = self.b("links")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("ambiguous link [[dup]]", r.stdout + r.stderr)
+        with self.subTest("the path form passes"):
+            self.put("projects/l.md", fm("L") + "\nsee [[projects/dup]] and [[areas/dup|the area]]\n")
+            r = self.b("check")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.b("links").returncode, 0)
 
     def test_scratch_under_tmp_is_not_a_page(self):
         """tmp/ is git-ignored scratch: its markdown reserves no slug, satisfies
-        no link, makes none ambiguous, and its content is not checked."""
+        no link, makes none ambiguous, and its content is not checked; a page's
+        whole body is (G7 in `brain check`)."""
         self.put("tmp/a/how.md", fm("How"))
         self.put("tmp/b/how.md", fm("How"))
         self.put("tmp/lab/log.md", "<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n")
         self.put("projects/l.md", fm("L") + "\nsee [[how]]\n")
+        self.put("projects/m.md", fm("M") + "text\n>>>>>>> theirs\n")
         r = self.b("check")
         self.assertEqual(r.returncode, 1)
         self.assertIn("error: projects/l.md: broken link [[how]] — no such page", r.stderr)
         self.assertNotIn("ambiguous", r.stderr)
         self.assertNotIn("tmp/", r.stderr)
+        with self.subTest("a page's marker anywhere in its body is reported"):
+            self.assertIn("projects/m.md: unresolved conflict markers", r.stderr)
+        self.put("projects/m.md", fm("M"))
         self.put("projects/l.md", fm("L"))
         r = self.b("new", "resource", "how")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -92,12 +105,6 @@ class LinkLint(WorkloadCase):
         self.put("projects/l.md", fm("L") + "\nsee [[how]]\n")
         r = self.b("check")
         self.assertEqual(r.returncode, 0, r.stderr)
-
-    def test_a_broken_path_form_link_fails(self):
-        self.put("projects/l.md", fm("L") + "\nsee [[goals/dup]]\n")
-        r = self.b("check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("error: projects/l.md: broken link [[goals/dup]] — no such page", r.stderr)
 
     def test_the_health_token_counts_them(self):
         r = self.b("health", "--no-fetch", "--json")
