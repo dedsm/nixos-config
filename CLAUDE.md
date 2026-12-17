@@ -140,6 +140,12 @@ sudo darwin-rebuild switch --flake .#morgoth
 # Update flake inputs
 nix flake update
 
+# Update everything and rebuild this machine: nix flake update, then
+# scripts/update-packages.sh, then nixos-rebuild (--sudo, so only activation
+# runs as root) or sudo darwin-rebuild, shown through `nom` (run with `nix shell`, not installed).
+# Modes: switch (default), boot (NixOS only), build; --no-update, --host, -n
+scripts/update-system
+
 # Check flake without building
 nix flake check --no-build
 

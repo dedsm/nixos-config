@@ -47,6 +47,7 @@ pkgs/                    # Custom package overlays (pkgs.local.*)
 └── default.nix            # The overlay itself
 
 scripts/                 # Maintenance scripts
+├── update-system          # flake update + update-packages + rebuild (switch/boot/build), through nom
 ├── update-packages.sh     # Bump every hand-pinned source (`--list` to see them)
 ├── updaters/              # Per-thing updaters run by the above (update-<name>.sh)
 └── power-summary.sh, sleep-drain-test.sh   # Diagnostics
@@ -99,6 +100,10 @@ After the first switch, select the US AltGr International layout under System Se
 ```bash
 sudo nixos-rebuild switch --flake .#manwe     # NixOS
 sudo darwin-rebuild switch --flake .#morgoth  # Darwin
+
+# Or update and rebuild in one step (flake update, update-packages.sh, then
+# switch/boot/build; `--help` lists the options, `--no-update` just rebuilds)
+scripts/update-system
 
 nix flake check --no-build                    # Validate without building
 nix flake update                              # Bump input pins

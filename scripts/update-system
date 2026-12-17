@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+#
+# Update everything and rebuild this machine in one go:
+#
+#   1. nix flake update              (skip with --skip-flake)
+#   2. scripts/update-packages.sh    (skip with --skip-packages)
+#   3. nixos-rebuild / darwin-rebuild <mode>, shown through nom (run via nix shell)
+#
+# Usage:
+#   scripts/update-system [switch|boot|build] [options]
+#
+#   switch   build and activate now (default)
+#   boot     build and activate on next boot (NixOS only)
+#   build    build only, activate nothing
+#
+# Options:
+#   --skip-flake       don't run `nix flake update`
+#   --skip-packages    don't run scripts/update-packages.sh
+#   --no-update        both of the above: just rebuild
+#   --host <name>      flake output to build (default: `hostname -s` on Linux,
+#                      morgoth on macOS)
+#   -n, --dry-run      print the commands instead of running them
+#
+# Privilege: on NixOS the rebuild runs as you and `nixos-rebuild --sudo` elevates
+# only the activation step; on macOS darwin-rebuild itself runs under sudo (it
+# insists on root to activate; `build` needs none).
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_DIR"
+
+mode=switch
+update_flake=1
+update_packages=1
+dry_run=0
+host=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    switch | boot | build) mode="$1" ;;
+    --skip-flake) update_flake=0 ;;
+    --skip-packages) update_packages=0 ;;
+    --no-update) update_flake=0 update_packages=0 ;;
+    --host)
+      host="${2:?--host needs a name}"
+      shift
+      ;;
+    -n | --dry-run) dry_run=1 ;;
+    -h | --help)
+      sed -n '2,/^set -/p' "$0" | sed '$d; s/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "update-system: unknown argument '$1' (try --help)" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+os="$(uname -s)"
+case "$os" in
+  Linux) rebuild=nixos-rebuild default_host="$(hostname -s)" ;;
+  Darwin) rebuild=darwin-rebuild default_host=morgoth ;;
+  *)
+    echo "update-system: unsupported OS $os" >&2
+    exit 1
+    ;;
+esac
+host="${host:-$default_host}"
+
+if [ "$os" = Darwin ] && [ "$mode" = boot ]; then
+  echo "update-system: 'boot' is NixOS only; darwin-rebuild has no such mode" >&2
+  exit 2
+fi
+
+# Print a command; run it unless this is a dry run.
+run() {
+  printf '+ %s\n' "$*"
+  if [ "$dry_run" -eq 0 ]; then "$@"; fi
+}
+
+if [ "$update_flake" -eq 1 ]; then run nix flake update; fi
+if [ "$update_packages" -eq 1 ]; then run scripts/update-packages.sh; fi
+
+cmd=()
+if [ "$os" = Linux ]; then
+  cmd=(nixos-rebuild "$mode" --sudo --flake ".#$host")
+elif [ "$mode" = build ]; then
+  cmd=(darwin-rebuild build --flake ".#$host")
+else
+  cmd=(sudo darwin-rebuild "$mode" --flake ".#$host")
+fi
+
+# nom reads nix's structured log (the rebuild tools pass these flags on to nix)
+# and shows what is built, fetched and how long each takes. It is not installed:
+# `nix shell` fetches it from the flake registry's nixpkgs when needed.
+# Take the sudo password now so its prompt doesn't land in the middle of nom's
+# redraw (darwin-rebuild runs entirely under sudo).
+if [ "$dry_run" -eq 0 ] && [ "${cmd[0]}" = sudo ]; then sudo -v; fi
+printf '+ %s --log-format internal-json -v 2>&1 | nix shell nixpkgs#nix-output-monitor -c nom --json\n' "${cmd[*]}"
+if [ "$dry_run" -eq 0 ]; then
+  "${cmd[@]}" --log-format internal-json -v 2>&1 |
+    nix shell nixpkgs#nix-output-monitor -c nom --json
+fi
