@@ -27,7 +27,7 @@ let
   # is a libsecret one, so macOS (Keychain) gets the package as it is.
   # unfree (lib/pkgs.nix)
   idePkg =
-    if pkgs.stdenv.isLinux then
+    if pkgs.stdenv.hostPlatform.isLinux then
       pkgs.unstable.antigravity-ide.override {
         commandLineArgs = "--password-store=gnome-libsecret";
       }
