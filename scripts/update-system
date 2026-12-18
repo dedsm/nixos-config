@@ -21,8 +21,9 @@
 #                      morgoth on macOS)
 #   -n, --dry-run      print the commands instead of running them
 #
-# Privilege: on NixOS the rebuild runs as you and `nixos-rebuild --sudo` elevates
-# only the activation step; on macOS darwin-rebuild itself runs under sudo (it
+# Privilege: on NixOS the build runs as you, through nom, and a second, plain
+# `nixos-rebuild --sudo` elevates
+# only the activation step (so its password prompt is not hidden by nom); on macOS darwin-rebuild itself runs under sudo (it
 # insists on root to activate; `build` needs none).
 set -euo pipefail
 
@@ -83,23 +84,33 @@ run() {
 if [ "$update_flake" -eq 1 ]; then run nix flake update; fi
 if [ "$update_packages" -eq 1 ]; then run scripts/update-packages.sh; fi
 
-cmd=()
-if [ "$os" = Linux ]; then
-  cmd=(nixos-rebuild "$mode" --sudo --flake ".#$host")
-elif [ "$mode" = build ]; then
-  cmd=(darwin-rebuild build --flake ".#$host")
-else
-  cmd=(sudo darwin-rebuild "$mode" --flake ".#$host")
-fi
-
 # nom reads nix's structured log (the rebuild tools pass these flags on to nix)
 # and shows what is built, fetched and how long each takes. It is not installed:
 # `nix shell` fetches it from the flake registry's nixpkgs when needed.
-# Take the sudo password now so its prompt doesn't land in the middle of nom's
-# redraw (darwin-rebuild runs entirely under sudo).
-if [ "$dry_run" -eq 0 ] && [ "${cmd[0]}" = sudo ]; then sudo -v; fi
-printf '+ %s --log-format internal-json -v 2>&1 | nix shell nixpkgs#nix-output-monitor -c nom --json\n' "${cmd[*]}"
-if [ "$dry_run" -eq 0 ]; then
-  "${cmd[@]}" --log-format internal-json -v 2>&1 |
-    nix shell nixpkgs#nix-output-monitor -c nom --json
+#
+# Anything that may prompt for a password must stay out of the nom pipe: its
+# stderr goes into nom, so the prompt would be swallowed and the run would look
+# hung. On NixOS the build therefore runs first through nom (`nixos-rebuild
+# build` needs no root), and the activation step then runs on its own: the
+# result is already built, so it is quick and sudo's prompt is visible. On macOS
+# darwin-rebuild runs entirely under sudo, so take the password up front.
+through_nom() {
+  printf '+ %s --log-format internal-json 2>&1 | nix shell nixpkgs#nix-output-monitor -c nom --json\n' "$*"
+  if [ "$dry_run" -eq 0 ]; then
+    "$@" --log-format internal-json 2>&1 |
+      nix shell nixpkgs#nix-output-monitor -c nom --json
+  fi
+}
+
+if [ "$os" = Linux ]; then
+  # No -v: nixos-rebuild-ng turns it into debug logging of every subprocess.
+  through_nom nixos-rebuild build --flake ".#$host"
+  if [ "$mode" != build ]; then
+    run nixos-rebuild "$mode" --sudo --flake ".#$host"
+  fi
+elif [ "$mode" = build ]; then
+  through_nom darwin-rebuild build --flake ".#$host" -v
+else
+  if [ "$dry_run" -eq 0 ]; then sudo -v; fi
+  through_nom sudo darwin-rebuild "$mode" --flake ".#$host" -v
 fi
