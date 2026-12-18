@@ -39,6 +39,9 @@
     dms.enable = true;
   };
 
+  # MakeMKV talks to the optical drive through SCSI generic (/dev/sg*).
+  boot.kernelModules = [ "sg" ];
+
   users.users.david = {
     isNormalUser = true;
     extraGroups = [
@@ -50,6 +53,7 @@
       "lp"
       "scanner"
       "uinput" # solaar
+      "cdrom" # makemkv: optical drive access
     ];
   };
 
@@ -95,6 +99,7 @@
           })
           pkgs.unstable.synology-drive-client # unfree (lib/pkgs.nix)
           pkgs.unstable.ledger-live-desktop
+          pkgs.unfree.makemkv # unfree (lib/pkgs.nix)
         ];
       };
     root = ../../users/root.nix;

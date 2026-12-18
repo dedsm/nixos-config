@@ -42,10 +42,17 @@ let
       "1password-cli"
       # modules/nixos/printing (Epson driver)
       "epson_201207w"
+      # manwe's home.packages in hosts/manwe
+      "makemkv"
     ];
   };
   localpkgs = import ../pkgs { unstablePkgs = unstablePkgs; };
   overlay = final: prev: {
+    # Home Manager's programs.neovim wraps the unstable neovim-unwrapped
+    # (modules/home/nvim) with pkgs.wrapNeovimUnstable. The stable wrapper
+    # removes share/applications/nvim.desktop, which unstable renamed to
+    # org.neovim.nvim.desktop, so the wrapper must come from the same set.
+    inherit (unstablePkgs) wrapNeovimUnstable neovimUtils;
     unstable = unstablePkgs;
     unfree = unfreePkgs;
     local = localpkgs final prev;
