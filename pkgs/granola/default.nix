@@ -45,14 +45,14 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "granola";
-  version = "7.907.0";
+  version = "7.971.2";
 
   # The macOS auto-update payload, which is what the in-app updater installs: a
   # versioned universal .zip (the .dmg on the website is LZFSE-compressed APFS,
   # which needs a recent 7zz). The hash is the feed's own sha512.
   src = fetchurl {
     url = "https://dr2v7l5emb758.cloudfront.net/${finalAttrs.version}/Granola-${finalAttrs.version}-mac-universal.zip";
-    hash = "sha512-p7OVyFLtmiqFGBae+QnbQY6MTPVx2pXQwz98UlGltoCVnEbTqnNb7QB35lGDNR3VOxXL4AL1Bskln//8UxI5ow==";
+    hash = "sha512-7aNJGiK5pVNBEGIDileYFfZO3LC3oep0Cc3NFSdkEI5yCuTLm9XXsc9yyoAD6T0ik+YzfHeD90+Rtx3IQv97hA==";
   };
 
   nativeBuildInputs = [
