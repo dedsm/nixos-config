@@ -190,6 +190,8 @@ let
   mkClaudeHealthHook =
     brain:
     pkgs.writeShellScript "claude-brain-health" ''
+      # SKIP_BRAIN_HOOK in the environment (any value): say nothing.
+      [ -z "''${SKIP_BRAIN_HOOK+x}" ] || exit 0
       input=
       [ -t 0 ] || input=$(cat 2>/dev/null) || true
       dir=$(printf '%s' "$input" | ${jq} -r '.cwd // empty' 2>/dev/null) || true
@@ -211,6 +213,7 @@ let
   mkAntigravityHealthHook =
     brain:
     pkgs.writeShellScript "antigravity-brain-health" ''
+      [ -z "''${SKIP_BRAIN_HOOK+x}" ] || { echo '{}'; exit 0; }
       input=
       [ -t 0 ] || input=$(cat 2>/dev/null) || true
       dir=$(printf '%s' "$input" | ${jq} -r '.cwd // .workspaceRoot // .workspace_root // .workspacePath // empty' 2>/dev/null) || true
@@ -264,6 +267,11 @@ let
       [ -z "$got" ] || { echo "clean: claude hook output: $got"; exit 1; }
       got=$(echo '{}' | ${mkAntigravityHealthHook clean})
       [ "$got" = '{}' ] || { echo "clean: antigravity hook output: $got"; exit 1; }
+      # SKIP_BRAIN_HOOK (even empty): both hooks silent, even where health would fail.
+      got=$(echo '{}' | SKIP_BRAIN_HOOK=1 ${mkClaudeHealthHook crash})
+      [ -z "$got" ] || { echo "skip: claude hook output: $got"; exit 1; }
+      got=$(echo '{}' | SKIP_BRAIN_HOOK= ${mkAntigravityHealthHook crash})
+      [ "$got" = '{}' ] || { echo "skip: antigravity hook output: $got"; exit 1; }
       touch $out
     '';
 
