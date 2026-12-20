@@ -12,7 +12,7 @@ what the switch from brain changed here, and how to move a store across.
 - **The `pinax` flake input** (`github:dedsm/pinax`, locked in `flake.lock`), with `nixpkgs` following this flake's
   `nixpkgs` (the stable channel the system runs) and `home-manager` following ours (Pinax uses it only for its own
   checks). The package is therefore built with the Rust toolchain, git, git-crypt, dstask and gnupg of the same
-  channel as the `dstask` and `git-crypt` on `PATH`, and has no binary cache: the first rebuild after a bump compiles it (crane builds the
+  channel as the `git-crypt` on `PATH` (the `dstask` on `PATH` is the package's own, which the module installs), and has no binary cache: the first rebuild after a bump compiles it (crane builds the
   crates' dependencies in one derivation and Pinax in another, so a bump that leaves Pinax's `Cargo.lock` alone recompiles only Pinax).
 - **Updating**: `nix flake update pinax` (or `scripts/update-system`, which updates every input), then rebuild. It is
   a flake input, so `scripts/update-packages.sh` has nothing to do with it.
@@ -33,7 +33,8 @@ The agent-harness module turns it on through its `pinax` plugin, one flag per ha
 | `~/.claude/skills/pinax/`, `~/.local/bin/claude-pinax-health.sh` | Pinax's module, when the Claude Code flag holds (set here) |
 | The SessionStart entry in `~/.claude/settings.json` | the claude-code module's merge, from Pinax's read-only `programs.pinax.claudeCode.sessionStart` |
 | `~/.gemini/config/plugins/pinax/` (skill and SessionStart hook) | Pinax's module, when the Antigravity flag holds (set here) |
-| `dstask` and `dstask-note` on `PATH` | `users/david/shared.nix`, as before |
+| `dstask` on `PATH` | Pinax's module: the dstask the package is built with, the same store path |
+| `dstask-note` on `PATH` | `users/david/shared.nix`, as before (built from the same `pkgs.dstask`) |
 
 `checks.<system>.pinax-wiring` (`modules/home/agent-harness/pinax-checks.nix`) evaluates each host with the flags
 flipped and fails evaluation if the wiring is wrong; Pinax's own flake checks its package, module and hook scripts.
@@ -52,7 +53,7 @@ flipped and fails evaluation if the wiring is wrong; Pinax's own flake checks it
 | `modules/home/claude-code/default.nix` | spliced in brain's entry | unchanged code; splices in Pinax's (comment updated) |
 | `modules/home/herdr/` | installed the brain space (mods, three keys), carried `BRAIN_DIR` in the resume report, packaging checks | retires the space's keys and mods on every switch; carries `PINAX_DIR` instead; `packaging-checks.nix` removed. See [`herdr.md`](./herdr.md), "The brain space, removed" |
 | `pkgs/dstask-note/` | the brain skill sent agents to it for notes | stays: Pinax's skill forbids a headless `dstask note` but names no way to write one, and this is the one that works |
-| `users/david/shared.nix` | `agent-harness.brain.antigravity` | `agent-harness.pinax.antigravity`; `dstask` and `dstask-note` stay |
+| `users/david/shared.nix` | `agent-harness.brain.antigravity` | `agent-harness.pinax.antigravity`; `dstask` now comes from Pinax's module, `dstask-note` stays |
 
 What the first switch to Pinax does on a machine: Home Manager removes brain's links (`~/.claude/skills/brain`,
 `~/.local/bin/claude-brain-health.sh`, `~/.gemini/config/plugins/brain`) and its `brain-health` timer or agent; the
