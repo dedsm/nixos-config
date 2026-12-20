@@ -12,13 +12,13 @@
 # options there. Upstream as-is here. See docs/herdr.md, "herdr-desktop (trial)".
 vimUtils.buildVimPlugin {
   pname = "herdr-app-edge-nav";
-  version = "0-unstable-2026-11-09";
+  version = "0-unstable-2026-12-20";
 
   src = fetchFromGitHub {
     owner = "sebcbi1";
     repo = "herdr-app-edge-nav";
-    rev = "94b698f87c938c05bdbb33778f1deb8249280c88";
-    hash = "sha256-9LYvGWOxq+0MT4zmHu5FS+vlTYOXPkj435dcDy4OSN8=";
+    rev = "53d9fb5d24a29c515d14f1a20d8a534f681a4ccc";
+    hash = "sha256-nLUmOfjmlK5WcpSQij7Po/ToahoR7i3GAb6xp629iUo=";
   };
 
   # Upstream tags nothing, so the pin follows the default branch and the version
