@@ -67,13 +67,10 @@ let
     hooks = {
       Stop = [ ];
 
-      # Owned by the agent-harness module (the rtk rewrite hook, when its
-      # `agent-harness.rtk.claude-code` flag is on). An empty list when off,
-      # which clears the entry: see the note on Notification below.
-      PreToolUse = agentHarness.claudeCode.preToolUse;
-      # Likewise, from `agent-harness.rtk-posthook.claude-code`. Owned outright
-      # like the keys below, so an entry something else adds here is replaced.
-      PostToolUse = agentHarness.claudeCode.postToolUse;
+      # Hooks an earlier generation installed here are gone; `[ ]` makes the merge
+      # clear what it wrote into settings.json.
+      PreToolUse = [ ];
+      PostToolUse = [ ];
 
       # Desktop notification on permission prompts, idle and completion.
       # Herdr (herdr-desktop) draws its own toasts inside its window but sends

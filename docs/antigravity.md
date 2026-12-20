@@ -12,7 +12,7 @@ Antigravity 2.0 split the product into three separately-shipped artifacts, and t
 
 The three binaries don't collide, so all of them can be on `PATH` at once. All three are unfree binaries, named on `pkgs.unstable`'s allowlist in [`lib/pkgs.nix`](../lib/pkgs.nix).
 
-The rtk + direnv `run_command` hook plugin under `~/.gemini/config/plugins/` isn't installed by this module but by the agent-harness one, switchable via `agent-harness.rtk.antigravity` and `agent-harness.direnv.antigravity` — see [`agent-harness.md`](./agent-harness.md).
+The direnv `run_command` hook plugin under `~/.gemini/config/plugins/` isn't installed by this module but by the agent-harness one, switchable via `agent-harness.direnv.antigravity` — see [`agent-harness.md`](./agent-harness.md).
 
 ## Why unstable, and the input it replaced
 

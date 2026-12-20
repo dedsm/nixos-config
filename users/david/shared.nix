@@ -22,12 +22,7 @@
     # only takes effect where that harness's own module is enabled (all
     # default to true). See docs/agent-harness.md.
     agent-harness = {
-      rtk = {
-        claude-code = true;
-        antigravity = true;
-      };
       direnv.antigravity = true;
-      rtk-posthook.claude-code = true;
       brain.antigravity = true;
     };
   };

@@ -49,7 +49,7 @@ in
       ++ lib.optional ideEnable idePkg
       ++ lib.optional cliEnable pkgs.unstable.antigravity-cli; # unfree (lib/pkgs.nix)
 
-    # The rtk/direnv run_command hook plugin is installed by the agent-harness
+    # The direnv run_command hook plugin is installed by the agent-harness
     # module, not here. See docs/agent-harness.md.
   };
 }

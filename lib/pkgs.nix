@@ -19,8 +19,6 @@ let
     config.allowUnfreePredicate = allowOnly [
       # modules/home/claude-code (both hosts)
       "claude-code"
-      # modules/home/agent-harness: BUSL-1.1 since 1.0, see docs/agent-harness.md
-      "rtk"
       # pkgs.local.granola (manwe)
       "granola"
       # modules/home/antigravity (manwe)

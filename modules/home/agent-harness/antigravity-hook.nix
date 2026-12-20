@@ -1,13 +1,8 @@
-# Antigravity's run_command PreToolUse hook. It is the one place two plugins
-# meet: rtk rewrites the command first (`git status` -> `rtk git status`), then
-# the direnv prefix wraps the result so per-project devShells (e.g. a flake
-# providing xelatex) are active for the agent's commands. They must be one
-# hook rather than one per plugin, since the direnv wrap has to see rtk's
-# rewrite. Either half drops out when its plugin is off.
+# Antigravity's run_command PreToolUse hook: prefixes the agent's commands with the
+# direnv export, so per-project devShells (e.g. a flake providing xelatex) are
+# active for them.
 {
   pkgs,
-  rtkPkg,
-  rtk,
   direnv,
   direnvPkg,
 }:
@@ -18,7 +13,6 @@ pkgs.writeScript "antigravity-pre-tool-use" ''
   #!${pkgs.python3}/bin/python3
   import sys, json, subprocess
 
-  RTK = ${if rtk then pyStr "${rtkPkg}/bin/rtk" else "None"}
   DIRENV = ${if direnv then pyStr "${direnvPkg}/bin/direnv" else "None"}
 
   raw = sys.stdin.read()
@@ -38,21 +32,7 @@ pkgs.writeScript "antigravity-pre-tool-use" ''
       sys.exit(0)
 
   res = {}
-  if RTK:
-      try:
-          proc = subprocess.run(
-              [RTK, "hook", "antigravity"],
-              input=raw,
-              text=True,
-              capture_output=True,
-              timeout=5
-          )
-          if proc.returncode == 0 and proc.stdout.strip():
-              res = json.loads(proc.stdout)
-      except Exception:
-          pass
-
-  rewritten = res.get("overwrite", {}).get("CommandLine") or cmd
+  rewritten = cmd
   res.setdefault("decision", "allow")
 
   if DIRENV:
