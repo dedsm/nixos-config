@@ -147,6 +147,10 @@ nix flake update
 # Modes: switch (default), boot (NixOS only), build; --no-update, --host, -n
 scripts/update-system
 
+# Try Pinax on a copy of ~/brain before adopting it: brain's views against Pinax's, a write through the gate, and
+# going back to brain rehearsed (docs/pinax.md, "Trying Pinax on a copy")
+scripts/pinax-trial.sh
+
 # Check flake without building
 nix flake check --no-build
 

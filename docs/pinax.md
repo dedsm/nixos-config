@@ -66,38 +66,33 @@ move; nothing reads them otherwise.
 
 ## Trying Pinax on a copy
 
-On a copy, so nothing reaches `~/brain`, its remote or this machine's configuration. brain's CLI comes from this repo
-(`nix run .#brain`), since the switch took it off `PATH`. Run from the nixos-config checkout:
+On a copy, so nothing reaches `~/brain`, its remote or this machine's configuration. Once the machine runs the switch
+and `~/brain` is unlocked and committed, run from the nixos-config checkout:
 
 ```bash
-trial=~/tmp/pinax-trial; mkdir -p ~/tmp
-git -C ~/brain status --short                      # must be empty: a clone takes commits only
-(umask 077; git -C ~/brain crypt export-key ~/tmp/brain.key)   # the store's key: no GPG needed
-pinax clone ~/brain "$trial" --key-file ~/tmp/brain.key
-rm ~/tmp/brain.key
-git -C "$trial" remote remove origin               # no auto-push from the copy
-
-# brain's view of the copy, before it is adopted
-mkdir -p ~/tmp/compare
-nix run .#brain -- --store "$trial" day   > ~/tmp/compare/brain-day.txt
-nix run .#brain -- --store "$trial" check > ~/tmp/compare/brain-check.txt 2>&1
-nix run .#brain -- --store "$trial" q     > ~/tmp/compare/brain-q.txt
-
-pinax --store "$trial" sync --dry-run              # the plan, nothing changed
-pinax --store "$trial" sync                        # the adoption commit (not pushed: no remote)
-
-pinax --store "$trial" day   > ~/tmp/compare/pinax-day.txt
-pinax --store "$trial" check > ~/tmp/compare/pinax-check.txt 2>&1
-pinax --store "$trial" q     > ~/tmp/compare/pinax-q.txt
-diff ~/tmp/compare/brain-day.txt ~/tmp/compare/pinax-day.txt   # and the same for check and q
+scripts/pinax-trial.sh          # --keep leaves the copies in ~/tmp/pinax-trial-run for a look
 ```
 
-- `pinax sync` lists the machine configuration to move (brain's `local.toml` table, its notify state), each with a
-  command. **Do not run those during the trial**: they move this machine's real configuration, which belongs to the
-  real adoption.
-- brain's `check` on the copy may name its commit hooks: `pinax clone` installed Pinax's. That line is expected.
-- Rehearse going back while the copy is there (see "Going back to brain"): revert the adoption commit on the copy
-  and commit the revert with brain, which is the one step of the rollback nobody has run yet.
+It exits 0 when the trial passed, 1 on a failed step or a difference left, 2 when a prerequisite is missing. In order:
+
+1. Copies `~/brain` into `~/tmp/pinax-trial-run/store` with `pinax clone` and a key file exported from `~/brain` (no
+   GPG prompt; the file is deleted on exit), and removes the copy's remote, so nothing it commits is pushed.
+2. Saves brain's `day`, `check`, `q`, `health`, `review` and `activity`, and `day`, `q` and `health` as `--json`, of the
+   copy. brain's CLI comes from this repo (`nix run .#brain`), since the switch took it off `PATH`.
+3. Adopts the copy with `pinax sync --dry-run`, then `pinax sync`: one adoption commit, the copy clean after it. The
+   machine moves `pinax sync` prints (brain's `local.toml` table, its notify state) are never run: they belong to the
+   real adoption.
+4. Saves Pinax's same views of the adopted copy and compares them with brain's, with what the switch changes on
+   purpose taken out: the name, the version, brain's "commit gate not installed" (brain runs after the clone installed
+   Pinax's hooks), the adoption's own log entry (and the oldest entry it pushes out of `review`), JSON's generation
+   time, and `day --json`'s action lists, empty in Pinax since they fed brain's herdr space. Every other line must
+   match. It also names one known Pinax defect, taken out of the comparison: when `PERSONAL.md` is brain's untouched
+   template, Pinax still points a session at it as the owner's instructions.
+5. Captures a note through Pinax and commits it through Pinax's gate, and checks it is stored encrypted.
+6. Rehearses going back to brain on a second clone of the adopted copy: `brain hooks --install`, a revert of the
+   adoption commit, `brain commit` of the revert, `brain check`, and `brain version` reading v22.
+
+Without `--keep` it deletes the copies at the end: they hold the store decrypted.
 
 ## Adopting the real store
 
@@ -139,8 +134,8 @@ table of the store it adopts, so a table for `~/brain` may not be named for `~/p
   with brain, in the old clone: roll the system back as above, `mv ~/brain.pre-pinax ~/brain`, `git -C ~/brain pull`,
   `git -C ~/brain revert --no-commit <the adoption commit>`, `brain commit $(git -C ~/brain diff --cached
   --name-only)`, `brain check`; the post-commit hook pushes it. Move `local.toml` and the notify state back the way
-  `pinax sync` moved them, and remove `~/pinax` on both machines. This is unrehearsed: try it on the trial copy first
-  (`nix run .#brain -- --store "$trial" hooks --install`, then the revert and commit with `--store "$trial"`).
+  `pinax sync` moved them, and remove `~/pinax` on both machines. `scripts/pinax-trial.sh` rehearses the revert and
+  brain's commit of it on a copy (step 6 above).
 
 ## What stayed of brain
 
