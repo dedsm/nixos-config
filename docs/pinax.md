@@ -10,9 +10,9 @@ what the switch from brain changed here, and how to move a store across.
 ## Where it comes from
 
 - **The `pinax` flake input** (`github:dedsm/pinax`, locked in `flake.lock`), with `nixpkgs` following this flake's
-  `unstable` (the channel Pinax's own flake tracks) and `home-manager` following ours (Pinax uses it only for its own
-  checks). The package is therefore built with the Rust toolchain, git, git-crypt, dstask and gnupg of the `unstable`
-  the rest of the system uses, and has no binary cache: the first rebuild after a bump compiles it (crane builds the
+  `nixpkgs` (the stable channel the system runs) and `home-manager` following ours (Pinax uses it only for its own
+  checks). The package is therefore built with the Rust toolchain, git, git-crypt, dstask and gnupg of the same
+  channel as the `dstask` and `git-crypt` on `PATH`, and has no binary cache: the first rebuild after a bump compiles it (crane builds the
   crates' dependencies in one derivation and Pinax in another, so a bump that leaves Pinax's `Cargo.lock` alone recompiles only Pinax).
 - **Updating**: `nix flake update pinax` (or `scripts/update-system`, which updates every input), then rebuild. It is
   a flake input, so `scripts/update-packages.sh` has nothing to do with it.

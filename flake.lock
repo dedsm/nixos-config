@@ -172,7 +172,7 @@
           "home-manager"
         ],
         "nixpkgs": [
-          "unstable"
+          "nixpkgs"
         ]
       },
       "locked": {

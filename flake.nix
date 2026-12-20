@@ -38,7 +38,7 @@
     # has; its home-manager input only serves its own checks.
     pinax = {
       url = "github:dedsm/pinax";
-      inputs.nixpkgs.follows = "unstable";
+      inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
   };
