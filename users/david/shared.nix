@@ -23,7 +23,7 @@
     # default to true). See docs/agent-harness.md.
     agent-harness = {
       direnv.antigravity = true;
-      brain.antigravity = true;
+      pinax.antigravity = true;
     };
   };
 
@@ -102,7 +102,9 @@
     krew
     prettier
 
-    # Personal task tracker (git-backed); used by the `brain` Claude skill.
+    # Personal task tracker (git-backed). The pinax skill has agents run
+    # `dstask` from PATH for personal tasks (Pinax's CLI reads them through
+    # the dstask compiled into it), so it stays installed here.
     # `dstask-note` wraps `dstask note` in a pty — the bare command
     # silently no-ops without a TTY (see pkgs/dstask-note/default.nix).
     dstask

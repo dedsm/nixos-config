@@ -49,20 +49,24 @@ in
         }
 
         run start
-        want "no BRAIN_DIR" claude --resume abc-123
+        want "no PINAX_DIR" claude --resume abc-123
 
-        run start BRAIN_DIR=
-        want "empty BRAIN_DIR" claude --resume abc-123
+        run start PINAX_DIR=
+        want "empty PINAX_DIR" claude --resume abc-123
 
+        run start PINAX_DIR=/scratch/store
+        want "PINAX_DIR set" env PINAX_DIR=/scratch/store claude --resume abc-123
+
+        # brain's variable is no longer carried: nothing installed reads it since the switch to Pinax
         run start BRAIN_DIR=/scratch/store
-        want "BRAIN_DIR set" env BRAIN_DIR=/scratch/store claude --resume abc-123
+        want "BRAIN_DIR set" claude --resume abc-123
 
         # a path with a space or a colon-free odd character survives (it is base64)
-        run start "BRAIN_DIR=/scratch/my store"
-        [ "$(argv | sed -n 2p)" = "BRAIN_DIR=/scratch/my store" ] || fail "BRAIN_DIR with a space"
+        run start "PINAX_DIR=/scratch/my store"
+        [ "$(argv | sed -n 2p)" = "PINAX_DIR=/scratch/my store" ] || fail "PINAX_DIR with a space"
 
         # the report is signed: SHA-256 of the body, ":" and the token
-        run start BRAIN_DIR=/scratch/store
+        run start PINAX_DIR=/scratch/store
         report=$(tr -d '\033' < "$tty" | sed 's/^\]7577;//; s/\\$//')
         body=''${report%:mac=*}
         mac=$(printf '%s:%s' "$body" tok | sha256sum | cut -c1-64)
@@ -75,7 +79,7 @@ in
         : > "$tty"
         printf '{"session_id":"abc-123","reason":"prompt_input_exit"}' \
           | env -i PATH="$PATH" OSC7577_TOKEN=tok CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_PID=$$ \
-              CLAUDE_HERDR_TTY="$tty" BRAIN_DIR=/scratch/store "$sh" ${hook} end
+              CLAUDE_HERDR_TTY="$tty" PINAX_DIR=/scratch/store "$sh" ${hook} end
         [ "$(field clear)" = 1 ] || fail "a quit must clear the report"
 
         # silent without a token, in a non-interactive session, or for an unknown verb

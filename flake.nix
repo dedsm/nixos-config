@@ -30,6 +30,17 @@
       url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Pinax, the second brain the coding agents keep: its package and Home
+    # Manager module, wired in by modules/home/agent-harness (docs/pinax.md).
+    # Follows `unstable`, the channel its own flake tracks, so its Rust
+    # toolchain, git, dstask and gnupg come from the nixpkgs the system already
+    # has; its home-manager input only serves its own checks.
+    pinax = {
+      url = "github:dedsm/pinax";
+      inputs.nixpkgs.follows = "unstable";
+      inputs.home-manager.follows = "home-manager";
+    };
   };
 
   outputs =
@@ -41,6 +52,7 @@
       hyprdynamicmonitors,
       hex,
       darwin,
+      pinax,
       self,
       ...
     }:
@@ -60,6 +72,7 @@
           hyprdynamicmonitors
           hex
           darwin
+          pinax
           self
           ;
       };
@@ -103,33 +116,45 @@
           evaluates = p: (builtins.tryEval (p.drvPath or null)).success;
         in
         lib.filterAttrs (_: p: lib.isDerivation p && evaluates p) pkgs.local
+        // {
+          # The CLI of the brain store Pinax replaced, built from the source
+          # kept as the reference (modules/home/agent-harness/skills/brain) and
+          # installed nowhere: `nix run .#brain -- <verb>` reads a brain store
+          # beside Pinax, to compare the two on a copy (docs/pinax.md). Its
+          # `brain edit` fallback is unstable's Neovim: stable's wrapper does
+          # not build (the reason modules/home/nvim wraps with unstable's).
+          # mainProgram, because the derivation is named brain-cli.
+          brain = lib.addMetaAttrs { mainProgram = "brain"; } (
+            (import ./modules/home/agent-harness/brain.nix {
+              inherit pkgs;
+              nvim = pkgs.unstable.neovim;
+            }).cli
+          );
+        }
       );
 
-      # The brain CLI's test suite (docs/brain-skill.md, "Writing tests"):
-      # `nix build .#checks.<system>.brain` runs every test, `brain-fast` the
-      # fast tier only, both in parallel on the builder's cores. The CLI's own
-      # build runs none, so a rebuild never waits on the suite.
+      # brain's test suite (`brain`, `brain-fast`) and the brain space's
+      # packaging checks (`brain-herdr`) left with the switch to Pinax, whose
+      # own flake checks its package, module and hooks (docs/pinax.md).
       checks = lib.genAttrs supportedSystems (
         system:
         let
-          brain = import ./modules/home/agent-harness/brain.nix { pkgs = mkPkgs system; };
+          host =
+            {
+              x86_64-linux = self.nixosConfigurations.manwe;
+              aarch64-darwin = self.darwinConfigurations.morgoth;
+            }
+            .${system};
         in
         {
-          brain = brain.tests;
-          brain-fast = brain.fastTests;
           # The herdr module's resume hook (modules/home/herdr/tests.nix).
           herdr-hook = (import ./modules/home/herdr/tests.nix { pkgs = mkPkgs system; }).claudeHook;
-          # How the brain space is wired into the host's Home Manager user (the toggle's default
-          # and assertions, evaluated with extendModules on this system's own host).
-          brain-herdr = import ./modules/home/herdr/packaging-checks.nix {
-            inherit lib;
+          # How Pinax is wired into the host's Home Manager user (the per-harness
+          # flags, the Claude Code hook, the notifier), evaluated with
+          # extendModules on this system's own host.
+          pinax-wiring = import ./modules/home/agent-harness/pinax-checks.nix {
+            inherit lib host;
             pkgs = mkPkgs system;
-            host =
-              {
-                x86_64-linux = self.nixosConfigurations.manwe;
-                aarch64-darwin = self.darwinConfigurations.morgoth;
-              }
-              .${system};
             user = "david";
           };
         }

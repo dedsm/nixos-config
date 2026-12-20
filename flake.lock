@@ -1,5 +1,20 @@
 {
   "nodes": {
+    "crane": {
+      "locked": {
+        "lastModified": 1797626930,
+        "narHash": "sha256-nyuiKlVSUR0uSPxoChkjRiOyr9zib9OAqIDFeCLYntU=",
+        "owner": "ipetkov",
+        "repo": "crane",
+        "rev": "d34be037e76a38deabf3b0e5605781e667f806f0",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ipetkov",
+        "repo": "crane",
+        "type": "github"
+      }
+    },
     "darwin": {
       "inputs": {
         "nixpkgs": [
@@ -150,6 +165,30 @@
         "type": "indirect"
       }
     },
+    "pinax": {
+      "inputs": {
+        "crane": "crane",
+        "home-manager": [
+          "home-manager"
+        ],
+        "nixpkgs": [
+          "unstable"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797791909,
+        "narHash": "sha256-/JFd6DteBc94kjGtaQMxrxB3OAQzjYrUrLxQHiRpGPw=",
+        "owner": "dedsm",
+        "repo": "pinax",
+        "rev": "36486c482f06c254d9261992377a4c0f409dbf41",
+        "type": "github"
+      },
+      "original": {
+        "owner": "dedsm",
+        "repo": "pinax",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "darwin": "darwin",
@@ -158,6 +197,7 @@
         "hyprdynamicmonitors": "hyprdynamicmonitors",
         "nixos-hardware": "nixos-hardware",
         "nixpkgs": "nixpkgs_2",
+        "pinax": "pinax",
         "unstable": "unstable"
       }
     },

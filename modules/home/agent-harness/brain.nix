@@ -1,7 +1,12 @@
 # The `brain` plugin's build products: the CLI, the per-harness SessionStart
-# health hooks and the notifier. Imported by ./default.nix, which installs
-# them. The ~/brain commit hooks are not products of this file: `brain hooks
-# --install` writes them (shims into the CLI). See docs/brain-skill.md.
+# health hooks and the notifier. Reference only since the switch to Pinax
+# (docs/pinax.md): nothing installs them, and the one product still exposed is
+# the CLI, as the flake's `packages.<system>.brain`, for reading a brain store
+# beside Pinax. `tests`/`fastTests` are no flake checks any more; their docs
+# tests pin docs/herdr.md to the brain space, which the switch removed, so they
+# pass only at the last brain commit. The ~/brain commit hooks are not
+# products of this file: `brain hooks --install` writes them (shims into the
+# CLI). See docs/brain-skill.md.
 {
   pkgs,
   # The editor `brain edit` falls back to: the user's configured Neovim (config,

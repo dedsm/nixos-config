@@ -99,8 +99,8 @@ let
         }
       ];
 
-      # The agent-harness module's (the brain plugin's health hook, when
-      # `agent-harness.brain.claude-code` is on) and other modules', through
+      # The agent-harness module's (Pinax's health hook, when
+      # `agent-harness.pinax.claude-code` is on) and other modules', through
       # `extraHooks` below. Unlike the keys above, SessionStart is SHARED:
       # tools' agent integrations install their own entries here, so the merge
       # script array-merges this key instead of letting `*` replace it — user

@@ -7,6 +7,7 @@
   unstable,
   hyprdynamicmonitors,
   hex,
+  pinax,
   ...
 }:
 {
@@ -32,5 +33,8 @@
     ../home
     hyprdynamicmonitors.homeManagerModules.default
     hex.homeManagerModules.default
+    # programs.pinax, off until set; modules/home/agent-harness turns it on
+    # per harness (docs/pinax.md).
+    pinax.homeManagerModules.default
   ];
 }

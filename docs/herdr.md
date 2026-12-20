@@ -22,9 +22,8 @@ Workspaces are called *spaces*, and plugins are JavaScript *mods*. The app's gui
 own files is `~/.config/herdr-app/AGENTS.md`, rewritten on every start; `herdr-app --skill`
 is the short version for agents.
 
-The brain store gets a space of its own in herdr-desktop (brain v21): see
-[`brain-space.md`](./brain-space.md) for what the CLI computes for it (`brain ui` and the read models), the mods
-that draw it (`skills/brain/herdr-mod/`, installed by this module, see below) and how its tabs follow the store, how its buttons run `brain do`, how it captures into the inbox and hands work to the store's Claude session.
+The brain store had a space of its own in herdr-desktop (brain v21), installed by this module. It went
+with the switch from brain to Pinax, which ships no herdr mod: see "The brain space, removed" below.
 
 It coexists with tmux (`dedsm.tmux`): separate programs, separate servers.
 
@@ -108,35 +107,32 @@ watches these files and rewrites some of them.
   rewrite still makes the app reload them). The mod folder is replaced whole, keyed on its
   store path in `~/.local/state/herdr-desktop/edge-nav.source`; the app does not hot-reload
   a symlinked mod folder.
-- **The brain space's mods are copied the same way** (`dedsm.herdr.brain`, below): one folder per
-  mod in `mods/` (`brain`, `brain-open`, `brain-capture`, `brain-undo`, `brain-session`), each replaced whole when its
-  store path changed, keyed on a stamp per folder, `~/.local/state/herdr-desktop/brain-mod-<name>.source`.
-  With the option off, the folders that have a stamp are removed (and their stamps); a folder
-  without a stamp, and every `brain-store-*` folder, is never touched.
+- **The brain space's mods are removed**, not installed: every folder in `mods/` whose stamp,
+  `~/.local/state/herdr-desktop/brain-mod-<name>.source`, says this module put it there goes with its
+  stamp, on every switch (a no-op once done); a folder without a stamp, and every `brain-store-*` folder,
+  is never touched. See "The brain space, removed".
 
-## The brain space
+## The brain space, removed
 
-`dedsm.herdr.brain.enable` installs the brain store's UI ([`brain-space.md`](./brain-space.md)):
-the mods of `modules/home/agent-harness/skills/brain/herdr-mod/`, assembled at build time into one folder
-per mod, each with `config.js` naming this build's `brain` and `nvim` by store path (never `PATH`,
-and no store: the mods work in the CLI's own, `BRAIN_DIR` or `~/brain`). It is **on by default** when
-`dedsm.herdr.enable` is set and the `brain` plugin is active for at least one harness
-(`dedsm.agent-harness.brainActive`, read-only), and off otherwise; setting it on without either is an
-assertion failure. `users/david/shared.nix` has no line for it. `dedsm.herdr.brain.modsPackage` is the
-read-only folder it installs from.
+Until the switch to Pinax ([`pinax.md`](./pinax.md)), `dedsm.herdr.brain.enable` installed the brain
+store's UI as a herdr space ([`brain-space.md`](./brain-space.md)): the mods of
+`modules/home/agent-harness/skills/brain/herdr-mod/`, which run the `brain` CLI, and three global keys,
+`ctrl-shift-a` (the space), `ctrl-shift-i` (capture) and `ctrl-shift-s` (the session over the tab in
+front). Pinax ships no herdr mod and has none of the read models or write verbs the mods drive
+(`brain ui`, `brain do`, `pages`, `inbox`, `edit`), so the option, the mods and the keys are gone, and
+`dedsm.herdr.brain` is no longer an option (setting it is an evaluation error).
 
-- **Keys**, merged into `keys.json` like the others: **`ctrl-shift-a`** opens the brain space
-  (`mod.open:brain-open`), **`ctrl-shift-i`** opens the capture dialog (`mod.open:brain-capture`) and
-  **`ctrl-shift-s`** shows the brain session over the tab in front, or closes it
-  (`mod.open:brain-session`), on both hosts (they run `mod.open` on the overlay mods, because
-  `<mod>.<command>` reaches only a shown copy). All three are free in herdr's shipped `keys.json`; the
-  build checks that and fails, naming the key, if a herdr release binds one. A binding of your own on
-  one of them is replaced at the next switch, with a warning. Turning the option off removes exactly
-  these three bindings (a key whose value is still `mod.open:brain-open`, `brain-capture` or
-  `brain-session`). To rebind: change the `brainKeys` set in the
-  module, or bind the mods' `mod.open:…` commands to other keys in `keys.json` (the module only
-  reasserts its own three).
-- **Resume carries the store**: see "Resuming Claude Code".
+What herdr does after the switch:
+
+- **No brain space.** Herdr is a plain terminal host again; Pinax is used from its CLI and the agents'
+  skill. A brain space left open in a window has no mods to draw it; close its tab.
+- **Its keys are retired** on every switch: exactly the bindings this module made (a key whose value is
+  still `mod.open:brain-open`, `mod.open:brain-capture` or `mod.open:brain-session`) are dropped from
+  `keys.json`, so `ctrl-shift-a`, `ctrl-shift-i` and `ctrl-shift-s` fall back to whatever herdr's own
+  `keys.json` gives them (none of the three was bound there while the space existed). A binding of
+  your own on those keys is kept.
+- **Its mods are removed** by their stamps (see "What the module writes, and how").
+- **Resume carries `PINAX_DIR`, not `BRAIN_DIR`**: see "Resuming Claude Code".
 
 ## Keys
 
@@ -234,11 +230,13 @@ binary; it does know OSC 7501), so the module reports for it, from Claude's own 
   (`/exit`, ctrl-d, logout) or a switch (`/clear`, `/resume`, whose next session reports
   itself) withdraws it. The protocol says the same: never clear on SIGHUP or SIGTERM.
 
-A session started by the brain space has `BRAIN_DIR` in its environment (its argv is `env
-BRAIN_DIR=<store> <agent>`), and the hook reports **`env BRAIN_DIR=<value> claude --resume <id>`** when
-`BRAIN_DIR` is set and `claude --resume <id>` otherwise: after a reboot or logout the session comes back
-working in the same store, not in the default one. (`CLAUDE_HERDR_TTY`, a file to write the report to,
-is the hook's test seam; `nix build .#checks.<system>.herdr-hook` runs the hook against one.)
+A session started with `PINAX_DIR` in its environment (working in a Pinax store other than `~/pinax`)
+has the hook report **`env PINAX_DIR=<value> claude --resume <id>`**, and `claude --resume <id>`
+otherwise: after a reboot or logout the session comes back working in the same store, not in the
+default one. Until the switch to Pinax it was `BRAIN_DIR`, set by the brain space; nothing installed
+reads that now, so it is no longer carried (a report a terminal still holds from before the switch
+replays as it was, harmlessly). (`CLAUDE_HERDR_TTY`, a file to write the report to, is the hook's test
+seam; `nix build .#checks.<system>.herdr-hook` runs the hook against one.)
 
 A session killed with its terminal comes back as the same conversation, in every pane at
 once after a reboot, without anyone at the keyboard; leaving Claude afterwards drops you at

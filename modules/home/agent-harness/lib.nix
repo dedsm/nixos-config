@@ -18,26 +18,17 @@ let
   flagOn = plugin: harness: config.dedsm.${harness}.enable && cfg.${plugin}.${harness};
   active = lib.mapAttrs (plugin: harnesses: lib.genAttrs harnesses (flagOn plugin)) supported;
 
-  brainHealthCommand = "~/.local/bin/claude-brain-health.sh";
-
 in
 {
   inherit active supported;
 
-  # The brain plugin's health hook. SessionStart is shared with other tools'
-  # entries, so the claude-code merge array-merges it, dropping any stale copy
-  # of a managed entry by its ~/.local/bin/claude-* command path — which
-  # therefore stays stable across rebuilds (./default.nix links the script
-  # there), and which also removes a previously merged entry once the flag is
-  # off.
-  claudeCode.sessionStart = lib.optional active.brain.claude-code {
-    # Deliberately not "compact": the line would repeat mid-task.
-    matcher = "startup|resume|clear";
-    hooks = [
-      {
-        type = "command";
-        command = brainHealthCommand;
-      }
-    ];
-  };
+  # The pinax plugin's health hook, as Pinax's module exposes it (read-only,
+  # `[ ]` unless programs.pinax and its Claude Code part are on, which
+  # ./default.nix sets from `active.pinax.claude-code`). SessionStart is shared
+  # with other tools' entries, so the claude-code merge array-merges it,
+  # dropping any stale copy of a managed entry by its ~/.local/bin/claude-*
+  # command path. Pinax links its script at ~/.local/bin/claude-pinax-health.sh,
+  # inside that prefix, so a rebuild replaces its entry, a flag turned off
+  # removes it, and the switch dropped brain's claude-brain-health.sh entry.
+  claudeCode.sessionStart = config.programs.pinax.claudeCode.sessionStart;
 }

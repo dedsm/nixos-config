@@ -7,10 +7,11 @@
   # the shell it was started from, which direnv has already loaded for the
   # project. Antigravity's commands don't, hence the export prefix.
   direnv = [ "antigravity" ];
-  # The personal `brain` skill and its SessionStart health line. The store
-  # machinery it relies on (the CLI on PATH, the commit-hook refresh, the
-  # health timer) comes with it in either harness.
-  brain = [
+  # Pinax (the `pinax` input's Home Manager module, programs.pinax): the skill
+  # and its SessionStart hook. The store machinery it relies on (the CLI on
+  # PATH, the commit-hook refresh, the health timer) comes with it in either
+  # harness. It replaced the `brain` plugin (docs/pinax.md).
+  pinax = [
     "claude-code"
     "antigravity"
   ];

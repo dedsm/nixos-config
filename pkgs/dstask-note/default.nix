@@ -9,9 +9,11 @@
 # `dstask note <id> "<text>"` gates on a controlling TTY: run headlessly (as an
 # agent or any non-interactive shell does) it exits 0, prints nothing, and
 # writes nothing — no commit, no note, no error. Every other dstask verb the
-# brain skill uses (add/start/stop/done/modify) works fine without a TTY; only
+# pinax skill uses (add/start/stop/done/modify) works fine without a TTY; only
 # `note` is affected, and its silent-success failure mode makes it invisible
-# unless you re-read the task YAML afterwards.
+# unless you re-read the task YAML afterwards. brain's skill sent agents here
+# for notes; the pinax skill only forbids a headless `dstask note` and names
+# no way to write one, so this stays the one that works (docs/pinax.md).
 #
 # Fix: run it under a pty via script(1). The two platforms disagree on how to
 # spell that, which is the real reason this is a package and not a documented

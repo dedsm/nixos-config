@@ -10,7 +10,6 @@
 }:
 let
   cfg = config.dedsm.herdr;
-  brainCfg = cfg.brain;
 
   # How long herdr-core waits after a person's last keystroke in a terminal
   # before it types anything into it (`hc send`, `hc keys`); upstream's default
@@ -106,20 +105,10 @@ let
   # Nix strings have no \f escape; JSON's decoder supplies it.
   formFeed = builtins.fromJSON ''"\u000c"'';
 
-  # The brain space's three global keys (docs/brain-space.md): they run `mod.open` on the
-  # overlay mods, because `<mod>.<command>` reaches only a shown copy. ctrl-shift-b, the
-  # sidebar, is taken; all three are free in herdr's shipped keys.json, which
-  # `brainKeysCheck` verifies at build time.
-  brainKeys = {
-    "ctrl-shift-a" = "mod.open:brain-open";
-    "ctrl-shift-i" = "mod.open:brain-capture";
-    "ctrl-shift-s" = "mod.open:brain-session";
-  };
-
   # Bindings asserted on every switch. Everything else in keys.json is the
   # app's or the user's.
   managedKeys = {
-    global = lib.optionalAttrs brainCfg.enable brainKeys // {
+    global = {
       # Pane movement through edge-nav, whose Neovim half maps whichever
       # chords keys.json binds to it: the chords vim-tmux-navigator uses under
       # tmux, so muscle memory carries over. herdr-app's own alt-h/j/k/l stay
@@ -135,22 +124,6 @@ let
       "ctrl-f ctrl-l" = "send:${formFeed}";
     };
   };
-
-  # A collision of a brain key with a binding of herdr's shipped keys.json fails the build,
-  # naming the key (the person's own keys.json is merged at activation, where a binding of
-  # theirs on these keys is replaced with a warning, see `warnBrainKeys`). Built only when the
-  # mods are on; `mergeFiles` names it, so it is a dependency of the activation.
-  brainKeysCheck = pkgs.runCommand "brain-herdr-keys-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
-    for key in ${lib.concatStringsSep " " (lib.attrNames brainKeys)}; do
-      owner=$(jq -r --arg k "$key" \
-        '[.global[$k], .terminal[$k]] | map(select(. != null)) | first // empty' ${keysBase})
-      if [ -n "$owner" ]; then
-        echo "herdr brain: the key $key is bound to $owner in herdr's shipped keys.json" >&2
-        exit 1
-      fi
-    done
-    touch $out
-  '';
 
   # The base keys.json, from the source of the exact version installed. The
   # app compiles its defaults in and writes them out only when keys.json is
@@ -282,10 +255,16 @@ let
     fi
   '';
 
-  # The brain space's keys, when it is off or on. Off: drop exactly the bindings this module
-  # made (a key whose value is still `mod.open:brain-open`/`brain-capture`/`brain-session`), which would
-  # otherwise outlive the mods. On: warn about a binding of the person's own that the merge
-  # is about to replace.
+  # ---- What the brain space left behind -----------------------------------
+  #
+  # The brain space (the brain store's UI as a herdr space: mods installed from the brain
+  # skill's herdr-mod/ and three global keys) went with the switch from brain to Pinax, which
+  # ships no herdr mod (docs/herdr.md, "The brain space, removed"). Two steps clean up after
+  # it on every switch, both no-ops once done:
+  #
+  # Its keys: drop exactly the bindings this module made (a key whose value is still
+  # `mod.open:brain-open`/`brain-capture`/`brain-session`), which would otherwise outlive the
+  # mods; ctrl-shift-a/i/s go back to whatever herdr's own keys.json gives them.
   retireBrainKeys = ''
     file=${lib.escapeShellArg appDir}/keys.json
     if [ -e "$file" ] && ${jq} empty "$file" 2>/dev/null; then
@@ -294,63 +273,25 @@ let
       ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
     fi
   '';
-  warnBrainKeys = ''
-    # keys checked against herdr's own at build: ${brainKeysCheck}
-    file=${lib.escapeShellArg appDir}/keys.json
-    for key in ${lib.concatStringsSep " " (lib.attrNames brainKeys)}; do
-      have=$(${jq} -r --arg k "$key" '.global[$k] // empty' "$file" 2>/dev/null || true)
-      case "$have" in
-        "" | mod.open:brain-*) ;;
-        *) echo "warning: $file binds $key to $have; the brain space takes the key over" >&2 ;;
-      esac
-    done
-  '';
 
   mergeFiles = pkgs.writeShellScript "merge-herdr-app-files" ''
     mkdir -p ${lib.escapeShellArg appDir}
     ${pruneKeys}
-    ${if brainCfg.enable then warnBrainKeys else retireBrainKeys}
+    ${retireBrainKeys}
     ${mergeJson "keys.json" keysBase managedKeys}
     ${recordKeysBase}
     ${mergeJson "settings.json" emptyJson managedSettings}
   '';
 
-  # ---- The brain space's mods ---------------------------------------------
-  #
-  # One folder per mod of ../agent-harness/skills/brain/herdr-mod, assembled with this
-  # build's brain CLI (docs/brain-space.md, "Packaging"). Installed like edge-nav below:
-  # copied, replaced whole when its store path changed, with a stamp per folder. Switched off,
-  # the folders this module installed (stamp present) are removed; a folder without a stamp,
-  # and every `brain-store-*` folder, is never touched.
-  brainMods =
-    if brainCfg.enable then brainCfg.modsPackage else pkgs.runCommand "no-brain-mods" { } "mkdir $out";
-
-  installBrainMods = ''
-    mods=${brainMods}
-    for src in "$mods"/*/; do
-      [ -d "$src" ] || continue
-      name=$(basename "$src")
-      case "$name" in brain-store-*) continue ;; esac
-      from="$mods/$name"
-      stamp=${lib.escapeShellArg stateDir}/brain-mod-$name.source
-      if [ "$(cat "$stamp" 2>/dev/null)" != "$from" ] || [ ! -d "$app/mods/$name" ]; then
-        mkdir -p "$app/mods" "$(dirname "$stamp")"
-        rm -rf "$app/mods/$name.new"
-        cp -r "$from" "$app/mods/$name.new"
-        chmod -R u+w "$app/mods/$name.new"
-        rm -rf "$app/mods/$name"
-        mv "$app/mods/$name.new" "$app/mods/$name"
-        echo "$from" > "$stamp"
-      fi
-    done
-    # A folder this module installed that the package no longer holds (the option went off,
-    # or a mod was dropped): the stamp says it is ours.
+  # Its mods: the folders this module installed, each recorded by a stamp
+  # (brain-mod-<name>.source in the state folder), are removed with their stamps. A mod folder
+  # without a stamp, and every `brain-store-*` folder, is never touched.
+  retireBrainMods = ''
     for stamp in ${lib.escapeShellArg stateDir}/brain-mod-*.source; do
       [ -e "$stamp" ] || continue
       name=$(basename "$stamp" .source)
       name=''${name#brain-mod-}
       case "$name" in brain-store-*) continue ;; esac
-      [ -d "$mods/$name" ] && continue
       rm -rf "$app/mods/$name"
       rm -f "$stamp"
     done
@@ -374,7 +315,7 @@ let
       echo ${edgeNavMod} > "$stamp"
     fi
 
-    ${installBrainMods}
+    ${retireBrainMods}
 
     mkdir -p "$app/themes"
     for theme in ${themes}/*.json; do
@@ -390,44 +331,9 @@ in
 {
   options.dedsm.herdr = {
     enable = lib.mkEnableOption "Herdr (the herdr-desktop app and herdr-core)";
-
-    brain = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = cfg.enable && config.dedsm.agent-harness.brainActive;
-        defaultText = lib.literalMD "`dedsm.herdr.enable` and the brain plugin is active for some harness";
-        description = ''
-          The brain space: the brain store's UI as a herdr space (the mods of
-          modules/home/agent-harness/skills/brain/herdr-mod, installed into the app folder) and
-          its three global keys, ctrl-shift-a (the space), ctrl-shift-i (capture) and ctrl-shift-s
-          (the session over the tab in front). On by default
-          where herdr and the brain plugin are, since the mods are useless without the CLI;
-          turning it on without either is an assertion failure. docs/brain-space.md.
-        '';
-      };
-      modsPackage = lib.mkOption {
-        type = lib.types.package;
-        readOnly = true;
-        default = config.dedsm.agent-harness.brainHerdrMods;
-        defaultText = lib.literalMD "`dedsm.agent-harness.brainHerdrMods`";
-        description = "The folder holding one subfolder per brain mod, as installed.";
-      };
-    };
   };
 
   config = lib.mkMerge [
-    {
-      assertions = [
-        {
-          assertion = !brainCfg.enable || cfg.enable;
-          message = "dedsm.herdr.brain.enable needs dedsm.herdr.enable: the brain space is a herdr space.";
-        }
-        {
-          assertion = !brainCfg.enable || config.dedsm.agent-harness.brainActive;
-          message = "dedsm.herdr.brain.enable needs the brain plugin active for some harness (dedsm.agent-harness.brain.<harness> with that harness enabled): the mods run the brain CLI it installs.";
-        }
-      ];
-    }
     (lib.mkIf cfg.enable {
       # Straight from nixpkgs-unstable, which builds both from source and has
       # them in the binary cache. The app already finds this herdr-core through

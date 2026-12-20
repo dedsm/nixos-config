@@ -46,9 +46,9 @@
   case "''${1:-}" in
     start)
       argv="$(b64 claude),$(b64 --resume),$(b64 "$session")"
-      # A session working in another brain store (BRAIN_DIR, set by the brain space) must
+      # A session working in another Pinax store (PINAX_DIR in its environment) must
       # come back in it: a restored `claude` would otherwise start in the default store.
-      [ -z "''${BRAIN_DIR:-}" ] || argv="$(b64 env),$(b64 "BRAIN_DIR=$BRAIN_DIR"),$argv"
+      [ -z "''${PINAX_DIR:-}" ] || argv="$(b64 env),$(b64 "PINAX_DIR=$PINAX_DIR"),$argv"
       body="$body:argv=$argv"
       cwd=$(printf '%s' "$input" | ${jq} -r '.cwd // empty' 2>/dev/null)
       [ -z "$cwd" ] || body="$body:cwd=$(b64 "$cwd")"
