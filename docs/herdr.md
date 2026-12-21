@@ -115,8 +115,8 @@ watches these files and rewrites some of them.
 ## The brain space, removed
 
 Until the switch to Pinax ([`pinax.md`](./pinax.md)), `dedsm.herdr.brain.enable` installed the brain
-store's UI as a herdr space ([`brain-space.md`](./brain-space.md)): the mods of
-`modules/home/agent-harness/skills/brain/herdr-mod/`, which run the `brain` CLI, and three global keys,
+store's UI as a herdr space (described in `docs/brain-space.md`, removed with brain; see [`pinax.md`](./pinax.md),
+"Brain, removed"): the mods of brain's `herdr-mod/`, which run the `brain` CLI, and three global keys,
 `ctrl-shift-a` (the space), `ctrl-shift-i` (capture) and `ctrl-shift-s` (the session over the tab in
 front). Pinax ships no herdr mod and has none of the read models or write verbs the mods drive
 (`brain ui`, `brain do`, `pages`, `inbox`, `edit`), so the option, the mods and the keys are gone, and

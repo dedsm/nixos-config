@@ -2,10 +2,9 @@
 
 [Pinax](https://github.com/dedsm/pinax) is the second brain the coding agents keep: a git-crypt-encrypted, git-backed
 markdown store at `~/pinax`, its `pinax` CLI (schema, gate, writers, hooks) and an agent skill. It replaced brain, the
-Python skill this repo used to ship (`modules/home/agent-harness/skills/brain/`, now kept only as the reference
-Pinax was built against; see [`brain-skill.md`](./brain-skill.md)). What the skill and store do is Pinax's own
-documentation (`skills/pinax/SKILL.md` and the store's `AGENTS.md`); this page covers how nixos-config installs it,
-what the switch from brain changed here, and how to move a store across.
+Python skill this repo used to ship (removed once both machines had adopted the store; see "Brain, removed"). What
+the skill and store do is Pinax's own documentation (`skills/pinax/SKILL.md` and the store's `AGENTS.md`); this page
+covers how nixos-config installs it, what the switch from brain changed here, and how to set up a new machine.
 
 ## Where it comes from
 
@@ -43,13 +42,13 @@ flipped and fails evaluation if the wiring is wrong; Pinax's own flake checks it
 
 | File | Brain's part | After the switch |
 |---|---|---|
-| `flake.nix` | `checks.<system>.brain`, `brain-fast` (brain's suite), `brain-herdr` (the brain space's packaging) | The `pinax` input. The three checks went: Pinax's flake tests Pinax, and brain's docs tests pin `docs/herdr.md` to the brain space this switch removed. `checks.<system>.pinax-wiring` is new. `packages.<system>.brain` exposes brain's CLI, installed nowhere, for reading a brain store beside Pinax |
+| `flake.nix` | `checks.<system>.brain`, `brain-fast` (brain's suite), `brain-herdr` (the brain space's packaging) | The `pinax` input. The three checks went: Pinax's flake tests Pinax, and brain's docs tests pin `docs/herdr.md` to the brain space this switch removed. `checks.<system>.pinax-wiring` is new. `packages.<system>.brain`, brain's CLI kept for the trial, went with brain |
 | `modules/common/default.nix` | — | registers `pinax.homeManagerModules.default` |
 | `modules/home/agent-harness/supported.nix` | the `brain` plugin | the `pinax` plugin, same harnesses |
 | `modules/home/agent-harness/default.nix` | built and installed brain: CLI, git-crypt, `bootstrapBrain` activation, `brain-health` timer/agent, the skill per harness, `brainActive`/`brainHerdrMods` for herdr | sets `programs.pinax.*` from the flags; everything it installed moved to Pinax's module; the two read-only values went with the brain space |
 | `modules/home/agent-harness/lib.nix` | built the SessionStart entry for `claude-brain-health.sh` | passes on Pinax's entry |
-| `modules/home/agent-harness/brain.nix` | the build of everything above | stays, as the reference's packaging; only its `cli` is used (`packages.<system>.brain`) |
-| `modules/home/agent-harness/skills/brain/` | brain's source | stays, untouched, as Pinax's reference |
+| `modules/home/agent-harness/brain.nix` | the build of everything above | removed with brain, and its git-crypt patch (Pinax's flake carries its own) |
+| `modules/home/agent-harness/skills/brain/` | brain's source | removed with brain |
 | `modules/home/claude-code/default.nix` | spliced in brain's entry | unchanged code; splices in Pinax's (comment updated) |
 | `modules/home/herdr/` | installed the brain space (mods, three keys), carried `BRAIN_DIR` in the resume report, packaging checks | retires the space's keys and mods on every switch; carries `PINAX_DIR` instead; `packaging-checks.nix` removed. See [`herdr.md`](./herdr.md), "The brain space, removed" |
 | `pkgs/dstask-note/` | the brain skill sent agents to it for notes | stays: Pinax's skill forbids a headless `dstask note` but names no way to write one, and this is the one that works |
@@ -65,99 +64,25 @@ path, which exist while an older generation does, so for at most the 30 days `ni
 configuration (`~/.config/brain/local.toml`, its notify state) and `.git/brain/` caches. Adoption (below) says what to
 move; nothing reads them otherwise.
 
-## Trying Pinax on a copy
+## A new machine
 
-On a copy, so nothing reaches `~/brain`, its remote or this machine's configuration. Once the machine runs the switch
-and `~/brain` is unlocked and committed, run from the nixos-config checkout:
-
-```bash
-scripts/pinax-trial.sh          # --keep leaves the copies in ~/tmp/pinax-trial-run for a look
-```
-
-It exits 0 when the trial passed, 1 on a failed step or a difference left, 2 when a prerequisite is missing. In order:
-
-1. Copies `~/brain` into `~/tmp/pinax-trial-run/store` with `pinax clone` and a key file exported from `~/brain` (no
-   GPG prompt; the file is deleted on exit), and removes the copy's remote, so nothing it commits is pushed.
-2. Builds brain's activity cache on the copy (`brain activity --warm`, into the copy's `.git/brain`), then saves brain's
-   `day`, `check`, `q`, `health`, `review` and `activity`, and `day`, `q` and `health` as `--json`, of the copy. A fresh
-   clone has no cache, and brain gives its activity clock 2 s per read before reporting it degraded and dropping what
-   it feeds (`day`'s "deep on" line, `health`'s quiet count), which would show up as differences that are brain's
-   alone; the real `~/brain` keeps the cache warm from its post-commit hook. brain's CLI comes from this repo (built
-   once from `.#brain`, not `nix run` per call, so its timings hold no Nix start-up), since the switch took it off
-   `PATH`.
-3. Adopts the copy with `pinax sync --dry-run`, then `pinax sync`: one adoption commit, the copy clean after it. The
-   machine moves `pinax sync` prints (brain's `local.toml` table, its notify state) are never run: they belong to the
-   real adoption.
-4. Saves Pinax's same views of the adopted copy and compares them with brain's, with what the switch changes on
-   purpose taken out: the name, the version, brain's "commit gate not installed" (brain runs after the clone installed
-   Pinax's hooks), the adoption's own log entry (and the oldest entry it pushes out of `review`), JSON's generation
-   time, and `day --json`'s action lists, empty in Pinax since they fed brain's herdr space. Every other line must
-   match. Then it prints each view's wall time in brain and in Pinax, one run each: information, not a check.
-5. Captures a note through Pinax and commits it through Pinax's gate, and checks it is stored encrypted.
-6. Rehearses going back to brain on a second clone of the adopted copy: `brain hooks --install`, a revert of the
-   adoption commit, `brain commit` of the revert, `brain check`, and `brain version` reading v22.
-
-Without `--keep` it deletes the copies at the end: they hold the store decrypted.
-
-## Adopting the real store
-
-Once the trial reads right. The store moves from `~/brain` to `~/pinax` (Pinax's default store) as a fresh clone of
-the remote, unlocked with the GPG key, and is adopted there. `~/brain` is then only an older clone of the same
-history: once it holds nothing the remote lacks, remove it.
+The store lives on its remote; a machine that runs this configuration gets it with a clone, unlocked with the GPG
+key:
 
 ```bash
-# on both machines: nothing uncommitted or unpushed in ~/brain
-git -C ~/brain status -sb
-
-# on one machine (manwe, say)
-pinax clone "$(git -C ~/brain remote get-url origin)" ~/pinax
+pinax clone <the store's remote> ~/pinax
 pinax encrypt --unlock                             # GPG key (YubiKey PIN)
-pinax sync --dry-run
-pinax sync                                         # the adoption commit, auto-pushed
-#   then run the moves it prints for ~/.config/brain/local.toml and the notify state
-pinax hooks --check && pinax check && pinax day
-retire-brain                                       # below
-
-# on the other machine (morgoth)
-pinax clone "$(git -C ~/brain remote get-url origin)" ~/pinax
-pinax encrypt --unlock
 pinax hooks --check && pinax check
-retire-brain
 ```
 
-`retire-brain` stands for removing `~/brain` once it is shown to hold nothing of its own (the adoption rewrites no
-history, so its last commit is already in `~/pinax`):
+Until a store is there, Pinax's activation prints the `pinax init` / `pinax clone` hint at every switch.
 
-```bash
-git -C ~/brain status --porcelain --ignored        # nothing printed: no untracked or ignored files
-git -C ~/brain stash list                          # nothing printed
-git -C ~/brain log --branches --not --remotes      # nothing printed: nothing unpushed
-rm -rf ~/brain
-```
+## Brain, removed
 
-`brain`'s `local.toml` keys a store's table by its path (`[stores."/home/david/brain"]`), and `pinax sync` names the
-table of the store it adopts, so a table for `~/brain` may not be named for `~/pinax`: if
-`~/.config/brain/local.toml` holds one, put it in `~/.config/pinax/local.toml` as
-`[stores."/home/david/pinax"]` (`/Users/david/pinax` on morgoth), then remove `~/.config/brain/`.
-
-## Going back to brain
-
-- **Before the adoption commit is pushed** (any time during the trial): roll the system back, `sudo nixos-rebuild
-  switch --rollback` on manwe or `sudo darwin-rebuild switch --rollback` on morgoth (or check out the commit before
-  the switch and rebuild). brain's activation reinstalls its hooks in `~/brain` and re-points its filter, and its
-  skill, timer and herdr space come back. `~/pinax`, if made, is unused; remove it.
-- **After the adoption is pushed**: the remote now holds a v23 store, which brain does not read. Undo the adoption
-  with brain, in a fresh clone: roll the system back as above, `brain clone <the remote> ~/brain` (it installs
-  brain's hooks and unlocks with the GPG key), `git -C ~/brain revert --no-commit <the adoption commit>`,
-  `brain commit $(git -C ~/brain diff --cached --name-only)`, `brain check`; the post-commit hook pushes it. Move
-  `local.toml` back the way `pinax sync` moved it (the notify state `pinax sync` deleted; brain starts a new one), and
-  remove `~/pinax` on both machines. `scripts/pinax-trial.sh` rehearses the revert and brain's commit of it on a copy
-  (step 6 above).
-
-## What stayed of brain
-
-The source (`modules/home/agent-harness/skills/brain/`) and its packaging (`brain.nix`) stay as the reference Pinax
-was written against: each Pinax story cites the `brain.py` lines whose behaviour it matches. Nothing installs them.
-brain's own docs, [`brain-skill.md`](./brain-skill.md) and [`brain-space.md`](./brain-space.md), stay with them and
-describe brain as it last shipped. Its suite is no flake check any more; it passes at the last commit before the
-switch.
+Both machines adopted the store on 2026-12-21: `pinax sync` moved it from brain's format v22 to Pinax's v23 in one
+pushed commit, and `~/brain` was removed on each once it held nothing the remote lacked. Brain's source
+(`modules/home/agent-harness/skills/brain/`), its packaging (`brain.nix`, with its git-crypt patch), its docs
+(`brain-skill.md`, `brain-space.md`), the `brain` package and `scripts/pinax-trial.sh` were removed after that.
+They are in this repo's history at 377275c (`git show 377275c:modules/home/agent-harness/skills/brain/brain.py`).
+The remote now holds a v23 store, which brain cannot read: going back would mean reverting the adoption commit with
+brain from that history.

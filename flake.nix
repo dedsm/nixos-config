@@ -116,21 +116,6 @@
           evaluates = p: (builtins.tryEval (p.drvPath or null)).success;
         in
         lib.filterAttrs (_: p: lib.isDerivation p && evaluates p) pkgs.local
-        // {
-          # The CLI of the brain store Pinax replaced, built from the source
-          # kept as the reference (modules/home/agent-harness/skills/brain) and
-          # installed nowhere: `nix run .#brain -- <verb>` reads a brain store
-          # beside Pinax, to compare the two on a copy (docs/pinax.md). Its
-          # `brain edit` fallback is unstable's Neovim: stable's wrapper does
-          # not build (the reason modules/home/nvim wraps with unstable's).
-          # mainProgram, because the derivation is named brain-cli.
-          brain = lib.addMetaAttrs { mainProgram = "brain"; } (
-            (import ./modules/home/agent-harness/brain.nix {
-              inherit pkgs;
-              nvim = pkgs.unstable.neovim;
-            }).cli
-          );
-        }
       );
 
       # brain's test suite (`brain`, `brain-fast`) and the brain space's
