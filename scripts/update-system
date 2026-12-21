@@ -2,7 +2,8 @@
 #
 # Update everything and rebuild this machine in one go:
 #
-#   1. nix flake update              (skip with --skip-flake)
+#   1. nix flake update              (skip with --skip-flake), then how far Pinax's
+#      own nixpkgs is behind the system's (docs/pinax.md)
 #   2. scripts/update-packages.sh    (skip with --skip-packages)
 #   3. nixos-rebuild / darwin-rebuild <mode>, shown through nom (run via nix shell)
 #
@@ -82,6 +83,25 @@ run() {
 }
 
 if [ "$update_flake" -eq 1 ]; then run nix flake update; fi
+
+# Pinax keeps its own nixpkgs (so its package comes from its binary cache; docs/pinax.md): say how far it is behind
+# ours, and suggest updating Pinax's own lock once it is a week or more. Reads flake.lock alone, no network.
+pinax_lag() {
+  local lock="$REPO_DIR/flake.lock" ours theirs days
+  command -v jq >/dev/null || return 0
+  ours=$(jq -r '.nodes[.nodes.root.inputs.nixpkgs].locked.lastModified // empty' "$lock")
+  theirs=$(jq -r '.nodes.pinax.inputs.nixpkgs | if type == "string" then . else empty end' "$lock")
+  [ -n "$ours" ] && [ -n "$theirs" ] || return 0
+  theirs=$(jq -r --arg n "$theirs" '.nodes[$n].locked.lastModified // empty' "$lock")
+  [ -n "$theirs" ] || return 0
+  days=$(( (ours - theirs) / 86400 ))
+  if [ "$days" -ge 7 ]; then
+    printf 'pinax: its nixpkgs is %s days behind the system'"'"'s: update it in Pinax (nix flake update nixpkgs there, through a pull request), then nix flake update pinax here\n' "$days"
+  elif [ "$days" -gt 0 ]; then
+    printf 'pinax: its nixpkgs is %s days behind the system'"'"'s\n' "$days"
+  fi
+}
+pinax_lag
 if [ "$update_packages" -eq 1 ]; then run scripts/update-packages.sh; fi
 
 # nom reads nix's structured log (the rebuild tools pass these flags on to nix)

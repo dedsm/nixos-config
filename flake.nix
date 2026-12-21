@@ -33,12 +33,13 @@
 
     # Pinax, the second brain the coding agents keep: its package and Home
     # Manager module, wired in by modules/home/agent-harness (docs/pinax.md).
-    # Follows `unstable`, the channel its own flake tracks, so its Rust
-    # toolchain, git, dstask and gnupg come from the nixpkgs the system already
-    # has; its home-manager input only serves its own checks.
+    # Its nixpkgs is its own lock's (the same stable channel as ours), not
+    # followed: the package is then the one Pinax's CI built and pushed to
+    # dedsm-pinax.cachix.org, so a bump downloads it instead of compiling it.
+    # scripts/update-system says when Pinax's nixpkgs falls behind ours. Its
+    # home-manager input only serves its own checks.
     pinax = {
       url = "github:dedsm/pinax";
-      inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
   };

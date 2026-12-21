@@ -146,6 +146,11 @@ in
       "flakes"
     ];
     nix.settings.auto-optimise-store = true;
+    # Pinax's binary cache, written only by its CI on main (docs/pinax.md).
+    nix.settings.extra-substituters = [ "https://dedsm-pinax.cachix.org" ];
+    nix.settings.extra-trusted-public-keys = [
+      "dedsm-pinax.cachix.org-1:DPl6UdGwvhXgUAO+w1VDLhMCdMTpXi8ZgADNdqcTsfE="
+    ];
 
     # Automatic garbage collection of old generations. This prunes the system
     # profile generations (which home-manager is embedded in via

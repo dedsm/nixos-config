@@ -8,11 +8,14 @@ covers how nixos-config installs it, what the switch from brain changed here, an
 
 ## Where it comes from
 
-- **The `pinax` flake input** (`github:dedsm/pinax`, locked in `flake.lock`), with `nixpkgs` following this flake's
-  `nixpkgs` (the stable channel the system runs) and `home-manager` following ours (Pinax uses it only for its own
-  checks). The package is therefore built with the Rust toolchain, git, git-crypt, dstask and gnupg of the same
-  channel as the `git-crypt` on `PATH` (the `dstask` on `PATH` is the package's own, which the module installs), and has no binary cache: the first rebuild after a bump compiles it (crane builds the
-  crates' dependencies in one derivation and Pinax in another, so a bump that leaves Pinax's `Cargo.lock` alone recompiles only Pinax).
+- **The `pinax` flake input** (`github:dedsm/pinax`, locked in `flake.lock`), with its own `nixpkgs` (the one
+  Pinax's `flake.lock` pins, on the same stable channel as ours) and `home-manager` following ours (Pinax uses it only
+  for its own checks). Not following our `nixpkgs` makes the package exactly the one Pinax's CI builds on every merge
+  to its `main`, for Linux and macOS, and pushes to its binary cache, `dedsm-pinax.cachix.org`, which both hosts
+  trust by its public key (`modules/nixos/core`, `modules/darwin`): a bump downloads Pinax instead of compiling it.
+  Only Pinax's CI on `main` writes that cache. The package's git, git-crypt, dstask and gnupg come from Pinax's pinned
+  `nixpkgs`, so they can sit a little behind the system's; `scripts/update-system` prints how far behind after its
+  `nix flake update`, and suggests updating Pinax's lock once it is a week or more.
 - **Updating**: `nix flake update pinax` (or `scripts/update-system`, which updates every input), then rebuild. It is
   a flake input, so `scripts/update-packages.sh` has nothing to do with it.
 - **The module**: Pinax's flake exports `homeManagerModules.default`, which `modules/common` registers for every
