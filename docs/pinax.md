@@ -78,8 +78,13 @@ It exits 0 when the trial passed, 1 on a failed step or a difference left, 2 whe
 
 1. Copies `~/brain` into `~/tmp/pinax-trial-run/store` with `pinax clone` and a key file exported from `~/brain` (no
    GPG prompt; the file is deleted on exit), and removes the copy's remote, so nothing it commits is pushed.
-2. Saves brain's `day`, `check`, `q`, `health`, `review` and `activity`, and `day`, `q` and `health` as `--json`, of the
-   copy. brain's CLI comes from this repo (`nix run .#brain`), since the switch took it off `PATH`.
+2. Builds brain's activity cache on the copy (`brain activity --warm`, into the copy's `.git/brain`), then saves brain's
+   `day`, `check`, `q`, `health`, `review` and `activity`, and `day`, `q` and `health` as `--json`, of the copy. A fresh
+   clone has no cache, and brain gives its activity clock 2 s per read before reporting it degraded and dropping what
+   it feeds (`day`'s "deep on" line, `health`'s quiet count), which would show up as differences that are brain's
+   alone; the real `~/brain` keeps the cache warm from its post-commit hook. brain's CLI comes from this repo (built
+   once from `.#brain`, not `nix run` per call, so its timings hold no Nix start-up), since the switch took it off
+   `PATH`.
 3. Adopts the copy with `pinax sync --dry-run`, then `pinax sync`: one adoption commit, the copy clean after it. The
    machine moves `pinax sync` prints (brain's `local.toml` table, its notify state) are never run: they belong to the
    real adoption.
@@ -87,8 +92,7 @@ It exits 0 when the trial passed, 1 on a failed step or a difference left, 2 whe
    purpose taken out: the name, the version, brain's "commit gate not installed" (brain runs after the clone installed
    Pinax's hooks), the adoption's own log entry (and the oldest entry it pushes out of `review`), JSON's generation
    time, and `day --json`'s action lists, empty in Pinax since they fed brain's herdr space. Every other line must
-   match. It also names one known Pinax defect, taken out of the comparison: when `PERSONAL.md` is brain's untouched
-   template, Pinax still points a session at it as the owner's instructions.
+   match. Then it prints each view's wall time in brain and in Pinax, one run each: information, not a check.
 5. Captures a note through Pinax and commits it through Pinax's gate, and checks it is stored encrypted.
 6. Rehearses going back to brain on a second clone of the adopted copy: `brain hooks --install`, a revert of the
    adoption commit, `brain commit` of the revert, `brain check`, and `brain version` reading v22.
