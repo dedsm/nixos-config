@@ -22,10 +22,6 @@
           tag.gpgsign = true;
         };
       }
-      {
-        path = "~/Develop/Carv/.gitconfig";
-        condition = "gitdir:~/Develop/Carv/";
-      }
     ];
     # Control and Fn (Globe) swapped on the built-in keyboard, as System
     # Settings > Keyboard > Modifier Keys stores it (`0-0-0` is the built-in
