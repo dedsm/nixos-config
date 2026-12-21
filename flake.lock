@@ -176,11 +176,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797843253,
-        "narHash": "sha256-oSUy1lBWy0Omo135nuZlZ1rv30x6NT/eRtc2r33Q4bM=",
+        "lastModified": 1797849121,
+        "narHash": "sha256-vgVqF2qWLrWzAG7Vi2ixpGsy0gIFAM37ZC7Nt4RWzhg=",
         "owner": "dedsm",
         "repo": "pinax",
-        "rev": "6a591c6850f89d4a3ad76e9eb0a5d62f7ae83673",
+        "rev": "7c60f985a6fc1900a55bac8889a044b321c98083",
         "type": "github"
       },
       "original": {
