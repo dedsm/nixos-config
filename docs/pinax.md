@@ -102,7 +102,8 @@ Without `--keep` it deletes the copies at the end: they hold the store decrypted
 ## Adopting the real store
 
 Once the trial reads right. The store moves from `~/brain` to `~/pinax` (Pinax's default store) as a fresh clone of
-the remote, unlocked with the GPG key, and is adopted there; `~/brain` stays as it was until you remove it.
+the remote, unlocked with the GPG key, and is adopted there. `~/brain` is then only an older clone of the same
+history: once it holds nothing the remote lacks, remove it.
 
 ```bash
 # on both machines: nothing uncommitted or unpushed in ~/brain
@@ -115,13 +116,23 @@ pinax sync --dry-run
 pinax sync                                         # the adoption commit, auto-pushed
 #   then run the moves it prints for ~/.config/brain/local.toml and the notify state
 pinax hooks --check && pinax check && pinax day
-mv ~/brain ~/brain.pre-pinax                       # nothing writes there any more
+retire-brain                                       # below
 
 # on the other machine (morgoth)
 pinax clone "$(git -C ~/brain remote get-url origin)" ~/pinax
 pinax encrypt --unlock
 pinax hooks --check && pinax check
-mv ~/brain ~/brain.pre-pinax
+retire-brain
+```
+
+`retire-brain` stands for removing `~/brain` once it is shown to hold nothing of its own (the adoption rewrites no
+history, so its last commit is already in `~/pinax`):
+
+```bash
+git -C ~/brain status --porcelain --ignored        # nothing printed: no untracked or ignored files
+git -C ~/brain stash list                          # nothing printed
+git -C ~/brain log --branches --not --remotes      # nothing printed: nothing unpushed
+rm -rf ~/brain
 ```
 
 `brain`'s `local.toml` keys a store's table by its path (`[stores."/home/david/brain"]`), and `pinax sync` names the
@@ -136,11 +147,12 @@ table of the store it adopts, so a table for `~/brain` may not be named for `~/p
   the switch and rebuild). brain's activation reinstalls its hooks in `~/brain` and re-points its filter, and its
   skill, timer and herdr space come back. `~/pinax`, if made, is unused; remove it.
 - **After the adoption is pushed**: the remote now holds a v23 store, which brain does not read. Undo the adoption
-  with brain, in the old clone: roll the system back as above, `mv ~/brain.pre-pinax ~/brain`, `git -C ~/brain pull`,
-  `git -C ~/brain revert --no-commit <the adoption commit>`, `brain commit $(git -C ~/brain diff --cached
-  --name-only)`, `brain check`; the post-commit hook pushes it. Move `local.toml` and the notify state back the way
-  `pinax sync` moved them, and remove `~/pinax` on both machines. `scripts/pinax-trial.sh` rehearses the revert and
-  brain's commit of it on a copy (step 6 above).
+  with brain, in a fresh clone: roll the system back as above, `brain clone <the remote> ~/brain` (it installs
+  brain's hooks and unlocks with the GPG key), `git -C ~/brain revert --no-commit <the adoption commit>`,
+  `brain commit $(git -C ~/brain diff --cached --name-only)`, `brain check`; the post-commit hook pushes it. Move
+  `local.toml` back the way `pinax sync` moved it (the notify state `pinax sync` deleted; brain starts a new one), and
+  remove `~/pinax` on both machines. `scripts/pinax-trial.sh` rehearses the revert and brain's commit of it on a copy
+  (step 6 above).
 
 ## What stayed of brain
 
