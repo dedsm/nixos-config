@@ -115,6 +115,11 @@ sudo nix --extra-experimental-features "nix-command flakes" run nix-darwin/nix-d
 sudo darwin-rebuild switch --flake .#morgoth
 ```
 
+Rebuild from Ghostty or Terminal, not from a herdr terminal: Home Manager copies its apps into
+`~/Applications/Home Manager Apps`, and rewriting signed app bundles needs macOS's App Management permission,
+which shells inside herdr don't have (macOS attributes them to `herdr-core`). The activation fails there with
+`tccutil: Failed to reset SystemPolicyAppBundle…`.
+
 ### NixOS Setup (manwe)
 ```bash
 # Clone the repository
