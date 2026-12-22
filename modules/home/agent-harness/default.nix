@@ -24,6 +24,20 @@ let
   # registered for every user in modules/common); this module only decides
   # where it is on, from the per-harness flags. See docs/pinax.md.
   pinaxAnywhere = lib.any lib.id (lib.attrValues active.pinax);
+
+  # Both harnesses load MCP servers from a plugin directory, so the server is
+  # declared in files Nix owns outright rather than in ~/.claude.json, which
+  # Claude Code rewrites. Its environment (browser, profile directory) comes
+  # from the playwright module's session variables.
+  playwrightOn = harness: config.dedsm.playwright.enable && active.playwright.${harness};
+  playwrightManifest = builtins.toJSON {
+    name = "playwright";
+    version = "1.0.0";
+    description = "Nix-managed agent-harness plugin: Playwright MCP server";
+  };
+  playwrightServers = builtins.toJSON {
+    mcpServers.playwright.command = lib.getExe pkgs.playwright-mcp;
+  };
 in
 {
   # One flag per supported plugin/harness pair, all on by default; a plugin only
@@ -67,6 +81,18 @@ in
           ];
         };
       };
+    })
+
+    # Claude Code loads a directory under ~/.claude/skills that has a plugin
+    # manifest as a plugin of its own (playwright@skills-dir).
+    (lib.mkIf (playwrightOn "claude-code") {
+      home.file.".claude/skills/playwright/.claude-plugin/plugin.json".text = playwrightManifest;
+      home.file.".claude/skills/playwright/.mcp.json".text = playwrightServers;
+    })
+
+    (lib.mkIf (playwrightOn "antigravity") {
+      home.file.".gemini/config/plugins/playwright/plugin.json".text = playwrightManifest;
+      home.file.".gemini/config/plugins/playwright/mcp_config.json".text = playwrightServers;
     })
 
     # Pinax, the second brain the agents keep (docs/pinax.md). Its module

@@ -24,6 +24,8 @@
     agent-harness = {
       direnv.antigravity = true;
       pinax.antigravity = true;
+      playwright.claude-code = true;
+      playwright.antigravity = true;
     };
   };
 

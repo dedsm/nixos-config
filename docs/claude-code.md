@@ -116,7 +116,7 @@ The `nvim` module (see [`nvim.md`](./nvim.md)) pulls in `claude-code-nvim` and b
 
 ## MCP servers
 
-Project-level MCP server config lives in `.mcp.json` at the repo root — **gitignored on purpose** (`.gitignore`), since it's machine-local and can carry connection secrets. The Playwright MCP server itself is documented separately: see [`playwright-mcp.md`](./playwright-mcp.md).
+Project-level MCP server config lives in `.mcp.json` at the repo root — **gitignored on purpose** (`.gitignore`), since it's machine-local and can carry connection secrets. The one server every project gets, Playwright's, isn't registered there but by the agent-harness module, as a plugin under `~/.claude/skills/`: see [`agent-harness.md`](./agent-harness.md#playwright) and [`playwright-mcp.md`](./playwright-mcp.md).
 
 ## The `pinax` skill
 

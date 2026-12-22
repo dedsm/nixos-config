@@ -121,10 +121,10 @@ nix flake update                              # Bump input pins
 Deeper dives on the more involved pieces live in [`docs/`](./docs/):
 
 - [`docs/claude-code.md`](./docs/claude-code.md) — package pinning, the managed-settings merge strategy, auto memory off, hooks, status line, editor integration
-- [`docs/playwright-mcp.md`](./docs/playwright-mcp.md) — how the Playwright MCP server is pointed at a Nix-managed browser instead of downloading its own
+- [`docs/playwright-mcp.md`](./docs/playwright-mcp.md) — Microsoft's Playwright MCP server from nixpkgs, its browser and its persistent profile
 - [`docs/antigravity.md`](./docs/antigravity.md) — the Antigravity hub, IDE and `agy` CLI: why they come from nixpkgs again after a spell on a third-party flake input, how nixpkgs builds them, and the one Linux-only bit (the IDE's keyring flag)
 - [`docs/granola.md`](./docs/granola.md) — Granola (macOS/Windows only upstream) running on nixpkgs' Electron: what's patched and why, the native-module rebuild, system-audio capture (it works, via the default output's monitor), what doesn't work on Linux, and how updates are pulled from Granola's own update feed
-- [`docs/agent-harness.md`](./docs/agent-harness.md) — direnv and Pinax wired into Claude Code and Antigravity from one module, switchable per agent
+- [`docs/agent-harness.md`](./docs/agent-harness.md) — direnv, Pinax and the Playwright MCP server wired into Claude Code and Antigravity from one module, switchable per agent
 - [`docs/pinax.md`](./docs/pinax.md) — Pinax, the second brain the agents keep, from its own flake and Home Manager module: how it is wired in (per-agent flags, the Claude Code hook, the notifier), what the switch from brain changed file by file, setting up a new machine, and brain's removal
 - [`docs/nvim.md`](./docs/nvim.md) — the hand-rolled (no plugin manager) Neovim config
 - [`docs/herdr.md`](./docs/herdr.md) — Herdr (herdr-desktop + herdr-core): restarting after an update, resuming Claude Code sessions in terminals herdr-core restarted (carrying `PINAX_DIR`), keys, theme, Neovim-aware pane navigation via edge-nav, the brain space removed with the switch to Pinax (and what cleans up after it), and the removed terminal herdr

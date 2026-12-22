@@ -8,7 +8,8 @@ let
   cfg = config.dedsm.playwright;
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
 
-  # Playwright MCP support - dynamically resolve chromium path (Linux only, works natively on Darwin)
+  # The Chromium override is Linux only: on Darwin the one nixpkgs'
+  # playwright-mcp wrapper points at works as it is.
   pw = pkgs.playwright-driver;
   chromiumRevision = pw.browsersJSON.chromium.revision;
   playwrightChromiumPath = "${pw.browsers}/chromium-${chromiumRevision}/chrome-linux64/chrome";
@@ -26,14 +27,18 @@ let
   mkdir = "${pkgs.coreutils}/bin/mkdir";
 in
 {
-  options.dedsm.playwright.enable = lib.mkEnableOption "Playwright MCP's Nix-provided Chromium (Linux)";
+  options.dedsm.playwright.enable = lib.mkEnableOption "Playwright MCP's Nix-provided Chromium and persistent profile";
 
-  config = lib.mkIf (cfg.enable && isLinux) {
+  config = lib.mkIf cfg.enable {
     home.sessionVariables = {
+      # Without it nixpkgs' wrapper runs the server isolated, and logins are
+      # lost with the session.
+      PLAYWRIGHT_MCP_USER_DATA_DIR = "${playwrightMcpCacheDir}";
+    }
+    // lib.optionalAttrs isLinux {
       PLAYWRIGHT_BROWSERS_PATH = "${pw.browsers}";
       PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
-      PLAYWRIGHT_MCP_USER_DATA_DIR = "${playwrightMcpCacheDir}";
       PLAYWRIGHT_MCP_EXECUTABLE_PATH = "${playwrightChromium}";
     };
 

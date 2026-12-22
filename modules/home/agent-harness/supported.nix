@@ -15,4 +15,11 @@
     "claude-code"
     "antigravity"
   ];
+  # Microsoft's Playwright MCP server (nixpkgs' playwright-mcp), so the agent
+  # can drive a browser. Only where `dedsm.playwright` is on as well, which
+  # holds the server's environment (modules/home/playwright).
+  playwright = [
+    "claude-code"
+    "antigravity"
+  ];
 }
