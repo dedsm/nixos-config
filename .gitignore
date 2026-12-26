@@ -17,3 +17,4 @@ ddclientPassword
 # Scratch space for working notes and patches; never committed
 tmp/
 
+.DS_Store
