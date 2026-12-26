@@ -2,8 +2,10 @@
 #
 # Update everything and rebuild this machine in one go:
 #
-#   1. nix flake update              (skip with --skip-flake), then how far Pinax's
-#      own nixpkgs is behind the system's (docs/pinax.md)
+#   1. nix flake update              (skip with --skip-flake) for every input but
+#      herdr-nixpkgs, which moves only if herdr is in the binary cache for both
+#      hosts (docs/herdr.md); then how far Pinax's own nixpkgs is behind the
+#      system's (docs/pinax.md)
 #   2. scripts/update-packages.sh    (skip with --skip-packages)
 #   3. nixos-rebuild / darwin-rebuild <mode>, shown through nom (run via nix shell)
 #
@@ -82,7 +84,67 @@ run() {
   if [ "$dry_run" -eq 0 ]; then "$@"; fi
 }
 
-if [ "$update_flake" -eq 1 ]; then run nix flake update; fi
+# herdr comes from an input of its own, herdr-nixpkgs, moved only when the binary cache has both packages for both
+# hosts (flake.lock is shared), so that no rebuild compiles them and their zig (docs/herdr.md). The candidate lock is
+# written to a temporary file: flake.lock changes only once the check passes. Any failure keeps the current pin.
+herdr_cache=https://cache.nixos.org
+update_herdr() {
+  local tmp ref paths path missing=""
+  printf '+ nix flake update herdr-nixpkgs (only if herdr is in %s)\n' "$herdr_cache"
+  if [ "$dry_run" -eq 1 ]; then return 0; fi
+  tmp="$(mktemp -d)"
+  # shellcheck disable=SC2064 # expand now: tmp is local
+  trap "rm -rf '$tmp'" EXIT
+
+  if ! nix flake update herdr-nixpkgs --output-lock-file "$tmp/flake.lock"; then
+    echo "herdr: could not look up a newer nixos-unstable; keeping the current pin" >&2
+    return 0
+  fi
+  if cmp -s flake.lock "$tmp/flake.lock"; then
+    echo "herdr: already on the newest nixos-unstable"
+    return 0
+  fi
+
+  # shellcheck disable=SC2016 # Nix, not shell, interpolation
+  if ! paths="$(nix eval --impure --raw --expr '
+      let
+        lock = builtins.fromJSON (builtins.readFile "'"$tmp"'/flake.lock");
+        src = builtins.fetchTree (
+          removeAttrs lock.nodes.${lock.nodes.root.inputs.herdr-nixpkgs}.locked [ "lastModified" "rev" ]
+        );
+        paths = system:
+          let pkgs = import src { localSystem = system; };
+          in [ pkgs.herdr-core.outPath pkgs.herdr-desktop.outPath ];
+      in
+      builtins.concatStringsSep "\n" (builtins.concatMap paths [ "x86_64-linux" "aarch64-darwin" ])
+    ')"; then
+    echo "herdr: could not evaluate the newer packages; keeping the current pin" >&2
+    return 0
+  fi
+
+  # Ask afresh: nix remembers a "not there" for an hour.
+  for path in $paths; do
+    nix path-info --store "$herdr_cache" --option narinfo-cache-negative-ttl 0 "$path" >/dev/null 2>&1 ||
+      missing="$missing  $path"$'\n'
+  done
+  if [ -n "$missing" ]; then
+    printf 'herdr: keeping the current pin; not in %s (or it could not be reached):\n%s' "$herdr_cache" "$missing"
+    return 0
+  fi
+  cat "$tmp/flake.lock" >flake.lock
+  echo "herdr: both packages are cached for both hosts; pin updated"
+}
+
+if [ "$update_flake" -eq 1 ]; then
+  # Every input but herdr-nixpkgs, by name.
+  inputs="$(nix eval --impure --raw --expr '
+    builtins.concatStringsSep " " (
+      builtins.attrNames (removeAttrs (import ./flake.nix).inputs [ "herdr-nixpkgs" ])
+    )')"
+  # shellcheck disable=SC2086 # one argument per input
+  run nix flake update $inputs
+  update_herdr
+fi
 
 # Pinax keeps its own nixpkgs (so its package comes from its binary cache; docs/pinax.md): say how far it is behind
 # ours, and suggest updating Pinax's own lock once it is a week or more. Reads flake.lock alone, no network.

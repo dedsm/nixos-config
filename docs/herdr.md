@@ -11,10 +11,10 @@ window on top of it that draws its own terminals (Ghostty's VT engine, on Vulkan
 
 Module: [`modules/home/herdr/default.nix`](../modules/home/herdr/default.nix).
 Toggle: `dedsm.herdr.enable`, set in `users/david/shared.nix`: both hosts (see "macOS" below).
-It installs `pkgs.unstable.herdr-desktop` and `pkgs.unstable.herdr-core`, sets the theme and
-font, and adds Neovim-aware pane navigation. nixpkgs builds both from source and they are
-in the binary cache, so nothing compiles locally; the cost is lagging upstream's releases by
-a version or two. nixpkgs patches the app to find its own herdr-core; the module also puts
+It installs `pkgs.herdrPkgs.herdr-desktop` and `pkgs.herdrPkgs.herdr-core`, sets the theme and
+font, and adds Neovim-aware pane navigation. nixpkgs builds both from source; they come from
+an input of their own that moves only when both are in the binary cache, so nothing compiles
+locally (see "Updating" below). The cost is lagging upstream's releases by a version or two. nixpkgs patches the app to find its own herdr-core; the module also puts
 `hc` on `PATH` for shells, agents and the navigation plugin. Layouts, and every setting and
 key the module doesn't name, stay the app's own, under `~/.config/herdr-app/`.
 
@@ -40,6 +40,23 @@ managed: `~/.config/herdr/` (logs, session state) and, if the integration was ne
 uninstalled, `~/.claude/hooks/herdr-agent-state.sh` plus its `hooks.SessionStart` entry in
 `~/.claude/settings.json`, which does nothing outside a terminal-herdr pane. The git
 history before that change has the whole terminal-herdr doc.
+
+## Updating: only from the binary cache
+
+`pkgs.herdrPkgs` (`lib/pkgs.nix`) holds just the two packages, from the flake input
+`herdr-nixpkgs`: nixos-unstable, like `unstable`, but pinned separately. `scripts/update-system`
+updates every other input first, then looks up the newest nixos-unstable for this one and asks
+cache.nixos.org for herdr-core and herdr-desktop on both `x86_64-linux` and `aarch64-darwin`
+(the lock is shared, so an update on one host must not leave the other compiling). If all four
+are there the pin moves; if not, it stays and the script lists what is missing. The next run
+tries again, so herdr catches up by itself.
+
+A bare `nix flake update` (or `nix flake update herdr-nixpkgs`) skips the check. To undo that,
+restore the `herdr-nixpkgs` node in `flake.lock` from git.
+
+Why: on 2026-12-24 Hydra's `aarch64-darwin` build of zig 0.16 failed, and both herdr packages
+with it, since they build with zig. nixos-unstable moved on regardless, and the next update left
+morgoth compiling all three. The pin started at `23bf3288`, the last revision here with both cached.
 
 ## Restarting after an update
 
@@ -363,6 +380,6 @@ If nixpkgs' lag ever matters, notes for doing it properly:
   into every terminal.
 - A release build self-updates when its binary sits beside `herdr-app.svg`; keep the icon
   under `share/icons` so it never tries to write next to a store path.
-- The `keys.json` merge reads the shipped defaults from `pkgs.unstable.herdr-desktop.src`;
+- The `keys.json` merge reads the shipped defaults from `pkgs.herdrPkgs.herdr-desktop.src`;
   a prebuilt release has no source, so take them from the matching tag of the herdr-app
   repo instead.

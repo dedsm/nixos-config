@@ -54,6 +54,20 @@
         "type": "github"
       }
     },
+    "herdr-nixpkgs": {
+      "locked": {
+        "lastModified": 1797460341,
+        "narHash": "sha256-vaHcLEvJYSWZxA8JACbMyoInlrige/XJbC8mJBsitds=",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "tarball",
+        "url": "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143916.23bf3288d87f/nixexprs.tar.zst"
+      },
+      "original": {
+        "id": "nixpkgs",
+        "ref": "nixos-unstable",
+        "type": "indirect"
+      }
+    },
     "hex": {
       "inputs": {
         "home-manager": [
@@ -206,6 +220,7 @@
     "root": {
       "inputs": {
         "darwin": "darwin",
+        "herdr-nixpkgs": "herdr-nixpkgs",
         "hex": "hex",
         "home-manager": "home-manager",
         "hyprdynamicmonitors": "hyprdynamicmonitors",

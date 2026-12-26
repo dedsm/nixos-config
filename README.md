@@ -13,7 +13,7 @@ lib/
 ├── default.nix          # Exports nixosHost / darwinHost builders
 ├── nixos-host.nix        # mkHost: a NixOS system from the shared modules plus the host's own
 ├── darwin-host.nix       # mkDarwinHost: same, for nix-darwin
-└── pkgs.nix              # mkPkgs: nixpkgs plus the pkgs.unstable/.unfree/.local overlay
+└── pkgs.nix              # mkPkgs: nixpkgs plus the pkgs.unstable/.unfree/.herdrPkgs/.local overlay
 
 hosts/                  # One module per machine: hardware, dedsm toggles, users
 ├── manwe/
@@ -47,7 +47,7 @@ pkgs/                    # Custom package overlays (pkgs.local.*)
 └── default.nix            # The overlay itself
 
 scripts/                 # Maintenance scripts
-├── update-system          # flake update + update-packages + rebuild (switch/boot/build), through nom
+├── update-system          # flake update (herdr only if cached) + update-packages + rebuild (switch/boot/build), through nom
 ├── update-packages.sh     # Bump every hand-pinned source (`--list` to see them)
 ├── updaters/              # Per-thing updaters run by the above (update-<name>.sh)
 └── power-summary.sh, sleep-drain-test.sh   # Diagnostics
@@ -106,7 +106,7 @@ sudo darwin-rebuild switch --flake .#morgoth  # Darwin
 scripts/update-system
 
 nix flake check --no-build                    # Validate without building
-nix flake update                              # Bump input pins
+nix flake update                              # Bump input pins (herdr's too, without update-system's cache check)
 ```
 
 ## Adding a new host
@@ -127,7 +127,7 @@ Deeper dives on the more involved pieces live in [`docs/`](./docs/):
 - [`docs/agent-harness.md`](./docs/agent-harness.md) — direnv, Pinax and the Playwright MCP server wired into Claude Code and Antigravity from one module, switchable per agent
 - [`docs/pinax.md`](./docs/pinax.md) — Pinax, the second brain the agents keep, from its own flake and Home Manager module: how it is wired in (per-agent flags, the Claude Code hook, the notifier), what the switch from brain changed file by file, setting up a new machine, and brain's removal
 - [`docs/nvim.md`](./docs/nvim.md) — the hand-rolled (no plugin manager) Neovim config
-- [`docs/herdr.md`](./docs/herdr.md) — Herdr (herdr-desktop + herdr-core): restarting after an update, resuming Claude Code sessions in terminals herdr-core restarted (carrying `PINAX_DIR`), keys, theme, Neovim-aware pane navigation via edge-nav, the brain space removed with the switch to Pinax (and what cleans up after it), and the removed terminal herdr
+- [`docs/herdr.md`](./docs/herdr.md) — Herdr (herdr-desktop + herdr-core): updating only when the binary cache has it, restarting after an update, resuming Claude Code sessions in terminals herdr-core restarted (carrying `PINAX_DIR`), keys, theme, Neovim-aware pane navigation via edge-nav, the brain space removed with the switch to Pinax (and what cleans up after it), and the removed terminal herdr
 - [`docs/dms.md`](./docs/dms.md) — DankMaterialShell (Dux Shell since 2.0): the bar, notifications, control centre, launcher and lock screen, the screenshot and screen-recording pickers, how it is configured declaratively (a read-only `config.d/` drop-in over a writable `settings.json`), and what not to let it manage
 - [`docs/theme.md`](./docs/theme.md) — scheduled dark/light switching, why one owner must have the `color-scheme` dconf key and `gtk-theme` never changes, and how the mode reaches Firefox/Slack, Hyprland, foot and tmux
 - [`docs/login-flow.md`](./docs/login-flow.md) — the DMS greeter as the auth gate, the macOS-modelled fingerprint policy, keyring unlock, boot-speed rationale

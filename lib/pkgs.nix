@@ -1,6 +1,7 @@
 # The package set every host and flake output is built from: nixpkgs plus one
 # overlay adding pkgs.unstable (nixos-unstable), pkgs.unfree (this nixpkgs
-# again) and pkgs.local, the packages in ../pkgs.
+# again), pkgs.herdrPkgs (herdr-core and herdr-desktop from the herdr-nixpkgs
+# input, docs/herdr.md) and pkgs.local, the packages in ../pkgs.
 #
 # No package set allows unfree licences wholesale. pkgs.unstable and
 # pkgs.unfree each allow exactly the unfree packages listed below, by name, and
@@ -9,6 +10,7 @@
 {
   nixpkgs,
   unstable,
+  herdr-nixpkgs,
 }:
 system:
 let
@@ -44,6 +46,10 @@ let
       "makemkv"
     ];
   };
+  # Only the two packages, so nothing else ends up on this pin.
+  herdrPkgs = {
+    inherit (import herdr-nixpkgs { localSystem = system; }) herdr-core herdr-desktop;
+  };
   localpkgs = import ../pkgs { unstablePkgs = unstablePkgs; };
   overlay = final: prev: {
     # Home Manager's programs.neovim wraps the unstable neovim-unwrapped
@@ -53,6 +59,7 @@ let
     inherit (unstablePkgs) wrapNeovimUnstable neovimUtils;
     unstable = unstablePkgs;
     unfree = unfreePkgs;
+    inherit herdrPkgs;
     local = localpkgs final prev;
   };
 in

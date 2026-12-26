@@ -4,6 +4,13 @@
   inputs = {
     nixpkgs.url = "nixpkgs/nixos-26.11";
     unstable.url = "nixpkgs/nixos-unstable";
+    # nixos-unstable again, for herdr-core and herdr-desktop alone. Its own pin,
+    # so it can wait while they are missing from the binary cache (they and the
+    # zig they need are slow to compile) without holding back the rest of
+    # unstable. scripts/update-system moves it only once both packages are
+    # cached for both hosts; a bare `nix flake update` skips that check. See
+    # docs/herdr.md, "Updating: only from the binary cache".
+    herdr-nixpkgs.url = "nixpkgs/nixos-unstable";
     home-manager = {
       url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -48,6 +55,7 @@
     attrs@{
       nixpkgs,
       unstable,
+      herdr-nixpkgs,
       home-manager,
       nixos-hardware,
       hyprdynamicmonitors,
@@ -60,7 +68,7 @@
     let
       lib = nixpkgs.lib;
 
-      mkPkgs = import ./lib/pkgs.nix { inherit nixpkgs unstable; };
+      mkPkgs = import ./lib/pkgs.nix { inherit nixpkgs unstable herdr-nixpkgs; };
 
       util = import ./lib {
         inherit

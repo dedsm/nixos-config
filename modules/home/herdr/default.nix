@@ -28,13 +28,13 @@ let
   # A wrapper's variables reach every terminal the core starts; this one is
   # harmless there (nixpkgs avoids a wrapper only for LD_LIBRARY_PATH).
   herdrApp = pkgs.symlinkJoin {
-    name = "herdr-desktop-${pkgs.unstable.herdr-desktop.version}";
-    paths = [ pkgs.unstable.herdr-desktop ];
+    name = "herdr-desktop-${pkgs.herdrPkgs.herdr-desktop.version}";
+    paths = [ pkgs.herdrPkgs.herdr-desktop ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
       wrapProgram $out/bin/herdr-app --set-default HC_QUIET_MS ${quietMs}
     '';
-    inherit (pkgs.unstable.herdr-desktop) meta;
+    inherit (pkgs.herdrPkgs.herdr-desktop) meta;
   };
 
   # ---- Resuming Claude Code after a lost terminal -------------------------
@@ -93,7 +93,7 @@ let
               content: { mod: "edge-nav" }
             }]
           else error("main.json has no work column") end
-        ' ${pkgs.unstable.herdr-desktop.src}/defaults/layouts/main.json > $out
+        ' ${pkgs.herdrPkgs.herdr-desktop.src}/defaults/layouts/main.json > $out
       '';
 
   # ---- Keys ---------------------------------------------------------------
@@ -139,7 +139,7 @@ let
   # paste, search, cmd-arrow and alt-arrow line editing). The Linux set's
   # alt keys are free on the Mac because Aerospace keeps to the hyper chord.
   # Built here so the closure holds this one file, not the whole source tree.
-  appDefaults = "${pkgs.unstable.herdr-desktop.src}/defaults";
+  appDefaults = "${pkgs.herdrPkgs.herdr-desktop.src}/defaults";
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   keysBase = pkgs.runCommand "herdr-app-keys-base.json" { } (
     if isDarwin then
@@ -335,13 +335,14 @@ in
 
   config = lib.mkMerge [
     (lib.mkIf cfg.enable {
-      # Straight from nixpkgs-unstable, which builds both from source and has
-      # them in the binary cache. The app already finds this herdr-core through
+      # Straight from nixos-unstable, through an input of its own that
+      # scripts/update-system moves only when both are in the binary cache
+      # (nixpkgs builds them from source). The app already finds this herdr-core through
       # a path nixpkgs patches in; installing it too puts `hc` on PATH for
       # shells, agents and edge-nav's Neovim half, at the same version.
       home.packages = [
         herdrApp
-        pkgs.unstable.herdr-core
+        pkgs.herdrPkgs.herdr-core
       ];
 
       home.sessionVariables.HC_QUIET_MS = quietMs;
