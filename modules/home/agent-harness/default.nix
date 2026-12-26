@@ -97,7 +97,7 @@ in
 
     # Pinax, the second brain the agents keep (docs/pinax.md). Its module
     # brings everything brain's plugin did here: the CLI (git, the patched
-    # git-crypt, dstask and gnupg compiled in) with that git-crypt beside it,
+    # git-crypt and gnupg compiled in) with that git-crypt beside it,
     # the activation that re-installs ~/pinax's commit hooks and re-points its
     # git-crypt filter on every switch (it never seeds a store: `pinax init` or
     # `pinax clone` does), the 15-minute health notifier whose schedule the

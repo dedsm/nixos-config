@@ -41,7 +41,6 @@ modules/
 
 pkgs/                    # Custom package overlays (pkgs.local.*)
 ├── cli-notify/            # Native notification helper
-├── dstask-note/           # pty-wrapped `dstask note`
 ├── herdr-app-edge-nav/    # herdr-desktop mod + Neovim plugin: vim-aware ctrl+h/j/k/l navigation
 ├── granola/               # Granola's macOS Electron app, repackaged for Linux (manwe only)
 └── default.nix            # The overlay itself

@@ -24,7 +24,7 @@ This is a **Nix configuration flake** for David's personal systems, supporting b
 - **Aerospace**: Tiling window manager (macOS)
 - **Ghostty**: Terminal emulator (macOS)
 - **Framework laptop hardware**: Via a `nixos-hardware` module, wired per-host (see "Host Configuration Management" below)
-- **Custom overlays**: For packages not in nixpkgs (`cli-notify`, `dstask-note`, `herdr-app-edge-nav`, and `granola` — the macOS Electron app repackaged for Linux, see [`docs/granola.md`](./docs/granola.md))
+- **Custom overlays**: For packages not in nixpkgs (`cli-notify`, `herdr-app-edge-nav`, and `granola` — the macOS Electron app repackaged for Linux, see [`docs/granola.md`](./docs/granola.md))
 - **Pinax**: the second brain the coding agents keep, from its own flake (`pinax` input) and Home Manager module, in place of the brain skill this repo used to ship — see [`docs/pinax.md`](./docs/pinax.md)
 
 ## Architecture Overview
@@ -69,7 +69,7 @@ flake.nix                # Inputs, each host's system config and Home Manager us
 │       ├── default.nix       # macOS system defaults
 │       └── aerospace/         # Aerospace window manager
 ├── pkgs/                  # Custom package overlays
-│   ├── cli-notify/ dstask-note/ herdr-app-edge-nav/ granola/
+│   ├── cli-notify/ herdr-app-edge-nav/ granola/
 │   └── default.nix          # The overlay exposed as pkgs.local.*
 └── docs/                  # Deeper docs for specific subsystems — see "Further documentation"
 ```
@@ -323,14 +323,12 @@ Custom packages are defined in `pkgs/` with an overlay system:
 ```bash
 # Package locations
 pkgs/cli-notify/          # Native notification helper (used by the claude-code module on Darwin)
-pkgs/dstask-note/         # pty-wrapped `dstask note` (bare command silently no-ops without a TTY)
 pkgs/herdr-app-edge-nav/  # herdr-desktop mod + Neovim plugin: vim-aware ctrl+h/j/k/l, installed by the herdr module
 pkgs/granola/             # Granola's macOS build on nixpkgs' Electron (x86_64-linux, manwe only); update.sh is its updateScript
 
 # Testing custom packages — the `pkgs/` overlay is exposed as the flake's
 # `packages` output, filtered per system (cli-notify is Darwin-only)
 nix build .#herdr-app-edge-nav
-nix build .#dstask-note
 nix flake show
 ```
 
@@ -370,7 +368,7 @@ Packages taken from nixpkgs as they are (including `pkgs.unstable.*`) are update
 `nix flake update`, not by this runner.
 
 ### Package Access
-- Custom packages: `pkgs.local.granola`, `pkgs.local.herdr-app-edge-nav`, `pkgs.local.dstask-note`
+- Custom packages: `pkgs.local.granola`, `pkgs.local.herdr-app-edge-nav`
 - Unstable packages: `pkgs.unstable.spotify`, `pkgs.unstable.vscode`
 - Unfree packages: `pkgs.unfree._1password-cli` (stable) or `pkgs.unstable.spotify` (unstable), each also named on that set's allowlist in `lib/pkgs.nix`
 
@@ -407,7 +405,7 @@ Packages taken from nixpkgs as they are (including `pkgs.unstable.*`) are update
 - Neovim: hand-rolled config (no plugin manager, all plugins declared in Nix), LSP/formatting/linting all Nix-provisioned — see [`docs/nvim.md`](./docs/nvim.md)
 - Claude Code: pinned version, managed-but-mergeable settings, auto memory off, hooks, status line — see [`docs/claude-code.md`](./docs/claude-code.md)
 - Playwright MCP: Microsoft's server from nixpkgs, registered by the agent-harness module, with a Nix-managed browser and a persistent profile — see [`docs/playwright-mcp.md`](./docs/playwright-mcp.md)
-- Agent harness plugins: Playwright's MCP server, direnv and Pinax (from its own flake's Home Manager module: the `pinax` CLI with git, a patched git-crypt, dstask and gnupg compiled in, the activation that reinstalls `~/pinax`'s commit hooks and re-points its git-crypt filter on every switch (it seeds no store: `pinax init` or `pinax clone` does), a SessionStart hook per agent running `pinax health --hook` and `pinax where --hook`, and a desktop notification on a 15-minute timer whose schedule the store decides through `pinax notify --claim`) installed into Claude Code and Antigravity from one module, with a `dedsm.agent-harness.<plugin>.<harness>` flag for each pair — see [`docs/agent-harness.md`](./docs/agent-harness.md) and [`docs/pinax.md`](./docs/pinax.md)
+- Agent harness plugins: Playwright's MCP server, direnv and Pinax (from its own flake's Home Manager module: the `pinax` CLI with git, a patched git-crypt and gnupg compiled in, the activation that reinstalls `~/pinax`'s commit hooks and re-points its git-crypt filter on every switch (it seeds no store: `pinax init` or `pinax clone` does), a SessionStart hook per agent running `pinax health --hook` and `pinax where --hook`, and a desktop notification on a 15-minute timer whose schedule the store decides through `pinax notify --claim`) installed into Claude Code and Antigravity from one module, with a `dedsm.agent-harness.<plugin>.<harness>` flag for each pair — see [`docs/agent-harness.md`](./docs/agent-harness.md) and [`docs/pinax.md`](./docs/pinax.md)
 - Google Antigravity (hub + IDE + `agy` CLI): from `pkgs.unstable` (a third-party flake input until nixpkgs caught up), both hosts (enabled in `users/david/shared.nix`; the IDE's keyring flag is Linux-only) — see [`docs/antigravity.md`](./docs/antigravity.md)
 
 ### Debugging

@@ -13,7 +13,7 @@ covers how nixos-config installs it, what the switch from brain changed here, an
   for its own checks). Not following our `nixpkgs` makes the package exactly the one Pinax's CI builds on every merge
   to its `main`, for Linux and macOS, and pushes to its binary cache, `dedsm-pinax.cachix.org`, which both hosts
   trust by its public key (`modules/nixos/core`, `modules/darwin`): a bump downloads Pinax instead of compiling it.
-  Only Pinax's CI on `main` writes that cache. The package's git, git-crypt, dstask and gnupg come from Pinax's pinned
+  Only Pinax's CI on `main` writes that cache. The package's git, git-crypt and gnupg come from Pinax's pinned
   `nixpkgs`, so they can sit a little behind the system's; `scripts/update-system` prints how far behind after its
   `nix flake update`, and suggests updating Pinax's lock once it is a week or more.
 - **Updating**: `nix flake update pinax` (or `scripts/update-system`, which updates every input), then rebuild. It is
@@ -35,8 +35,6 @@ The agent-harness module turns it on through its `pinax` plugin, one flag per ha
 | `~/.claude/skills/pinax/`, `~/.local/bin/claude-pinax-health.sh` | Pinax's module, when the Claude Code flag holds (set here) |
 | The SessionStart entry in `~/.claude/settings.json` | the claude-code module's merge, from Pinax's read-only `programs.pinax.claudeCode.sessionStart` |
 | `~/.gemini/config/plugins/pinax/` (skill and SessionStart hook) | Pinax's module, when the Antigravity flag holds (set here) |
-| `dstask` on `PATH` | Pinax's module: the dstask the package is built with, the same store path |
-| `dstask-note` on `PATH` | `users/david/shared.nix`, as before (built from the same `pkgs.dstask`) |
 
 `checks.<system>.pinax-wiring` (`modules/home/agent-harness/pinax-checks.nix`) evaluates each host with the flags
 flipped and fails evaluation if the wiring is wrong; Pinax's own flake checks its package, module and hook scripts.
@@ -54,8 +52,8 @@ flipped and fails evaluation if the wiring is wrong; Pinax's own flake checks it
 | `modules/home/agent-harness/skills/brain/` | brain's source | removed with brain |
 | `modules/home/claude-code/default.nix` | spliced in brain's entry | unchanged code; splices in Pinax's (comment updated) |
 | `modules/home/herdr/` | installed the brain space (mods, three keys), carried `BRAIN_DIR` in the resume report, packaging checks | retires the space's keys and mods on every switch; carries `PINAX_DIR` instead; `packaging-checks.nix` removed. See [`herdr.md`](./herdr.md), "The brain space, removed" |
-| `pkgs/dstask-note/` | the brain skill sent agents to it for notes | stays: Pinax's skill forbids a headless `dstask note` but names no way to write one, and this is the one that works |
-| `users/david/shared.nix` | `agent-harness.brain.antigravity` | `agent-harness.pinax.antigravity`; `dstask` now comes from Pinax's module, `dstask-note` stays |
+| `pkgs/dstask-note/` | the brain skill sent agents to it for notes | kept at the switch, removed once Pinax took the tasks over ("Tasks, out of dstask") |
+| `users/david/shared.nix` | `agent-harness.brain.antigravity` | `agent-harness.pinax.antigravity`; `dstask` came from Pinax's module until Pinax took the tasks over, and `dstask-note` went then |
 
 What the first switch to Pinax does on a machine: Home Manager removes brain's links (`~/.claude/skills/brain`,
 `~/.local/bin/claude-brain-health.sh`, `~/.gemini/config/plugins/brain`) and its `brain-health` timer or agent; the
@@ -79,6 +77,19 @@ pinax hooks --check && pinax check
 ```
 
 Until a store is there, Pinax's activation prints the `pinax init` / `pinax clone` hint at every switch.
+
+## Tasks, out of dstask
+
+Pinax keeps personal tasks itself (`pinax task`), encrypted in the store on a branch of their own, `pinax-tasks`,
+pushed with it. Its module no longer installs `dstask`, so `pkgs/dstask-note` (a pty wrapper for `dstask note`) went
+too. A machine that still has a `~/.dstask` brings its tasks in once, open and finished:
+
+```bash
+pinax task import ~/.dstask                        # only reads the folder; dstask need not be installed
+```
+
+Nothing reads `~/.dstask` afterwards. Pages that name a task as `dstask:<id>` need no edit: Pinax reads that form
+as well as `task:<id>`. morgoth's tasks were imported on 2026-12-26 and its `~/.dstask` removed.
 
 ## Brain, removed
 

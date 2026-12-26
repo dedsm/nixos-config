@@ -104,13 +104,6 @@
     krew
     prettier
 
-    # Personal task tracker (git-backed). `dstask` itself comes from Pinax's
-    # module: the very dstask its CLI is built with, on PATH for the skill's
-    # agents. `dstask-note` wraps `dstask note` in a pty — the bare command
-    # silently no-ops without a TTY (see pkgs/dstask-note/default.nix); it
-    # takes pkgs.dstask, the same build, since Pinax follows our nixpkgs.
-    pkgs.local.dstask-note
-
     # K8S
     k9s
   ];

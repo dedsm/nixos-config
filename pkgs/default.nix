@@ -4,8 +4,6 @@
 self: super: {
   cli-notify = super.callPackage ./cli-notify { };
 
-  dstask-note = super.callPackage ./dstask-note { };
-
   # Herdr's Neovim-aware pane navigation: the herdr-desktop mod and its Neovim
   # half, from one repo. Installed by the herdr module.
   herdr-app-edge-nav = super.callPackage ./herdr-app-edge-nav { };
