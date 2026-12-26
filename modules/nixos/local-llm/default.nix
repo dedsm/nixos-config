@@ -30,16 +30,45 @@ let
     lib.optionalAttrs (model ? mmproj) {
       mmproj = "${fetchFile model model.mmproj.file model.mmproj.hash}";
     };
+
+  # llama.cpp 1.2.0's Vulkan backend builds shaderc from source and downloads it
+  # during the build, which the sandbox blocks. This gives it nixpkgs' sources
+  # instead, laid out like shaderc's utils/git-sync-deps would. Same change as
+  # https://github.com/NixOS/nixpkgs/pull/605331: once `unstable` has that, the
+  # module stops using this and warns on every rebuild that it can be removed.
+  shadercSources = pkgs.runCommand "llama-cpp-shaderc-sources" { } ''
+    cp -r --no-preserve=mode ${pkgs.unstable.shaderc.src} $out
+    ln -s ${pkgs.unstable.glslang.src} $out/third_party/glslang
+    ln -s ${pkgs.unstable.spirv-tools.src} $out/third_party/spirv-tools
+    ln -s ${pkgs.unstable.spirv-headers.src} $out/third_party/spirv-headers
+  '';
+
+  # Whether unstable's package already sets the flag, so the override is obsolete.
+  shadercFixed = lib.any (lib.hasInfix "GGML_VULKAN_SHADERC_SOURCE_DIR") pkgs.unstable.llama-cpp-vulkan.cmakeFlags;
+
+  llamaCpp =
+    if shadercFixed then
+      pkgs.unstable.llama-cpp-vulkan
+    else
+      pkgs.unstable.llama-cpp-vulkan.overrideAttrs (oldAttrs: {
+        # shaderc and its dependencies generate sources with Python.
+        nativeBuildInputs = oldAttrs.nativeBuildInputs ++ [ pkgs.unstable.python3 ];
+        cmakeFlags = oldAttrs.cmakeFlags ++ [
+          (lib.cmakeFeature "GGML_VULKAN_SHADERC_SOURCE_DIR" "${shadercSources}")
+        ];
+      });
 in
 {
   options.dedsm.localLlm.enable = lib.mkEnableOption "the local model server";
 
   config = lib.mkIf cfg.enable {
+    warnings = lib.optional shadercFixed "dedsm.localLlm: unstable's llama-cpp-vulkan now provides shaderc's sources itself (nixpkgs#605331). Remove the unused override from modules/nixos/local-llm and its note in docs/local-llm.md.";
+
     services.llama-cpp = {
       enable = true;
       # The Vulkan build, for the iGPU. From unstable because that's the version
       # the router mode was tested on here.
-      package = pkgs.unstable.llama-cpp-vulkan;
+      package = llamaCpp;
       # llama-server's command-line flags, one attribute each.
       settings = {
         # Loopback only: modules/nixos/core turns the firewall off.

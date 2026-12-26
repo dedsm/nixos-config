@@ -18,6 +18,11 @@ multimodal projector).
   `services.llama-cpp.settings` and the preset only as a file (`settings.models-preset`); its own
   attrset `modelsPreset` and `extraFlags` are gone.
 - **The build** is `pkgs.unstable.llama-cpp-vulkan`, so models run on the iGPU.
+  The module overrides it for now: llama.cpp 1.2.0 downloads shaderc during the build, which Nix's sandbox
+  blocks, so the override points `GGML_VULKAN_SHADERC_SOURCE_DIR` at nixpkgs' sources for shaderc, glslang,
+  SPIRV-Tools and SPIRV-Headers. It is the same change as
+  [nixpkgs#605331](https://github.com/NixOS/nixpkgs/pull/605331). Once `unstable`
+  includes that, the module uses the package as it is and every rebuild warns that the override can be deleted.
 
 The server listens on loopback only, and that matters: `modules/nixos/core` turns the firewall off.
 
