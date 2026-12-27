@@ -42,10 +42,6 @@ let
   dismissScriptDefault = import ./dismiss.nix { inherit pkgs isDarwin; };
   statusLineScript = import ./statusline.nix { inherit pkgs; };
 
-  # Hook entries contributed by the shared agent-harness plugins. This module
-  # stays the only writer of settings.json, so it splices them in itself.
-  agentHarness = import ../agent-harness/lib.nix { inherit lib pkgs config; };
-
   inherit (cfg) notifyScript dismissScript;
 
   extraOwnedHooks = builtins.removeAttrs cfg.extraHooks [ "SessionStart" ];
@@ -99,13 +95,13 @@ let
         }
       ];
 
-      # The agent-harness module's (Pinax's health hook, when
-      # `agent-harness.pinax.claude-code` is on) and other modules', through
-      # `extraHooks` below. Unlike the keys above, SessionStart is SHARED:
-      # tools' agent integrations install their own entries here, so the merge
-      # script array-merges this key instead of letting `*` replace it — user
-      # entries survive, the managed entries are (re)appended.
-      SessionStart = agentHarness.claudeCode.sessionStart ++ cfg.extraHooks.SessionStart or [ ];
+      # Other modules' entries, through `extraHooks` below (herdr's). Unlike
+      # the keys above, SessionStart is SHARED: tools' agent integrations
+      # install their own entries here, so the merge script array-merges this
+      # key instead of letting `*` replace it — user entries survive, the
+      # managed entries are (re)appended. Pinax's hook isn't one of them: it
+      # comes with Pinax's plugin folder, ~/.claude/skills/pinax.
+      SessionStart = cfg.extraHooks.SessionStart or [ ];
     }
     # Every other event other modules hook (herdr's SessionEnd), owned outright.
     // extraOwnedHooks;

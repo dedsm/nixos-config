@@ -1,6 +1,6 @@
 # Eval-time checks of how Pinax is wired into a host's Home Manager user (docs/pinax.md): the
-# per-harness flags turning programs.pinax and its parts on and off, the Claude Code hook entry
-# reaching the managed settings, and the notifier's sender. Evaluated on the real host with
+# per-harness flags turning programs.pinax and its parts on and off, the Claude Code hook
+# in Pinax's plugin folder, and the notifier's sender. Evaluated on the real host with
 # `extendModules`, so they follow whatever the host and users/ layers say. `nix flake check`
 # builds the result (checks.<system>.pinax-wiring, see flake.nix); a wrong value fails
 # evaluation with the case named.
@@ -24,9 +24,8 @@ let
   };
   noClaude = extended { dedsm.agent-harness.pinax.claude-code = lib.mkForce false; };
 
-  # The command of every SessionStart entry a configuration hands the Claude Code merge.
-  sessionStartCommands =
-    u: lib.concatMap (e: map (h: h.command) e.hooks) u.programs.pinax.claudeCode.sessionStart;
+  # Pinax's Claude Code plugin folder holds its SessionStart hook; nothing goes in settings.json.
+  hasClaudeHook = u: u.home.file ? ".claude/skills/pinax/hooks/hooks.json";
 
   cases = [
     {
@@ -43,23 +42,23 @@ let
       ];
     }
     {
-      name = "the Claude Code SessionStart entry, at a path the claude-code merge owns";
-      got = sessionStartCommands base;
-      want = [ "~/.local/bin/claude-pinax-health.sh" ];
+      name = "the Claude Code SessionStart hook, in Pinax's plugin folder";
+      got = hasClaudeHook base;
+      want = true;
     }
     {
-      name = "off in Claude Code only: still on, without the Claude Code part or its entry";
+      name = "off in Claude Code only: still on, without the Claude Code part or its hook";
       got = [
         noClaude.programs.pinax.enable
         noClaude.programs.pinax.claudeCode.enable
         noClaude.programs.pinax.antigravity.enable
-        (sessionStartCommands noClaude)
+        (hasClaudeHook noClaude)
       ];
       want = [
         true
         false
         true
-        [ ]
+        false
       ];
     }
     {

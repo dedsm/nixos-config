@@ -8,7 +8,7 @@
   ...
 }:
 let
-  harness = import ./lib.nix { inherit lib pkgs config; };
+  harness = import ./lib.nix { inherit lib config; };
   inherit (harness) active;
 
   antigravityDirenv = active.direnv.antigravity;
@@ -96,20 +96,16 @@ in
     })
 
     # Pinax, the second brain the agents keep (docs/pinax.md). Its module
-    # brings everything brain's plugin did here: the CLI (git, the patched
-    # git-crypt and gnupg compiled in) with that git-crypt beside it,
-    # the activation that re-installs ~/pinax's commit hooks and re-points its
-    # git-crypt filter on every switch (it never seeds a store: `pinax init` or
-    # `pinax clone` does), the 15-minute health notifier whose schedule the
-    # store decides, and per harness the skill and its SessionStart hook. Its
-    # own claudeCode/antigravity switches default to on whatever is installed,
-    # so they follow the flags here, which hold only where that harness's
-    # module is enabled. The Claude Code hook entry reaches settings.json
-    # through the claude-code module's merge (lib.nix's claudeCode.sessionStart).
-    #
-    # `nvim` is left unset: the package bakes in a Neovim that no command uses
-    # yet (no `pinax edit`), and handing it the configured one would rebuild
-    # Pinax on every Neovim change for nothing.
+    # brings everything brain's plugin did here: the CLI (git, git-crypt and
+    # gnupg compiled in) with that git-crypt beside it, the activation that
+    # re-installs ~/pinax's commit hooks and re-points its git-crypt filter on
+    # every switch (it never seeds a store: `pinax init` or `pinax clone`
+    # does), the 15-minute health notifier whose schedule the store decides,
+    # and per harness a plugin folder with the skill and its SessionStart hook
+    # (nothing goes in Claude Code's settings.json). Its own
+    # claudeCode/antigravity switches default to on whatever is installed, so
+    # they follow the flags here, which hold only where that harness's module
+    # is enabled.
     (lib.mkIf pinaxAnywhere {
       programs.pinax = {
         enable = true;
@@ -117,9 +113,9 @@ in
         antigravity.enable = active.pinax.antigravity;
         # On macOS, the CLINotify app the cli-notify module installs (and
         # Claude Code's notifications use), as brain's notifier did, rather
-        # than the module's osascript default, whose notification comes from
-        # Script Editor. launchd expands no $HOME, hence homeDirectory. The
-        # message is appended as the last argument.
+        # than the notification Pinax shows itself when no sender is set.
+        # launchd expands no $HOME, hence homeDirectory. The message is appended
+        # as the last argument.
         notify.sender = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin [
           "${config.home.homeDirectory}/Applications/CLINotify.app/Contents/MacOS/cli-notify"
           "--title"

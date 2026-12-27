@@ -1,11 +1,8 @@
 # Shared definitions for the agent-harness module: which plugin is installed
-# into which coding-agent harness, and what each plugin consists of. Imported
-# by ./default.nix (which writes the files) and by the claude-code module
-# (which owns ~/.claude/settings.json and so must splice the hook entries into
-# its own managedSettings — see docs/agent-harness.md § Claude Code).
+# into which coding-agent harness. Imported by ./default.nix, which writes the
+# files (docs/agent-harness.md).
 {
   lib,
-  pkgs,
   config,
 }:
 let
@@ -21,14 +18,4 @@ let
 in
 {
   inherit active supported;
-
-  # The pinax plugin's health hook, as Pinax's module exposes it (read-only,
-  # `[ ]` unless programs.pinax and its Claude Code part are on, which
-  # ./default.nix sets from `active.pinax.claude-code`). SessionStart is shared
-  # with other tools' entries, so the claude-code merge array-merges it,
-  # dropping any stale copy of a managed entry by its ~/.local/bin/claude-*
-  # command path. Pinax links its script at ~/.local/bin/claude-pinax-health.sh,
-  # inside that prefix, so a rebuild replaces its entry, a flag turned off
-  # removes it, and the switch dropped brain's claude-brain-health.sh entry.
-  claudeCode.sessionStart = config.programs.pinax.claudeCode.sessionStart;
 }

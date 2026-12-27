@@ -29,15 +29,14 @@ The agent-harness module turns it on through its `pinax` plugin, one flag per ha
 
 | What | From |
 |---|---|
-| `pinax` and its patched git-crypt on `PATH` | Pinax's module, once a harness has the flag |
+| `pinax` and its git-crypt on `PATH` | Pinax's module, once a harness has the flag |
 | `pinax hooks --install` and `pinax encrypt --repoint` on `~/pinax` at every switch, or the `pinax init` / `pinax clone` hint when there is no store | Pinax's module (`home.activation.pinax`) |
 | The health notification every 15 minutes (the store's schedule decides) | Pinax's module: systemd `pinax-health.timer` on manwe, launchd `pinax-health` on morgoth, sent through CLINotify on macOS (set here) |
-| `~/.claude/skills/pinax/`, `~/.local/bin/claude-pinax-health.sh` | Pinax's module, when the Claude Code flag holds (set here) |
-| The SessionStart entry in `~/.claude/settings.json` | the claude-code module's merge, from Pinax's read-only `programs.pinax.claudeCode.sessionStart` |
+| `~/.claude/skills/pinax/` (skill and SessionStart hook), and `~/.local/bin/claude-pinax-health.sh`, which does nothing any more | Pinax's module, when the Claude Code flag holds (set here) |
 | `~/.gemini/config/plugins/pinax/` (skill and SessionStart hook) | Pinax's module, when the Antigravity flag holds (set here) |
 
 `checks.<system>.pinax-wiring` (`modules/home/agent-harness/pinax-checks.nix`) evaluates each host with the flags
-flipped and fails evaluation if the wiring is wrong; Pinax's own flake checks its package, module and hook scripts.
+flipped and fails evaluation if the wiring is wrong; Pinax's own flake checks its package, module and hooks.
 
 ## What the switch changed, file by file
 
@@ -47,10 +46,10 @@ flipped and fails evaluation if the wiring is wrong; Pinax's own flake checks it
 | `modules/common/default.nix` | — | registers `pinax.homeManagerModules.default` |
 | `modules/home/agent-harness/supported.nix` | the `brain` plugin | the `pinax` plugin, same harnesses |
 | `modules/home/agent-harness/default.nix` | built and installed brain: CLI, git-crypt, `bootstrapBrain` activation, `brain-health` timer/agent, the skill per harness, `brainActive`/`brainHerdrMods` for herdr | sets `programs.pinax.*` from the flags; everything it installed moved to Pinax's module; the two read-only values went with the brain space |
-| `modules/home/agent-harness/lib.nix` | built the SessionStart entry for `claude-brain-health.sh` | passes on Pinax's entry |
+| `modules/home/agent-harness/lib.nix` | built the SessionStart entry for `claude-brain-health.sh` | passed on Pinax's entry until Pinax 0.2.0 put the hook in its own plugin folder; now only the flags |
 | `modules/home/agent-harness/brain.nix` | the build of everything above | removed with brain, and its git-crypt patch (Pinax's flake carries its own) |
 | `modules/home/agent-harness/skills/brain/` | brain's source | removed with brain |
-| `modules/home/claude-code/default.nix` | spliced in brain's entry | unchanged code; splices in Pinax's (comment updated) |
+| `modules/home/claude-code/default.nix` | spliced in brain's entry | spliced in Pinax's until the same release; no part in it now |
 | `modules/home/herdr/` | installed the brain space (mods, three keys), carried `BRAIN_DIR` in the resume report, packaging checks | retires the space's keys and mods on every switch; carries `PINAX_DIR` instead; `packaging-checks.nix` removed. See [`herdr.md`](./herdr.md), "The brain space, removed" |
 | `pkgs/dstask-note/` | the brain skill sent agents to it for notes | kept at the switch, removed once Pinax took the tasks over ("Tasks, out of dstask") |
 | `users/david/shared.nix` | `agent-harness.brain.antigravity` | `agent-harness.pinax.antigravity`; `dstask` came from Pinax's module until Pinax took the tasks over, and `dstask-note` went then |
