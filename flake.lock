@@ -204,11 +204,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1798395944,
-        "narHash": "sha256-xkrqMF0tuAxB15pyZ8chSXcXzLl4Uifu9/MYFB7mkso=",
+        "lastModified": 1798445646,
+        "narHash": "sha256-259yAm+zuMCxBNhsGoH6HyjXuNPq8wFGDEOPz4t4ZNg=",
         "owner": "dedsm",
         "repo": "pinax",
-        "rev": "7549dbaac8464bc1fa19cd4348944515f61c6fe5",
+        "rev": "9ecfa2112fcdb340176041b98dbec8313ff79ce9",
         "type": "github"
       },
       "original": {
