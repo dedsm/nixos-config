@@ -87,6 +87,7 @@ in
       # Firefox, Google Chrome and Slack by name.
       "1password"
       "docker-desktop"
+      "figma"
       "firefox"
       "google-chrome"
       "slack"
