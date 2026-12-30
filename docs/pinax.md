@@ -30,7 +30,8 @@ The agent-harness module turns it on through its `pinax` plugin, one flag per ha
 | What | From |
 |---|---|
 | `pinax` and its git-crypt on `PATH` | Pinax's module, once a harness has the flag |
-| `pinax hooks --install` and `pinax encrypt --repoint` on `~/pinax` at every switch, or the `pinax init` / `pinax clone` hint when there is no store | Pinax's module (`home.activation.pinax`) |
+| `pinax hooks --install` and `pinax encrypt --repoint` at every switch, on the store that `store` in `~/.config/pinax/local.toml` names, or `~/pinax` when it names none; the `pinax init` / `pinax clone` hint when there is no store; last, a line when the store's manual is behind the installed Pinax (run `pinax sync`) | Pinax's module (`home.activation.pinax`, `pinaxManual`) |
+| The Pinax app: `pinax web` in an Electron window, in the menu as Pinax (`pinax-app` on Linux, `Pinax.app` on macOS) | Pinax's module, with `programs.pinax.app.enable` (off by default; set in `users/david/shared.nix`, so on both hosts) |
 | The health notification every 15 minutes (the store's schedule decides) | Pinax's module: systemd `pinax-health.timer` on manwe, launchd `pinax-health` on morgoth, sent through CLINotify on macOS (set here) |
 | `~/.claude/skills/pinax/` (skill and SessionStart hook), and `~/.local/bin/claude-pinax-health.sh`, which does nothing any more | Pinax's module, when the Claude Code flag holds (set here) |
 | `~/.gemini/config/plugins/pinax/` (skill and SessionStart hook) | Pinax's module, when the Antigravity flag holds (set here) |

@@ -29,6 +29,10 @@
     };
   };
 
+  # Pinax's app, `pinax web` in a window of its own; the rest of Pinax is turned
+  # on by the agent-harness flags above (docs/pinax.md).
+  programs.pinax.app.enable = true;
+
   programs.git = {
     enable = true;
     lfs = {
