@@ -57,6 +57,15 @@ in
     ];
   };
 
+  # The 1Password CLI. The module copies `op` to /usr/local/bin, where it says
+  # the app's CLI integration (Touch ID unlock) needs it, so don't also add the
+  # package to home.packages: that copy would come first on the PATH. The app
+  # itself is a cask, below.
+  programs._1password = {
+    enable = true;
+    package = pkgs.unfree._1password-cli; # unfree (lib/pkgs.nix)
+  };
+
   homebrew = {
     enable = true;
     global = {

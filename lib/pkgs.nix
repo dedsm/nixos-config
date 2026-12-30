@@ -37,7 +37,7 @@ let
   unfreePkgs = import nixpkgs {
     localSystem = system;
     config.allowUnfreePredicate = allowOnly [
-      # modules/nixos/onepassword, linux-desktop's autostart, users/david/nixos.nix
+      # modules/nixos/onepassword, modules/darwin, linux-desktop's autostart
       "1password"
       "1password-cli"
       # modules/nixos/printing (Epson driver)
