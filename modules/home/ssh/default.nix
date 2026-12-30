@@ -25,6 +25,15 @@ with lib;
           TERM = "xterm-256color";
         };
       };
+
+      # Every git command shares one connection to GitHub (ControlMaster above).
+      # When GitHub stops answering on it while TCP stays up, nothing times out:
+      # each new fetch joins the dead connection and hangs. Ask for an answer
+      # every 15 s, and drop the connection after three misses.
+      settings."github.com" = {
+        ServerAliveInterval = 15;
+        ServerAliveCountMax = 3;
+      };
     };
 
     home.file.ssh_sockets = {
