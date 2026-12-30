@@ -101,7 +101,8 @@ sudo nixos-rebuild switch --flake .#manwe     # NixOS
 sudo darwin-rebuild switch --flake .#morgoth  # Darwin
 
 # Or update and rebuild in one step (flake update, update-packages.sh, then
-# switch/boot/build; `--help` lists the options, `--no-update` just rebuilds)
+# switch/boot/build; `--help` lists the options, `--no-update` just rebuilds,
+# `--update-only` just updates)
 scripts/update-system
 
 nix flake check --no-build                    # Validate without building

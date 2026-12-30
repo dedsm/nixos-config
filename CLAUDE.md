@@ -149,7 +149,7 @@ nix flake update
 # herdr is in the binary cache for both hosts), then
 # scripts/update-packages.sh, then nixos-rebuild (build shown through `nom`, then a plain --sudo run for activation
 # so its password prompt stays visible) or sudo darwin-rebuild through `nom` (run with `nix shell`, not installed).
-# Modes: switch (default), boot (NixOS only), build; --no-update, --host, -n
+# Modes: switch (default), boot (NixOS only), build; --no-update (just rebuild), --update-only (no build), --host, -n
 scripts/update-system
 
 # Check flake without building
